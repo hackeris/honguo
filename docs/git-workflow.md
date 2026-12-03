@@ -1,6 +1,6 @@
 # Honguo Git 仓库管理规范
 
-Git 仓库以 `honguo/` 为根，`darwin-core/` 是 HarmonyOS 应用工程。主分支使用 `main`，远端配置后使用 `origin`。
+Git 仓库以 `honguo/` 为根，`app/` 是 HarmonyOS 应用工程。主分支使用 `main`，远端配置后使用 `origin`。
 
 ## 纳入版本控制的内容
 
@@ -10,8 +10,8 @@ Git 仓库以 `honguo/` 为根，`darwin-core/` 是 HarmonyOS 应用工程。主
 
 ## 构建与签名配置
 
-- `darwin-core/build-profile.template.json5` 是可提交的工程级配置。新检出从模板生成 `darwin-core/build-profile.json5`，可以直接构建未签名 HAP。调整共用构建参数时更新模板。
-- `darwin-core/build-profile.json5` 是本机配置，Git 忽略它。证书、Profile、密钥库、加密口令和签名材料留在本机。模块级 `darwin-core/entry/build-profile.json5` 随源码提交。
+- `app/build-profile.template.json5` 是可提交的工程级配置。新检出从模板生成 `app/build-profile.json5`，可以直接构建未签名 HAP。调整共用构建参数时更新模板。
+- `app/build-profile.json5` 是本机配置，Git 忽略它。证书、Profile、密钥库、加密口令和签名材料留在本机。模块级 `app/entry/build-profile.json5` 随源码提交。
 - 真机调试使用 `app.hackeris.honguo` 及覆盖目标设备的调试 Profile。涉及 Mach-O 执行的测试使用含 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY` 的 Profile。
 
 ## 分支、提交与合并
