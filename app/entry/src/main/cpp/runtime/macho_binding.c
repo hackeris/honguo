@@ -12,7 +12,7 @@ enum {
     BIND_TYPE_POINTER = 1,
 };
 
-static bool read_uleb(const uint8_t **cursor, const uint8_t *end, uint64_t *value)
+bool macho_read_uleb(const uint8_t **cursor, const uint8_t *end, uint64_t *value)
 {
     uint64_t decoded = 0;
     for (unsigned shift = 0; *cursor < end && shift <= 63; shift += 7) {
@@ -48,14 +48,14 @@ static bool find_export(struct macho_bytes trie, const char *symbol, uint64_t *o
         const uint8_t *cursor = trie.data + (size_t)node;
         const uint8_t *end = trie.data + trie.size;
         uint64_t terminal_size;
-        if (!read_uleb(&cursor, end, &terminal_size) || terminal_size > (uint64_t)(end - cursor)) {
+        if (!macho_read_uleb(&cursor, end, &terminal_size) || terminal_size > (uint64_t)(end - cursor)) {
             return false;
         }
         const uint8_t *children = cursor + (size_t)terminal_size;
         if (*symbol == '\0') {
             uint64_t flags;
-            return read_uleb(&cursor, children, &flags) && flags == 0 &&
-                read_uleb(&cursor, children, offset) && cursor == children;
+            return macho_read_uleb(&cursor, children, &flags) && flags == 0 &&
+                macho_read_uleb(&cursor, children, offset) && cursor == children;
         }
         if (children == end) {
             return false;
@@ -67,7 +67,7 @@ static bool find_export(struct macho_bytes trie, const char *symbol, uint64_t *o
         for (uint8_t i = 0; i < child_count; ++i) {
             const char *label;
             uint64_t child;
-            if (!read_string(&cursor, end, &label) || !read_uleb(&cursor, end, &child)) {
+            if (!read_string(&cursor, end, &label) || !macho_read_uleb(&cursor, end, &child)) {
                 return false;
             }
             const size_t length = strlen(label);
@@ -148,7 +148,7 @@ bool macho_bind_pointer(struct macho_bytes stream, uint32_t segment_index,
                 break;
             case BIND_SET_SEGMENT_AND_OFFSET_ULEB:
                 segment = immediate;
-                if (!read_uleb(&cursor, end, &offset)) {
+                if (!macho_read_uleb(&cursor, end, &offset)) {
                     return false;
                 }
                 break;

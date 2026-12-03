@@ -1,5 +1,6 @@
 import fixture from 'libdarwin_fixture.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
+import { CocoaWindowHost } from '../host/CocoaWindowHost';
 
 @Entry
 @Component
@@ -7,6 +8,7 @@ struct Index {
   @State private status: string = '';
   @State private cliArgument: string = 'Honguo CLI';
   @State private machRunning: boolean = false;
+  @State private cocoaLaunching: boolean = false;
   private readonly guiWidth: number = 240;
   private readonly guiHeight: number = 128;
   private readonly canvas: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
@@ -92,6 +94,29 @@ struct Index {
       result.x, result.y, result.width, result.height);
   }
 
+  private async openMacApp(): Promise<void> {
+    this.cocoaLaunching = true;
+    try {
+      const context = this.getUIContext().getHostContext();
+      if (context === undefined) {
+        throw new Error('应用上下文未就绪');
+      }
+      const bytes = await context.resourceManager.getRawFileContent('minimal-app.macho');
+      const guest = await CocoaWindowHost.open(bytes, this.getUIContext().vp2px(1));
+      if (guest.stage !== 'ok') {
+        this.reportFailure('Cocoa App', guest.detail ? `${guest.stage} / ${guest.detail}` : guest.stage,
+          guest.errno);
+        return;
+      }
+      this.status = `已打开 ${guest.title}（${guest.width}×${guest.height}）`;
+    } catch (error) {
+      this.status = `macOS 应用启动失败（${error}）`;
+      hilog.error(0x0, 'DarwinCore', 'Cocoa launch failed %{public}s', String(error));
+    } finally {
+      this.cocoaLaunching = false;
+    }
+  }
+
   private reportFailure(sample: string, stage: string, errno: number): void {
     const detail = errno === 0 ? stage : `${stage}，errno ${errno}`;
     this.status = `执行失败（${detail}）`;
@@ -107,6 +132,10 @@ struct Index {
           .fontWeight(FontWeight.Bold)
         Text('运行内置的 macOS ARM64 Mach-O 样例。')
           .fontSize(16)
+        Button('打开 macOS 应用')
+          .id('open-macos-app')
+          .enabled(!this.cocoaLaunching)
+          .onClick(() => this.openMacApp())
         Row({ space: 8 }) {
           Button('运行样例').onClick(() => this.runFixture())
           Button('运行数据段样例').onClick(() => this.runCounter())

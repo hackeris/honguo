@@ -1,4 +1,5 @@
 #include "fixtures/runner.h"
+#include "napi_cocoa.h"
 
 #include <napi/native_api.h>
 #include <stdlib.h>
@@ -261,7 +262,7 @@ static napi_value init(napi_env env, napi_value exports)
         napi_throw_error(env, NULL, "Could not register fixture runner");
         return NULL;
     }
-    return exports;
+    return register_cocoa(env, exports);
 }
 
 static napi_module module = {

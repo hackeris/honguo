@@ -39,3 +39,22 @@ export interface GuiResult {
 }
 
 export const runBuiltInGui: (x: number, y: number) => GuiResult;
+
+export interface CocoaWindowResult {
+  stage: string;
+  detail: string;
+  errno: number;
+  exitCode: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  title: string;
+  visible: boolean;
+  closable: boolean;
+  closeCallback: boolean;
+}
+
+export const launchCocoaApp: (bytes: Uint8Array) => CocoaWindowResult;
+export const closeCocoaWindow: () => CocoaWindowResult;
+export const discardCocoaApp: () => void;

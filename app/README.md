@@ -21,6 +21,19 @@ HarmonyOS ARM64 实验应用。Native 层按 Mach-O 的虚拟地址差装载内�
 
 执行失败时，界面显示阶段和可用的 errno。
 
+## macOS 窗口样例
+
+在 `app/` 执行 `tools/prepare-minimal-app.sh` 后重新构建 HAP。脚本校验固定版本的
+上游源码，使用 DevEco SDK 的 Clang 和 Mach-O 链接器为 macOS ARM64 交叉编译，
+将产物放入本地的 rawfile 资源目录。样例是 hippietrail 的
+[Minimal App](https://gist.github.com/hippietrail/2997e7e77e20368883a74a6a30e836d0/924d871f608aac745fe9ce2b947bce4c1fa95719)，
+许可证为 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。
+
+在真机点「打开 macOS 应用」。Mach-O 的 `main` 注册应用和窗口委托，并调用
+`NSWindow` 创建标题为 `Minimal App` 的 400×300 点内容窗口。鸿蒙将其呈现在
+独立子窗口中。点击标题栏关闭按钮会调用 Mach-O 中的 `windowShouldClose:`。
+当前实现面向这个固定样例的经典 dyld 重定位、Objective-C 消息与窗口生命周期。
+
 ## 代码组织
 
 Native 代码位于 `entry/src/main/cpp/`。

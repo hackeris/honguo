@@ -23,4 +23,6 @@ bool macho_patch_trap(const struct macho_exports *library, const char *trap_name
 bool macho_bind_pointer(struct macho_bytes stream, uint32_t segment_index,
     uint64_t segment_offset, void *slot, const struct macho_exports *library);
 
+bool macho_read_uleb(const uint8_t **cursor, const uint8_t *end, uint64_t *value);
+
 #endif

@@ -6,10 +6,15 @@ add_subdirectory(fixtures)
 add_library(darwin_fixture SHARED
   runtime/macho_binding.c
   runtime/macho_loader.c
+  runtime/macho_fixups.c
+  runtime/macho_program.c
   bridges/cli.c
+  bridges/cocoa.c
+  bridges/cocoa_abi.S
   bridges/gui.c
   bridges/mach.c
   fixtures/runner.c
+  host/napi_cocoa.c
   host/napi_fixture.c
   $<TARGET_OBJECTS:darwin_fixture_images>
 )
