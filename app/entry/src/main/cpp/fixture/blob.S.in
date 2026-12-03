@@ -1,8 +1,13 @@
 .section .rodata.darwin_fixture,"a",%progbits
 .balign 8
 .global darwin_fixture_begin, darwin_fixture_end
-.hidden darwin_fixture_begin, darwin_fixture_end
+.global darwin_counter_begin, darwin_counter_end
+.hidden darwin_fixture_begin, darwin_fixture_end, darwin_counter_begin, darwin_counter_end
 darwin_fixture_begin:
-    .incbin "@fixture_image@"
+    .incbin "@compute_image@"
 darwin_fixture_end:
+.balign 8
+darwin_counter_begin:
+    .incbin "@counter_image@"
+darwin_counter_end:
 .section .note.GNU-stack,"",%progbits

@@ -1,9 +1,14 @@
 # Darwin Core
 
-HarmonyOS ARM64 实验应用。点击「运行样例」后，Native 层从内置 Mach-O 的
-`LC_MAIN` 定位 `__TEXT,__text`，复制到匿名内存，把权限从 RW 改为 RX，
-再以普通函数调用进入样例。样例只执行 `madd` 和 `ret`。界面预期显示
-「通过，Mach-O 返回 42」，失败时显示阶段和 errno。
+HarmonyOS ARM64 实验应用。Native 层按 Mach-O 的虚拟地址差装载内置映像的
+`__TEXT` 和可选的 `__DATA`，将代码所在页设为 RX、数据页设为 RW，
+然后调用 `LC_MAIN` 指向的入口。
+
+- 「运行样例」执行 `madd` 和 `ret`，预期返回 `42`。
+- 「运行数据段样例」通过 PC 相对寻址修改 `__DATA` 中的计数器。同一次装载
+  预期返回 `41` 和 `42`，重新装载预期返回 `41`。
+
+执行失败时，界面显示阶段和可用的 errno。
 
 ## 构建
 
@@ -35,4 +40,4 @@ export DEVECO_SDK_HOME="$DEVECO_HOME/sdk"
 
 调试签名使用包名 `app.hackeris.honguo`，Profile 需包含
 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`。将签名 HAP 安装到
-Profile 已登记的目标平板或 2-in-1 后，点击「运行样例」。日志标签为 `DarwinCore`。
+Profile 已登记的目标平板或 2-in-1 后，依次运行两个样例。日志标签为 `DarwinCore`。

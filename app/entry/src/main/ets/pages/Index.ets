@@ -1,4 +1,4 @@
-import fixture from 'libdarwin_fixture.so';
+import fixture, { FixtureResult } from 'libdarwin_fixture.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 
 @Entry
@@ -13,11 +13,25 @@ struct Index {
       hilog.info(0x0, 'DarwinCore', 'Mach-O fixture returned %{public}d', result.value);
       return;
     }
+    this.reportFailure('Mach-O fixture', result);
+  }
 
+  private runCounter(): void {
+    const result = fixture.runBuiltInCounter();
+    if (result.stage === 'ok') {
+      this.status = `通过，数据段返回 ${result.value} → ${result.secondValue}，重新装载返回 ${result.reloadedValue}`;
+      hilog.info(0x0, 'DarwinCore', 'Mach-O counter returned %{public}d, %{public}d, reload %{public}d',
+        result.value, result.secondValue, result.reloadedValue);
+      return;
+    }
+    this.reportFailure('Mach-O counter', result);
+  }
+
+  private reportFailure(sample: string, result: FixtureResult): void {
     const detail = result.errno === 0 ? result.stage : `${result.stage}，errno ${result.errno}`;
     this.status = `执行失败（${detail}）`;
-    hilog.error(0x0, 'DarwinCore', 'Mach-O fixture failed at %{public}s (%{public}d)',
-      result.stage, result.errno);
+    hilog.error(0x0, 'DarwinCore', '%{public}s failed at %{public}s (%{public}d)',
+      sample, result.stage, result.errno);
   }
 
   build() {
@@ -29,6 +43,8 @@ struct Index {
         .fontSize(16)
       Button('运行样例')
         .onClick(() => this.runFixture())
+      Button('运行数据段样例')
+        .onClick(() => this.runCounter())
       if (this.status.length > 0) {
         Text(this.status)
           .fontSize(18)

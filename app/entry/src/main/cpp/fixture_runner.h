@@ -7,9 +7,12 @@
 struct fixture_result {
     const char *stage;
     uint32_t value;
+    uint32_t second_value;
+    uint32_t reloaded_value;
     int error_number;
 };
 
 struct fixture_result fixture_run(const uint8_t *image, size_t image_size);
+struct fixture_result fixture_run_counter(const uint8_t *image, size_t image_size);
 
 #endif

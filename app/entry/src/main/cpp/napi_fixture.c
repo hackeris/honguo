@@ -4,23 +4,27 @@
 
 extern const uint8_t darwin_fixture_begin[];
 extern const uint8_t darwin_fixture_end[];
+extern const uint8_t darwin_counter_begin[];
+extern const uint8_t darwin_counter_end[];
 
-static napi_value run_built_in_fixture(napi_env env, napi_callback_info info)
+static napi_value to_napi_result(napi_env env, struct fixture_result result)
 {
-    (void)info;
-    const size_t size = (uintptr_t)darwin_fixture_end - (uintptr_t)darwin_fixture_begin;
-    const struct fixture_result result = fixture_run(darwin_fixture_begin, size);
-
     napi_value output;
     napi_value stage;
     napi_value value;
+    napi_value second_value;
+    napi_value reloaded_value;
     napi_value error_number;
     if (napi_create_object(env, &output) != napi_ok ||
         napi_create_string_utf8(env, result.stage, NAPI_AUTO_LENGTH, &stage) != napi_ok ||
         napi_create_uint32(env, result.value, &value) != napi_ok ||
+        napi_create_uint32(env, result.second_value, &second_value) != napi_ok ||
+        napi_create_uint32(env, result.reloaded_value, &reloaded_value) != napi_ok ||
         napi_create_int32(env, result.error_number, &error_number) != napi_ok ||
         napi_set_named_property(env, output, "stage", stage) != napi_ok ||
         napi_set_named_property(env, output, "value", value) != napi_ok ||
+        napi_set_named_property(env, output, "secondValue", second_value) != napi_ok ||
+        napi_set_named_property(env, output, "reloadedValue", reloaded_value) != napi_ok ||
         napi_set_named_property(env, output, "errno", error_number) != napi_ok) {
         napi_throw_error(env, NULL, "Could not create fixture result");
         return NULL;
@@ -28,14 +32,36 @@ static napi_value run_built_in_fixture(napi_env env, napi_callback_info info)
     return output;
 }
 
+static napi_value run_built_in_fixture(napi_env env, napi_callback_info info)
+{
+    (void)info;
+    const size_t size = (uintptr_t)darwin_fixture_end - (uintptr_t)darwin_fixture_begin;
+    return to_napi_result(env, fixture_run(darwin_fixture_begin, size));
+}
+
+static napi_value run_built_in_counter(napi_env env, napi_callback_info info)
+{
+    (void)info;
+    const size_t size = (uintptr_t)darwin_counter_end - (uintptr_t)darwin_counter_begin;
+    return to_napi_result(env, fixture_run_counter(darwin_counter_begin, size));
+}
+
 static napi_value init(napi_env env, napi_value exports)
 {
-    const napi_property_descriptor fixture_export = {
-        .utf8name = "runBuiltInFixture",
-        .method = run_built_in_fixture,
-        .attributes = napi_default,
+    const napi_property_descriptor fixture_exports[] = {
+        {
+            .utf8name = "runBuiltInFixture",
+            .method = run_built_in_fixture,
+            .attributes = napi_default,
+        },
+        {
+            .utf8name = "runBuiltInCounter",
+            .method = run_built_in_counter,
+            .attributes = napi_default,
+        },
     };
-    if (napi_define_properties(env, exports, 1, &fixture_export) != napi_ok) {
+    if (napi_define_properties(env, exports,
+        sizeof(fixture_exports) / sizeof(fixture_exports[0]), fixture_exports) != napi_ok) {
         napi_throw_error(env, NULL, "Could not register fixture runner");
         return NULL;
     }
