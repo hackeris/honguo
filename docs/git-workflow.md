@@ -1,0 +1,27 @@
+# Honguo Git 仓库管理规范
+
+Git 仓库以 `honguo/` 为根，`darwin-core/` 是 HarmonyOS 应用工程。主分支使用 `main`，远端配置后使用 `origin`。
+
+## 纳入版本控制的内容
+
+- 提交项目源码、资源、构建模板、依赖锁文件、设计文档和可重跑的测试。自有 Mach-O 样例提交源码，由构建生成二进制。
+- `.temp/` 存放参考仓库和上游检出，包括指向外部工作区的 Sandbox 链接。实际引入上游代码时，在变更说明中记录仓库地址、完整提交号、涉及路径和许可证，随代码保留所需的版权声明。
+- `.local/` 存放构建日志和设备验收原始材料。`.worktrees/` 用于需要同时处理多个分支时的独立工作树。生成的 HAP、Mach-O、构建缓存和本机依赖目录由 Git 忽略。
+
+## 构建与签名配置
+
+- `darwin-core/build-profile.template.json5` 是可提交的工程级配置。新检出从模板生成 `darwin-core/build-profile.json5`，可以直接构建未签名 HAP。调整共用构建参数时更新模板。
+- `darwin-core/build-profile.json5` 是本机配置，Git 忽略它。证书、Profile、密钥库、加密口令和签名材料留在本机。模块级 `darwin-core/entry/build-profile.json5` 随源码提交。
+- 真机调试使用 `app.hackeris.honguo` 及覆盖目标设备的调试 Profile。涉及 Mach-O 执行的测试使用含 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY` 的 Profile。
+
+## 分支、提交与合并
+
+1. 从最新 `main` 建短期主题分支。功能使用 `feat/<主题>`，修复使用 `fix/<主题>`，纯文档使用 `docs/<主题>`。
+2. 一个提交处理一个可说明的改动，提交前检查暂存内容。标题采用 `类型(范围): 简短说明`，例如 `feat(loader): 装载 Mach-O 数据段`。行为变更和大范围格式调整分别提交。
+3. 通过合并请求进入 `main`。说明改动行为、验证结果和仍待验证的范围。单一主题默认压缩合并。共享分支需要回退时使用 `git revert`，保留历史。
+
+## 验证与版本
+
+- 文档改动检查链接和命令。应用或构建改动验证干净配置能生成 HAP。装载器或样例改动同时运行对应 ARM64 样例，并保留现有返回 `42` 的用例。
+- 涉及内存执行权限、签名或 HarmonyOS 设备行为的改动，记录真机验收结果。记录包括验证的提交、设备系统版本、构建产物和可观察结果。模拟器结果和真机结果各自注明。
+- 需要发布时同步更新 `AppScope/app.json5` 的 `versionName` 和递增的 `versionCode`，在验收通过的 `main` 提交上打 `v<版本>` 标签。制品随发布记录保存，并附 SHA-256。

@@ -1,0 +1,15 @@
+#ifndef DARWIN_FIXTURE_RUNNER_H
+#define DARWIN_FIXTURE_RUNNER_H
+
+#include <stddef.h>
+#include <stdint.h>
+
+struct fixture_result {
+    const char *stage;
+    uint32_t value;
+    int error_number;
+};
+
+struct fixture_result fixture_run(const uint8_t *image, size_t image_size);
+
+#endif

@@ -1,0 +1,7 @@
+/.hvigor/
+/.local/
+/build-profile.json5
+/oh_modules/
+/entry/.cxx/
+/entry/build/
+/entry/oh_modules/
