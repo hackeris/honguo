@@ -12,9 +12,21 @@ struct fixture_result {
     int error_number;
 };
 
+#define FIXTURE_CLI_MAX_ARGUMENT 256
+
+struct fixture_cli_result {
+    const char *stage;
+    int error_number;
+    int exit_code;
+    size_t output_size;
+    char output[FIXTURE_CLI_MAX_ARGUMENT + 1];
+};
+
 struct fixture_result fixture_run(const uint8_t *image, size_t image_size);
 struct fixture_result fixture_run_counter(const uint8_t *image, size_t image_size);
 struct fixture_result fixture_run_linked(const uint8_t *image, size_t image_size,
     const uint8_t *dylib, size_t dylib_size);
+struct fixture_cli_result fixture_run_cli(const uint8_t *image, size_t image_size,
+    const uint8_t *dylib, size_t dylib_size, const char *argument, size_t argument_size);
 
 #endif

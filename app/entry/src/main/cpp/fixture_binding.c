@@ -81,6 +81,17 @@ static bool find_export(struct fixture_bytes trie, const char *symbol, uint64_t 
     return false;
 }
 
+uint8_t *fixture_find_code_export(const struct fixture_exports *library, const char *symbol)
+{
+    uint64_t offset;
+    if (!find_export(library->trie, symbol, &offset) ||
+        offset < library->code_offset || offset - library->code_offset >= library->code_size ||
+        (offset & 3) != 0) {
+        return NULL;
+    }
+    return library->base + (size_t)offset;
+}
+
 bool fixture_bind_pointer(struct fixture_bytes stream, uint32_t segment_index,
     uint64_t segment_offset, void *slot, const struct fixture_exports *library)
 {
@@ -117,19 +128,16 @@ bool fixture_bind_pointer(struct fixture_bytes stream, uint32_t segment_index,
                     return false;
                 }
                 break;
-            case BIND_DO_BIND: {
-                uint64_t export_offset;
+            case BIND_DO_BIND:
                 if (immediate != 0 || address != 0 || ordinal != 1 || type != BIND_TYPE_POINTER ||
-                    segment != segment_index || offset != segment_offset || symbol == NULL ||
-                    !find_export(library->trie, symbol, &export_offset) ||
-                    export_offset < library->code_offset ||
-                    export_offset - library->code_offset >= library->code_size ||
-                    (export_offset & 3) != 0) {
+                    segment != segment_index || offset != segment_offset || symbol == NULL) {
                     return false;
                 }
-                address = (uintptr_t)(library->base + (size_t)export_offset);
+                address = (uintptr_t)fixture_find_code_export(library, symbol);
+                if (address == 0) {
+                    return false;
+                }
                 break;
-            }
             case BIND_DONE:
                 while (cursor < end && *cursor == BIND_DONE) {
                     ++cursor;

@@ -12,11 +12,12 @@ struct fixture_bytes {
 
 struct fixture_exports {
     struct fixture_bytes trie;
-    const uint8_t *base;
+    uint8_t *base;
     size_t code_offset;
     size_t code_size;
 };
 
+uint8_t *fixture_find_code_export(const struct fixture_exports *library, const char *symbol);
 bool fixture_bind_pointer(struct fixture_bytes stream, uint32_t segment_index,
     uint64_t segment_offset, void *slot, const struct fixture_exports *library);
 

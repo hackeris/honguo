@@ -1,5 +1,6 @@
 #include "fixture_runner.h"
 #include "fixture_binding.h"
+#include "fixture_cli.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -33,6 +34,8 @@ enum fixture_kind {
     FIXTURE_COUNTER,
     FIXTURE_DYLIB_CLIENT,
     FIXTURE_DYLIB_LIBRARY,
+    FIXTURE_CLI,
+    FIXTURE_CLI_LIBRARY,
 };
 
 #define MH_MAGIC_64 UINT32_C(0xfeedfacf)
@@ -54,7 +57,8 @@ struct fixture_layout {
     size_t code_size;
     bool constant_data;
     uint32_t data_index;
-    uint64_t got_offset;
+    uint64_t data_offset;
+    uint64_t data_size;
     const char *dylib_name;
     struct fixture_bytes bindings;
     struct fixture_bytes exports;
@@ -143,11 +147,13 @@ static bool read_segment(const uint8_t *cmd, size_t size, size_t image_size, uin
         layout->code_offset = offset;
         layout->code_size = (size_t)length;
     }
-    if (is_const) {
-        layout->constant_data = true;
+    if (!is_text) {
+        layout->constant_data = is_const;
         layout->data_index = index;
-        layout->got_offset = offset - segment.file_offset;
-        if (length != sizeof(uintptr_t) || (layout->got_offset % sizeof(uintptr_t)) != 0) {
+        layout->data_offset = offset - segment.file_offset;
+        layout->data_size = length;
+        if (is_const && (length != sizeof(uintptr_t) ||
+            (layout->data_offset % sizeof(uintptr_t)) != 0)) {
             return false;
         }
     }
@@ -259,16 +265,29 @@ static bool read_fixture_layout(const uint8_t *image, size_t size, uint32_t file
         layout->code_offset >= MACH_HEADER_64_SIZE + (uint64_t)command_bytes;
 }
 
+static int seal_fixture_text(const struct mapped_fixture *fixture)
+{
+    if (mprotect(fixture->base, (size_t)fixture->layout.text.vm_size, PROT_READ | PROT_EXEC) != 0) {
+        return errno;
+    }
+    char *text = (char *)fixture->base;
+    __builtin___clear_cache(text, text + (size_t)fixture->layout.text.file_size);
+    return 0;
+}
+
 static struct fixture_result map_fixture(const uint8_t *image, size_t image_size,
     enum fixture_kind kind, struct mapped_fixture *fixture)
 {
-    const bool is_client = kind == FIXTURE_DYLIB_CLIENT;
-    const bool is_library = kind == FIXTURE_DYLIB_LIBRARY;
-    const bool require_data = kind == FIXTURE_COUNTER || is_client;
+    const bool is_client = kind == FIXTURE_DYLIB_CLIENT || kind == FIXTURE_CLI;
+    const bool needs_write_patch = kind == FIXTURE_CLI_LIBRARY;
+    const bool is_library = kind == FIXTURE_DYLIB_LIBRARY || needs_write_patch;
+    const bool require_data = kind == FIXTURE_COUNTER || is_client || needs_write_patch;
     struct fixture_layout layout = {0};
     if (!read_fixture_layout(image, image_size, is_library ? MH_DYLIB : MH_EXECUTE, &layout) ||
         (layout.data.vm_size != 0) != require_data || layout.constant_data != is_client ||
         (layout.bindings.size != 0) != is_client ||
+        (needs_write_patch && (layout.data_size != sizeof(uintptr_t) ||
+            (layout.data_offset % sizeof(uintptr_t)) != 0)) ||
         (layout.dylib_name != NULL) != (is_client || is_library)) {
         return (struct fixture_result){.stage = "Mach-O"};
     }
@@ -314,20 +333,21 @@ static struct fixture_result map_fixture(const uint8_t *image, size_t image_size
         memcpy(memory + (size_t)data_offset, image + (size_t)layout.data.file_offset,
             (size_t)layout.data.file_size);
     }
-    if (mprotect(memory, (size_t)layout.text.vm_size, PROT_READ | PROT_EXEC) != 0) {
-        const int error = errno;
-        munmap(memory, (size_t)span);
-        return (struct fixture_result){.stage = "mprotect RX", .error_number = error};
-    }
-    __builtin___clear_cache((char *)memory, (char *)memory + (size_t)layout.text.file_size);
-
-    *fixture = (struct mapped_fixture){
+    const struct mapped_fixture mapped = {
         .base = memory,
         .size = (size_t)span,
         .entry_address = (uintptr_t)(memory + layout.code_offset),
         .data = require_data ? memory + (size_t)data_offset : NULL,
         .layout = layout,
     };
+    if (!needs_write_patch) {
+        const int error = seal_fixture_text(&mapped);
+        if (error != 0) {
+            munmap(memory, (size_t)span);
+            return (struct fixture_result){.stage = "mprotect RX", .error_number = error};
+        }
+    }
+    *fixture = mapped;
     return (struct fixture_result){0};
 }
 
@@ -386,22 +406,40 @@ struct fixture_result fixture_run_counter(const uint8_t *image, size_t image_siz
     };
 }
 
-static struct fixture_result link_and_run(const struct mapped_fixture *client,
+static struct fixture_exports image_exports(const struct mapped_fixture *image)
+{
+    return (struct fixture_exports){
+        .trie = image->layout.exports,
+        .base = image->base,
+        .code_offset = image->layout.code_offset,
+        .code_size = image->layout.code_size,
+    };
+}
+
+static struct fixture_result bind_library(const struct mapped_fixture *client,
     const struct mapped_fixture *library)
 {
     if (strcmp(client->layout.dylib_name, library->layout.dylib_name) != 0) {
         return (struct fixture_result){.stage = "Mach-O dylib 依赖"};
     }
-    const struct fixture_exports exports = {
-        library->layout.exports, library->base, library->layout.code_offset, library->layout.code_size
-    };
-    const uint64_t offset = client->layout.got_offset;
+    const struct fixture_exports exports = image_exports(library);
+    const uint64_t offset = client->layout.data_offset;
     if (!fixture_bind_pointer(client->layout.bindings, client->layout.data_index, offset,
         client->data + (size_t)offset, &exports)) {
         return (struct fixture_result){.stage = "Mach-O dylib 符号绑定"};
     }
     if (mprotect(client->data, (size_t)client->layout.data.vm_size, PROT_READ) != 0) {
         return (struct fixture_result){.stage = "mprotect GOT", .error_number = errno};
+    }
+    return (struct fixture_result){0};
+}
+
+static struct fixture_result link_and_run(const struct mapped_fixture *client,
+    const struct mapped_fixture *library)
+{
+    const struct fixture_result bound = bind_library(client, library);
+    if (bound.stage != NULL) {
+        return bound;
     }
 
     typedef uint32_t (*linked_entry)(uint32_t, uint32_t);
@@ -434,6 +472,56 @@ struct fixture_result fixture_run_linked(const uint8_t *image, size_t image_size
     }
     if (munmap(client.base, client.size) != 0 && strcmp(result.stage, "ok") == 0) {
         result = (struct fixture_result){.stage = "munmap", .error_number = errno};
+    }
+    return result;
+}
+
+static struct fixture_cli_result link_and_run_cli(const struct mapped_fixture *client,
+    const struct mapped_fixture *library, const char *argument, size_t argument_size)
+{
+    const struct fixture_exports exports = image_exports(library);
+    if (!fixture_cli_patch_write(&exports, library->data + (size_t)library->layout.data_offset)) {
+        return (struct fixture_cli_result){.stage = "Darwin write trap"};
+    }
+    if (mprotect(library->data, (size_t)library->layout.data.vm_size, PROT_READ) != 0) {
+        return (struct fixture_cli_result){.stage = "mprotect write bridge", .error_number = errno};
+    }
+    const int error = seal_fixture_text(library);
+    if (error != 0) {
+        return (struct fixture_cli_result){.stage = "mprotect RX", .error_number = error};
+    }
+    const struct fixture_result bound = bind_library(client, library);
+    if (bound.stage != NULL) {
+        return (struct fixture_cli_result){.stage = bound.stage, .error_number = bound.error_number};
+    }
+    return fixture_cli_call(client->entry_address, argument, argument_size);
+}
+
+struct fixture_cli_result fixture_run_cli(const uint8_t *image, size_t image_size,
+    const uint8_t *dylib, size_t dylib_size, const char *argument, size_t argument_size)
+{
+    if (argument == NULL || argument_size > FIXTURE_CLI_MAX_ARGUMENT ||
+        strnlen(argument, argument_size + 1) != argument_size) {
+        return (struct fixture_cli_result){.stage = "CLI 参数"};
+    }
+
+    struct mapped_fixture client;
+    struct fixture_result mapped = map_fixture(image, image_size, FIXTURE_CLI, &client);
+    if (mapped.stage != NULL) {
+        return (struct fixture_cli_result){.stage = mapped.stage, .error_number = mapped.error_number};
+    }
+
+    struct mapped_fixture library;
+    mapped = map_fixture(dylib, dylib_size, FIXTURE_CLI_LIBRARY, &library);
+    struct fixture_cli_result result = {.stage = mapped.stage, .error_number = mapped.error_number};
+    if (mapped.stage == NULL) {
+        result = link_and_run_cli(&client, &library, argument, argument_size);
+        if (munmap(library.base, library.size) != 0 && strcmp(result.stage, "ok") == 0) {
+            result = (struct fixture_cli_result){.stage = "munmap dylib", .error_number = errno};
+        }
+    }
+    if (munmap(client.base, client.size) != 0 && strcmp(result.stage, "ok") == 0) {
+        result = (struct fixture_cli_result){.stage = "munmap", .error_number = errno};
     }
     return result;
 }

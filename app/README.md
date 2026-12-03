@@ -9,6 +9,9 @@ HarmonyOS ARM64 实验应用。Native 层按 Mach-O 的虚拟地址差装载内�
 - 「运行动态库样例」分别装载主程序和内置 dylib，根据导出字典树和非惰性
   绑定记录填入 GOT，再将 GOT 页设为只读。主程序两次调用 dylib 的加法函数，
   预期返回 `42` 和 `11`。当前样例支持单个 dylib 依赖和一个普通指针绑定。
+- 「运行 CLI 样例」将输入作为 Mach-O 主程序的 `argv[1]`。主程序动态调用
+  自建 `libSystem.B.dylib` 的 `write` 入口，宿主接收 stdout，界面显示
+  输出和退出码。默认参数是 `Honguo CLI`，预期退出码为 `0`。
 
 执行失败时，界面显示阶段和可用的 errno。
 

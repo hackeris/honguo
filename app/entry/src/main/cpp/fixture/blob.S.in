@@ -4,8 +4,10 @@
 .global darwin_counter_begin, darwin_counter_end
 .global darwin_dylib_begin, darwin_dylib_end
 .global darwin_client_begin, darwin_client_end
+.global darwin_cli_io_begin, darwin_cli_io_end, darwin_cli_echo_begin, darwin_cli_echo_end
 .hidden darwin_fixture_begin, darwin_fixture_end, darwin_counter_begin, darwin_counter_end
 .hidden darwin_dylib_begin, darwin_dylib_end, darwin_client_begin, darwin_client_end
+.hidden darwin_cli_io_begin, darwin_cli_io_end, darwin_cli_echo_begin, darwin_cli_echo_end
 darwin_fixture_begin:
     .incbin "@compute_image@"
 darwin_fixture_end:
@@ -21,4 +23,12 @@ darwin_dylib_end:
 darwin_client_begin:
     .incbin "@dylib_client_image@"
 darwin_client_end:
+.balign 8
+darwin_cli_io_begin:
+    .incbin "@cli_io_image@"
+darwin_cli_io_end:
+.balign 8
+darwin_cli_echo_begin:
+    .incbin "@cli_echo_image@"
+darwin_cli_echo_end:
 .section .note.GNU-stack,"",%progbits
