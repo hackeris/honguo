@@ -1,4 +1,5 @@
 #include "fixture_runner.h"
+#include "fixture_binding.h"
 
 #include <errno.h>
 #include <stdbool.h>
@@ -12,9 +13,12 @@ enum {
     SECTION_64_SIZE = 80,
     CPU_TYPE_ARM64 = 0x0100000c,
     MH_EXECUTE = 2,
+    MH_DYLIB = 6,
     LC_SEGMENT_64 = 0x19,
     LC_SYMTAB = 0x2,
     LC_DYSYMTAB = 0xb,
+    LC_LOAD_DYLIB = 0xc,
+    LC_ID_DYLIB = 0xd,
     LC_LOAD_DYLINKER = 0xe,
     LC_UUID = 0x1b,
     LC_CODE_SIGNATURE = 0x1d,
@@ -22,6 +26,13 @@ enum {
     LC_DATA_IN_CODE = 0x29,
     LC_BUILD_VERSION = 0x32,
     MAX_FIXTURE_SPAN = 1024 * 1024,
+};
+
+enum fixture_kind {
+    FIXTURE_COMPUTE,
+    FIXTURE_COUNTER,
+    FIXTURE_DYLIB_CLIENT,
+    FIXTURE_DYLIB_LIBRARY,
 };
 
 #define MH_MAGIC_64 UINT32_C(0xfeedfacf)
@@ -40,12 +51,21 @@ struct fixture_layout {
     struct fixture_segment text;
     struct fixture_segment data;
     uint32_t code_offset;
+    size_t code_size;
+    bool constant_data;
+    uint32_t data_index;
+    uint64_t got_offset;
+    const char *dylib_name;
+    struct fixture_bytes bindings;
+    struct fixture_bytes exports;
 };
 
 struct mapped_fixture {
     uint8_t *base;
     size_t size;
     uintptr_t entry_address;
+    uint8_t *data;
+    struct fixture_layout layout;
 };
 
 static uint32_t read_u32(const uint8_t *bytes)
@@ -67,7 +87,7 @@ static bool fits(uint64_t offset, uint64_t length, uint64_t size)
     return offset <= size && length <= size - offset;
 }
 
-static bool read_segment(const uint8_t *cmd, size_t size, size_t image_size,
+static bool read_segment(const uint8_t *cmd, size_t size, size_t image_size, uint32_t index,
     struct fixture_layout *layout)
 {
     if (size < SEGMENT_COMMAND_64_SIZE) {
@@ -88,7 +108,8 @@ static bool read_segment(const uint8_t *cmd, size_t size, size_t image_size,
 
     const bool is_text = memcmp(cmd + 8, "__TEXT", sizeof("__TEXT")) == 0;
     const bool is_data = memcmp(cmd + 8, "__DATA", sizeof("__DATA")) == 0;
-    if (!is_text && !is_data) {
+    const bool is_const = memcmp(cmd + 8, "__DATA_CONST", sizeof("__DATA_CONST")) == 0;
+    if (!is_text && !is_data && !is_const) {
         return size == SEGMENT_COMMAND_64_SIZE && read_u32(cmd + 64) == 0 &&
             protection <= 1 &&
             (memcmp(cmd + 8, "__PAGEZERO", sizeof("__PAGEZERO")) == 0 ||
@@ -107,7 +128,8 @@ static bool read_segment(const uint8_t *cmd, size_t size, size_t image_size,
     const uint64_t length = read_u64(section + 40);
     const uint32_t offset = read_u32(section + 48);
     const uint32_t flags = read_u32(section + 64);
-    if (memcmp(section, is_text ? "__text" : "__data", sizeof("__text")) != 0 ||
+    const char *name = is_const ? "__got" : is_text ? "__text" : "__data";
+    if (memcmp(section, name, strlen(name) + 1) != 0 ||
         memcmp(section + 16, cmd + 8, 16) != 0 ||
         ((flags & S_ATTR_PURE_INSTRUCTIONS) != 0) != is_text || read_u32(section + 60) != 0 ||
         length == 0 || ((offset | length) & 3) != 0 || offset < segment.file_offset ||
@@ -119,15 +141,44 @@ static bool read_segment(const uint8_t *cmd, size_t size, size_t image_size,
     *target = segment;
     if (is_text) {
         layout->code_offset = offset;
+        layout->code_size = (size_t)length;
+    }
+    if (is_const) {
+        layout->constant_data = true;
+        layout->data_index = index;
+        layout->got_offset = offset - segment.file_offset;
+        if (length != sizeof(uintptr_t) || (layout->got_offset % sizeof(uintptr_t)) != 0) {
+            return false;
+        }
     }
     return true;
 }
 
-static bool read_fixture_layout(const uint8_t *image, size_t size, struct fixture_layout *layout)
+static bool read_dyld_info(const uint8_t *cmd, uint32_t length, struct fixture_bytes image,
+    struct fixture_layout *layout)
+{
+    if (length != 48 || read_u32(cmd + 12) != 0 || read_u32(cmd + 28) != 0 ||
+        read_u32(cmd + 36) != 0) {
+        return false;
+    }
+    const uint32_t bind_offset = read_u32(cmd + 16);
+    const uint32_t bind_size = read_u32(cmd + 20);
+    const uint32_t export_offset = read_u32(cmd + 40);
+    const uint32_t export_size = read_u32(cmd + 44);
+    if (!fits(bind_offset, bind_size, image.size) || !fits(export_offset, export_size, image.size)) {
+        return false;
+    }
+    layout->bindings = (struct fixture_bytes){image.data + bind_offset, bind_size};
+    layout->exports = (struct fixture_bytes){image.data + export_offset, export_size};
+    return true;
+}
+
+static bool read_fixture_layout(const uint8_t *image, size_t size, uint32_t file_type,
+    struct fixture_layout *layout)
 {
     if (size < MACH_HEADER_64_SIZE || read_u32(image) != MH_MAGIC_64 ||
         read_u32(image + 4) != CPU_TYPE_ARM64 || read_u32(image + 8) != 0 ||
-        read_u32(image + 12) != MH_EXECUTE) {
+        read_u32(image + 12) != file_type) {
         return false;
     }
 
@@ -140,6 +191,7 @@ static bool read_fixture_layout(const uint8_t *image, size_t size, struct fixtur
     const uint8_t *cmd = image + MACH_HEADER_64_SIZE;
     size_t remaining = command_bytes;
     uint64_t entry_offset = UINT64_MAX;
+    uint32_t segment_index = 0;
     for (uint32_t i = 0; i < commands; ++i) {
         if (remaining < 8) {
             return false;
@@ -152,22 +204,36 @@ static bool read_fixture_layout(const uint8_t *image, size_t size, struct fixtur
 
         switch (kind) {
             case LC_SEGMENT_64:
-                if (!read_segment(cmd, length, size, layout)) {
+                if (!read_segment(cmd, length, size, segment_index++, layout)) {
                     return false;
                 }
                 break;
             case LC_MAIN:
-                if (length != 24 || entry_offset != UINT64_MAX || read_u64(cmd + 8) == UINT64_MAX) {
+                if (file_type != MH_EXECUTE || length != 24 || entry_offset != UINT64_MAX ||
+                    read_u64(cmd + 8) == UINT64_MAX) {
                     return false;
                 }
                 entry_offset = read_u64(cmd + 8);
                 break;
             case LC_DYLD_INFO_ONLY:
-                if (length != 48 || read_u32(cmd + 12) || read_u32(cmd + 20) ||
-                    read_u32(cmd + 28) || read_u32(cmd + 36)) {
+                if (!read_dyld_info(cmd, length, (struct fixture_bytes){image, size}, layout)) {
                     return false;
                 }
                 break;
+            case LC_LOAD_DYLIB:
+            case LC_ID_DYLIB: {
+                if (length < 24 || layout->dylib_name != NULL ||
+                    (kind == LC_ID_DYLIB) != (file_type == MH_DYLIB)) {
+                    return false;
+                }
+                const uint32_t offset = read_u32(cmd + 8);
+                if (offset < 24 || offset >= length || cmd[offset] == 0 ||
+                    memchr(cmd + offset, 0, length - offset) == NULL) {
+                    return false;
+                }
+                layout->dylib_name = (const char *)cmd + offset;
+                break;
+            }
             case LC_DATA_IN_CODE:
                 if (length != 16 || read_u32(cmd + 12) != 0) {
                     return false;
@@ -188,16 +254,22 @@ static bool read_fixture_layout(const uint8_t *image, size_t size, struct fixtur
         remaining -= length;
     }
 
-    return remaining == 0 && layout->text.vm_size != 0 && entry_offset == layout->code_offset &&
+    return remaining == 0 && layout->text.vm_size != 0 &&
+        (file_type == MH_DYLIB || entry_offset == layout->code_offset) &&
         layout->code_offset >= MACH_HEADER_64_SIZE + (uint64_t)command_bytes;
 }
 
-static struct fixture_result map_fixture(const uint8_t *image, size_t image_size, bool require_data,
-    struct mapped_fixture *fixture)
+static struct fixture_result map_fixture(const uint8_t *image, size_t image_size,
+    enum fixture_kind kind, struct mapped_fixture *fixture)
 {
+    const bool is_client = kind == FIXTURE_DYLIB_CLIENT;
+    const bool is_library = kind == FIXTURE_DYLIB_LIBRARY;
+    const bool require_data = kind == FIXTURE_COUNTER || is_client;
     struct fixture_layout layout = {0};
-    if (!read_fixture_layout(image, image_size, &layout) ||
-        (layout.data.vm_size != 0) != require_data) {
+    if (!read_fixture_layout(image, image_size, is_library ? MH_DYLIB : MH_EXECUTE, &layout) ||
+        (layout.data.vm_size != 0) != require_data || layout.constant_data != is_client ||
+        (layout.bindings.size != 0) != is_client ||
+        (layout.dylib_name != NULL) != (is_client || is_library)) {
         return (struct fixture_result){.stage = "Mach-O"};
     }
 
@@ -253,6 +325,8 @@ static struct fixture_result map_fixture(const uint8_t *image, size_t image_size
         .base = memory,
         .size = (size_t)span,
         .entry_address = (uintptr_t)(memory + layout.code_offset),
+        .data = require_data ? memory + (size_t)data_offset : NULL,
+        .layout = layout,
     };
     return (struct fixture_result){0};
 }
@@ -260,7 +334,7 @@ static struct fixture_result map_fixture(const uint8_t *image, size_t image_size
 struct fixture_result fixture_run(const uint8_t *image, size_t image_size)
 {
     struct mapped_fixture fixture;
-    struct fixture_result result = map_fixture(image, image_size, false, &fixture);
+    struct fixture_result result = map_fixture(image, image_size, FIXTURE_COMPUTE, &fixture);
     if (result.stage != NULL) {
         return result;
     }
@@ -282,7 +356,7 @@ struct fixture_result fixture_run(const uint8_t *image, size_t image_size)
 struct fixture_result fixture_run_counter(const uint8_t *image, size_t image_size)
 {
     struct mapped_fixture fixture;
-    struct fixture_result result = map_fixture(image, image_size, true, &fixture);
+    struct fixture_result result = map_fixture(image, image_size, FIXTURE_COUNTER, &fixture);
     if (result.stage != NULL) {
         return result;
     }
@@ -295,7 +369,7 @@ struct fixture_result fixture_run_counter(const uint8_t *image, size_t image_siz
         return (struct fixture_result){.stage = "munmap", .error_number = errno};
     }
 
-    result = map_fixture(image, image_size, true, &fixture);
+    result = map_fixture(image, image_size, FIXTURE_COUNTER, &fixture);
     if (result.stage != NULL) {
         return result;
     }
@@ -310,4 +384,56 @@ struct fixture_result fixture_run_counter(const uint8_t *image, size_t image_siz
         .second_value = second,
         .reloaded_value = reloaded,
     };
+}
+
+static struct fixture_result link_and_run(const struct mapped_fixture *client,
+    const struct mapped_fixture *library)
+{
+    if (strcmp(client->layout.dylib_name, library->layout.dylib_name) != 0) {
+        return (struct fixture_result){.stage = "Mach-O dylib 依赖"};
+    }
+    const struct fixture_exports exports = {
+        library->layout.exports, library->base, library->layout.code_offset, library->layout.code_size
+    };
+    const uint64_t offset = client->layout.got_offset;
+    if (!fixture_bind_pointer(client->layout.bindings, client->layout.data_index, offset,
+        client->data + (size_t)offset, &exports)) {
+        return (struct fixture_result){.stage = "Mach-O dylib 符号绑定"};
+    }
+    if (mprotect(client->data, (size_t)client->layout.data.vm_size, PROT_READ) != 0) {
+        return (struct fixture_result){.stage = "mprotect GOT", .error_number = errno};
+    }
+
+    typedef uint32_t (*linked_entry)(uint32_t, uint32_t);
+    const linked_entry entry = (linked_entry)client->entry_address;
+    const uint32_t first = entry(19, 23);
+    const uint32_t second = entry(7, 4);
+    return (struct fixture_result){
+        .stage = (first == 42 && second == 11) ? "ok" : "dylib 返回值校验",
+        .value = first,
+        .second_value = second,
+    };
+}
+
+struct fixture_result fixture_run_linked(const uint8_t *image, size_t image_size,
+    const uint8_t *dylib, size_t dylib_size)
+{
+    struct mapped_fixture client;
+    struct fixture_result result = map_fixture(image, image_size, FIXTURE_DYLIB_CLIENT, &client);
+    if (result.stage != NULL) {
+        return result;
+    }
+
+    struct mapped_fixture library;
+    result = map_fixture(dylib, dylib_size, FIXTURE_DYLIB_LIBRARY, &library);
+    if (result.stage == NULL) {
+        result = link_and_run(&client, &library);
+        if (munmap(library.base, library.size) != 0 && strcmp(result.stage, "ok") == 0) {
+            result = (struct fixture_result){.stage = "munmap dylib", .error_number = errno};
+        }
+    }
+    if (munmap(client.base, client.size) != 0 && strcmp(result.stage, "ok") == 0) {
+        result = (struct fixture_result){.stage = "munmap", .error_number = errno};
+    }
+    return result;
 }

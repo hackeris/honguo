@@ -8,3 +8,4 @@ export interface FixtureResult {
 
 export const runBuiltInFixture: () => FixtureResult;
 export const runBuiltInCounter: () => FixtureResult;
+export const runBuiltInLinked: () => FixtureResult;

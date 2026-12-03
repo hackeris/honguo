@@ -14,5 +14,7 @@ struct fixture_result {
 
 struct fixture_result fixture_run(const uint8_t *image, size_t image_size);
 struct fixture_result fixture_run_counter(const uint8_t *image, size_t image_size);
+struct fixture_result fixture_run_linked(const uint8_t *image, size_t image_size,
+    const uint8_t *dylib, size_t dylib_size);
 
 #endif

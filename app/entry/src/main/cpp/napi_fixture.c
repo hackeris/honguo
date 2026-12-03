@@ -6,6 +6,10 @@ extern const uint8_t darwin_fixture_begin[];
 extern const uint8_t darwin_fixture_end[];
 extern const uint8_t darwin_counter_begin[];
 extern const uint8_t darwin_counter_end[];
+extern const uint8_t darwin_dylib_begin[];
+extern const uint8_t darwin_dylib_end[];
+extern const uint8_t darwin_client_begin[];
+extern const uint8_t darwin_client_end[];
 
 static napi_value to_napi_result(napi_env env, struct fixture_result result)
 {
@@ -46,6 +50,15 @@ static napi_value run_built_in_counter(napi_env env, napi_callback_info info)
     return to_napi_result(env, fixture_run_counter(darwin_counter_begin, size));
 }
 
+static napi_value run_built_in_linked(napi_env env, napi_callback_info info)
+{
+    (void)info;
+    const size_t client_size = (uintptr_t)darwin_client_end - (uintptr_t)darwin_client_begin;
+    const size_t dylib_size = (uintptr_t)darwin_dylib_end - (uintptr_t)darwin_dylib_begin;
+    return to_napi_result(env,
+        fixture_run_linked(darwin_client_begin, client_size, darwin_dylib_begin, dylib_size));
+}
+
 static napi_value init(napi_env env, napi_value exports)
 {
     const napi_property_descriptor fixture_exports[] = {
@@ -57,6 +70,11 @@ static napi_value init(napi_env env, napi_value exports)
         {
             .utf8name = "runBuiltInCounter",
             .method = run_built_in_counter,
+            .attributes = napi_default,
+        },
+        {
+            .utf8name = "runBuiltInLinked",
+            .method = run_built_in_linked,
             .attributes = napi_default,
         },
     };
