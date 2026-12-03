@@ -1,4 +1,4 @@
-#include "fixture_runner.h"
+#include "fixtures/runner.h"
 
 #include <napi/native_api.h>
 #include <stdlib.h>
@@ -224,7 +224,7 @@ static napi_value run_built_in_gui(napi_env env, napi_callback_info info)
 
 static napi_value init(napi_env env, napi_value exports)
 {
-    const napi_property_descriptor fixture_exports[] = {
+    const napi_property_descriptor macho_exports[] = {
         {
             .utf8name = "runBuiltInFixture",
             .method = run_built_in_fixture,
@@ -257,7 +257,7 @@ static napi_value init(napi_env env, napi_value exports)
         },
     };
     if (napi_define_properties(env, exports,
-        sizeof(fixture_exports) / sizeof(fixture_exports[0]), fixture_exports) != napi_ok) {
+        sizeof(macho_exports) / sizeof(macho_exports[0]), macho_exports) != napi_ok) {
         napi_throw_error(env, NULL, "Could not register fixture runner");
         return NULL;
     }

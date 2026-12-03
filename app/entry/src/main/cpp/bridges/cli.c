@@ -1,4 +1,4 @@
-#include "fixture_cli.h"
+#include "cli.h"
 
 #include <string.h>
 
@@ -38,9 +38,9 @@ static int64_t capture_write(int descriptor, const char *source, size_t length, 
     return (int64_t)length;
 }
 
-bool fixture_cli_patch_write(const struct fixture_exports *library, void *output_slot)
+bool fixture_cli_patch_write(const struct macho_exports *library, void *output_slot)
 {
-    return fixture_patch_trap(library, "_honguo_write_trap", "_honguo_write_trampoline",
+    return macho_patch_trap(library, "_honguo_write_trap", "_honguo_write_trampoline",
         output_slot, (uintptr_t)&capture_write);
 }
 

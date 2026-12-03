@@ -21,6 +21,20 @@ HarmonyOS ARM64 实验应用。Native 层按 Mach-O 的虚拟地址差装载内�
 
 执行失败时，界面显示阶段和可用的 errno。
 
+## 代码组织
+
+Native 代码位于 `entry/src/main/cpp/`。
+
+| 目录 | 职责 |
+| --- | --- |
+| `runtime/` | 解析 Mach-O、管理映像映射与页权限、绑定动态库符号。 |
+| `bridges/` | 实现样例使用的 CLI 输出、Mach 消息和 Core Graphics 绘制接口。 |
+| `fixtures/` | 构建和嵌入自有 Mach-O 样例，并组合装载器与桥接来执行验收用例。 |
+| `host/` | 提供 ArkTS 调用的 N-API 入口及鸿蒙子进程服务。 |
+
+ArkTS 页面与 Ability 入口位于 `entry/src/main/ets/`。运行时通过 POSIX 内存接口访问宿主，
+Ability Kit 和 N-API 的使用集中在桥接与宿主代码中。
+
 ## 构建
 
 在本目录执行以下命令。将 `DEVECO_HOME` 指向含有 `bin/hvigorw`、

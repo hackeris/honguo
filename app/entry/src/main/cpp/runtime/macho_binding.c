@@ -1,4 +1,4 @@
-#include "fixture_binding.h"
+#include "macho_binding.h"
 
 #include <string.h>
 
@@ -41,7 +41,7 @@ static bool read_string(const uint8_t **cursor, const uint8_t *end, const char *
     return true;
 }
 
-static bool find_export(struct fixture_bytes trie, const char *symbol, uint64_t *offset)
+static bool find_export(struct macho_bytes trie, const char *symbol, uint64_t *offset)
 {
     uint64_t node = 0;
     while (node < trie.size) {
@@ -81,7 +81,7 @@ static bool find_export(struct fixture_bytes trie, const char *symbol, uint64_t 
     return false;
 }
 
-uint8_t *fixture_find_code_export(const struct fixture_exports *library, const char *symbol)
+uint8_t *macho_find_code_export(const struct macho_exports *library, const char *symbol)
 {
     uint64_t offset;
     if (!find_export(library->trie, symbol, &offset) ||
@@ -92,11 +92,11 @@ uint8_t *fixture_find_code_export(const struct fixture_exports *library, const c
     return library->base + (size_t)offset;
 }
 
-bool fixture_patch_trap(const struct fixture_exports *library, const char *trap_name,
+bool macho_patch_trap(const struct macho_exports *library, const char *trap_name,
     const char *trampoline_name, void *handler_slot, uintptr_t handler)
 {
-    uint8_t *trap = fixture_find_code_export(library, trap_name);
-    const uint8_t *trampoline = fixture_find_code_export(library, trampoline_name);
+    uint8_t *trap = macho_find_code_export(library, trap_name);
+    const uint8_t *trampoline = macho_find_code_export(library, trampoline_name);
     if (trap == NULL || trampoline == NULL) {
         return false;
     }
@@ -116,8 +116,8 @@ bool fixture_patch_trap(const struct fixture_exports *library, const char *trap_
     return true;
 }
 
-bool fixture_bind_pointer(struct fixture_bytes stream, uint32_t segment_index,
-    uint64_t segment_offset, void *slot, const struct fixture_exports *library)
+bool macho_bind_pointer(struct macho_bytes stream, uint32_t segment_index,
+    uint64_t segment_offset, void *slot, const struct macho_exports *library)
 {
     if (stream.size == 0 || library->trie.size == 0) {
         return false;
@@ -157,7 +157,7 @@ bool fixture_bind_pointer(struct fixture_bytes stream, uint32_t segment_index,
                     segment != segment_index || offset != segment_offset || symbol == NULL) {
                     return false;
                 }
-                address = (uintptr_t)fixture_find_code_export(library, symbol);
+                address = (uintptr_t)macho_find_code_export(library, symbol);
                 if (address == 0) {
                     return false;
                 }

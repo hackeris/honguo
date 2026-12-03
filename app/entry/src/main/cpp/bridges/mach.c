@@ -1,5 +1,5 @@
-#include "fixture_mach.h"
-#include "fixture_mach_protocol.h"
+#include "mach.h"
+#include "mach_protocol.h"
 
 #include <AbilityKit/native_child_process.h>
 #include <errno.h>
@@ -59,9 +59,9 @@ static int32_t dispatch_mach_msg(struct fixture_mach_message *message, uint32_t 
     return 0;
 }
 
-bool fixture_mach_patch(const struct fixture_exports *library, void *message_slot)
+bool fixture_mach_patch(const struct macho_exports *library, void *message_slot)
 {
-    return fixture_patch_trap(library, "_honguo_mach_trap", "_honguo_mach_trampoline",
+    return macho_patch_trap(library, "_honguo_mach_trap", "_honguo_mach_trampoline",
         message_slot, (uintptr_t)&dispatch_mach_msg);
 }
 

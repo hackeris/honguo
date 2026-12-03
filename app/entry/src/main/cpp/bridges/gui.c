@@ -1,4 +1,4 @@
-#include "fixture_gui.h"
+#include "gui.h"
 
 #include <math.h>
 #include <string.h>
@@ -20,9 +20,9 @@ static void capture_fill_rect(void *context, struct fixture_gui_rect rect)
     active_context->stage = "ok";
 }
 
-bool fixture_gui_install(const struct fixture_exports *library, void *draw_slot)
+bool fixture_gui_install(const struct macho_exports *library, void *draw_slot)
 {
-    if (fixture_find_code_export(library, "_CGContextFillRect") == NULL) {
+    if (macho_find_code_export(library, "_CGContextFillRect") == NULL) {
         return false;
     }
     const uintptr_t handler = (uintptr_t)&capture_fill_rect;
