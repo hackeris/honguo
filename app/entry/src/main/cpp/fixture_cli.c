@@ -40,26 +40,8 @@ static int64_t capture_write(int descriptor, const char *source, size_t length, 
 
 bool fixture_cli_patch_write(const struct fixture_exports *library, void *output_slot)
 {
-    uint8_t *trap = fixture_find_code_export(library, "_honguo_write_trap");
-    const uint8_t *trampoline = fixture_find_code_export(library, "_honguo_write_trampoline");
-    if (trap == NULL || trampoline == NULL) {
-        return false;
-    }
-
-    uint32_t instruction;
-    memcpy(&instruction, trap, sizeof(instruction));
-    const ptrdiff_t displacement = trampoline - trap;
-    const ptrdiff_t reach = (ptrdiff_t)1 << 27;
-    if (instruction != UINT32_C(0xd4001001) || displacement % 4 != 0 ||
-        displacement < -reach || displacement >= reach) {
-        return false;
-    }
-
-    const uintptr_t handler = (uintptr_t)&capture_write;
-    memcpy(output_slot, &handler, sizeof(handler));
-    const uint32_t branch = UINT32_C(0x14000000) | ((uint32_t)(displacement / 4) & UINT32_C(0x03ffffff));
-    memcpy(trap, &branch, sizeof(branch));
-    return true;
+    return fixture_patch_trap(library, "_honguo_write_trap", "_honguo_write_trampoline",
+        output_slot, (uintptr_t)&capture_write);
 }
 
 struct fixture_cli_result fixture_cli_call(uintptr_t address, const char *argument,

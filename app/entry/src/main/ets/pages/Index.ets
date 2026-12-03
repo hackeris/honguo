@@ -6,6 +6,7 @@ import { hilog } from '@kit.PerformanceAnalysisKit';
 struct Index {
   @State private status: string = '';
   @State private cliArgument: string = 'Honguo CLI';
+  @State private machRunning: boolean = false;
 
   private runFixture(): void {
     const result = fixture.runBuiltInFixture();
@@ -49,6 +50,26 @@ struct Index {
     hilog.info(0x0, 'DarwinCore', 'Darwin CLI exited %{public}d', result.exitCode);
   }
 
+  private async runMach(): Promise<void> {
+    this.machRunning = true;
+    try {
+      const result = await fixture.runBuiltInMach();
+      if (result.stage !== 'ok') {
+        this.status = `执行失败（${result.stage}，错误码 ${result.errorCode}）`;
+        hilog.error(0x0, 'DarwinCore', 'Mach fixture failed at %{public}s (%{public}d)',
+          result.stage, result.errorCode);
+        return;
+      }
+      this.status = `通过，Mach 回包 ${result.value}，主进程 ${result.parentPid}，服务进程 ${result.childPid}`;
+      hilog.info(0x0, 'DarwinCore', 'Mach fixture reply %{public}d, parent %{public}d, server %{public}d',
+        result.value, result.parentPid, result.childPid);
+    } catch {
+      this.reportFailure('Mach fixture', 'Native 异步调用', 0);
+    } finally {
+      this.machRunning = false;
+    }
+  }
+
   private reportFailure(sample: string, stage: string, errno: number): void {
     const detail = errno === 0 ? stage : `${stage}，errno ${errno}`;
     this.status = `执行失败（${detail}）`;
@@ -76,6 +97,9 @@ struct Index {
         .onChange((value: string) => this.cliArgument = value)
       Button('运行 CLI 样例')
         .onClick(() => this.runCli())
+      Button('运行 Mach 消息样例')
+        .enabled(!this.machRunning)
+        .onClick(() => this.runMach())
       if (this.status.length > 0) {
         Text(this.status)
           .fontSize(18)

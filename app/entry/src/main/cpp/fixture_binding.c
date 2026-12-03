@@ -92,6 +92,30 @@ uint8_t *fixture_find_code_export(const struct fixture_exports *library, const c
     return library->base + (size_t)offset;
 }
 
+bool fixture_patch_trap(const struct fixture_exports *library, const char *trap_name,
+    const char *trampoline_name, void *handler_slot, uintptr_t handler)
+{
+    uint8_t *trap = fixture_find_code_export(library, trap_name);
+    const uint8_t *trampoline = fixture_find_code_export(library, trampoline_name);
+    if (trap == NULL || trampoline == NULL) {
+        return false;
+    }
+
+    uint32_t instruction;
+    memcpy(&instruction, trap, sizeof(instruction));
+    const ptrdiff_t displacement = trampoline - trap;
+    const ptrdiff_t reach = (ptrdiff_t)1 << 27;
+    if (instruction != UINT32_C(0xd4001001) || displacement == 0 || displacement % 4 != 0 ||
+        displacement < -reach || displacement >= reach) {
+        return false;
+    }
+
+    memcpy(handler_slot, &handler, sizeof(handler));
+    const uint32_t branch = UINT32_C(0x14000000) | ((uint32_t)(displacement / 4) & UINT32_C(0x03ffffff));
+    memcpy(trap, &branch, sizeof(branch));
+    return true;
+}
+
 bool fixture_bind_pointer(struct fixture_bytes stream, uint32_t segment_index,
     uint64_t segment_offset, void *slot, const struct fixture_exports *library)
 {

@@ -32,13 +32,19 @@ build_macho_fixture(dylib_add INSTALL_NAME @loader_path/libhonguo_fixture.dylib)
 build_macho_fixture(dylib_client LINK_WITH "${dylib_add_image}")
 build_macho_fixture(cli_io INSTALL_NAME /usr/lib/libSystem.B.dylib)
 build_macho_fixture(cli_echo LINK_WITH "${cli_io_image}")
+build_macho_fixture(mach_kernel INSTALL_NAME /usr/lib/system/libsystem_kernel.dylib)
+build_macho_fixture(mach_client LINK_WITH "${mach_kernel_image}")
 
 configure_file(fixture/blob.S.in fixture_blob.S @ONLY)
 set(fixture_blob "${CMAKE_CURRENT_BINARY_DIR}/fixture_blob.S")
 set_source_files_properties("${fixture_blob}" PROPERTIES OBJECT_DEPENDS
-  "${compute_image};${counter_image};${dylib_add_image};${dylib_client_image};${cli_io_image};${cli_echo_image}")
+  "${compute_image};${counter_image};${dylib_add_image};${dylib_client_image};${cli_io_image};${cli_echo_image};${mach_kernel_image};${mach_client_image}")
 add_library(darwin_fixture SHARED
-  fixture_binding.c fixture_cli.c fixture_runner.c napi_fixture.c "${fixture_blob}")
+  fixture_binding.c fixture_cli.c fixture_mach.c fixture_runner.c napi_fixture.c "${fixture_blob}")
 target_compile_features(darwin_fixture PRIVATE c_std_11)
 target_compile_options(darwin_fixture PRIVATE $<$<COMPILE_LANGUAGE:C>:-Wall;-Wextra>)
-target_link_libraries(darwin_fixture PRIVATE libace_napi.z.so)
+target_link_libraries(darwin_fixture PRIVATE libace_napi.z.so libchild_process.so)
+
+add_library(darwin_mach_service SHARED fixture_mach_service.c)
+target_compile_features(darwin_mach_service PRIVATE c_std_11)
+target_compile_options(darwin_mach_service PRIVATE -Wall -Wextra)

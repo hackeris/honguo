@@ -18,6 +18,8 @@ struct fixture_exports {
 };
 
 uint8_t *fixture_find_code_export(const struct fixture_exports *library, const char *symbol);
+bool fixture_patch_trap(const struct fixture_exports *library, const char *trap_name,
+    const char *trampoline_name, void *handler_slot, uintptr_t handler);
 bool fixture_bind_pointer(struct fixture_bytes stream, uint32_t segment_index,
     uint64_t segment_offset, void *slot, const struct fixture_exports *library);
 

@@ -18,3 +18,13 @@ export interface CliResult {
 }
 
 export const runBuiltInCli: (argument: string) => CliResult;
+
+export interface MachResult {
+  stage: string;
+  errorCode: number;
+  parentPid: number;
+  childPid: number;
+  value: number;
+}
+
+export const runBuiltInMach: () => Promise<MachResult>;

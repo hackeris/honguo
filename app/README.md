@@ -12,6 +12,10 @@ HarmonyOS ARM64 实验应用。Native 层按 Mach-O 的虚拟地址差装载内�
 - 「运行 CLI 样例」将输入作为 Mach-O 主程序的 `argv[1]`。主程序动态调用
   自建 `libSystem.B.dylib` 的 `write` 入口，宿主接收 stdout，界面显示
   输出和退出码。默认参数是 `Honguo CLI`，预期退出码为 `0`。
+- 「运行 Mach 消息样例」由 Mach-O 客户端调用动态库中的 `mach_msg`，
+  通过宿主转发 32 字节请求给 NativeChildProcess 服务。样例分配一对固定端口名，
+  按请求和回包的消息头校验端口与消息 ID，并检查无效目的端口和服务连接回收。
+  验收值是回包 `42` 和两个不同的进程号。
 
 执行失败时，界面显示阶段和可用的 errno。
 

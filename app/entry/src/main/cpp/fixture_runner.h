@@ -22,11 +22,21 @@ struct fixture_cli_result {
     char output[FIXTURE_CLI_MAX_ARGUMENT + 1];
 };
 
+struct fixture_mach_result {
+    const char *stage;
+    int error_number;
+    int32_t parent_pid;
+    int32_t child_pid;
+    uint32_t value;
+};
+
 struct fixture_result fixture_run(const uint8_t *image, size_t image_size);
 struct fixture_result fixture_run_counter(const uint8_t *image, size_t image_size);
 struct fixture_result fixture_run_linked(const uint8_t *image, size_t image_size,
     const uint8_t *dylib, size_t dylib_size);
 struct fixture_cli_result fixture_run_cli(const uint8_t *image, size_t image_size,
     const uint8_t *dylib, size_t dylib_size, const char *argument, size_t argument_size);
+struct fixture_mach_result fixture_run_mach(const uint8_t *image, size_t image_size,
+    const uint8_t *dylib, size_t dylib_size);
 
 #endif
