@@ -19,6 +19,10 @@ extern const uint8_t darwin_mach_kernel_begin[];
 extern const uint8_t darwin_mach_kernel_end[];
 extern const uint8_t darwin_mach_client_begin[];
 extern const uint8_t darwin_mach_client_end[];
+extern const uint8_t darwin_gui_coregraphics_begin[];
+extern const uint8_t darwin_gui_coregraphics_end[];
+extern const uint8_t darwin_gui_client_begin[];
+extern const uint8_t darwin_gui_client_end[];
 
 static napi_value to_napi_result(napi_env env, struct fixture_result result)
 {
@@ -177,6 +181,47 @@ static napi_value run_built_in_mach(napi_env env, napi_callback_info info)
     return promise;
 }
 
+static napi_value run_built_in_gui(napi_env env, napi_callback_info info)
+{
+    size_t count = 2;
+    napi_value args[2];
+    int32_t x;
+    int32_t y;
+    struct fixture_gui_result result = {.stage = "图形样例参数"};
+    if (napi_get_cb_info(env, info, &count, args, NULL, NULL) == napi_ok && count == 2 &&
+        napi_get_value_int32(env, args[0], &x) == napi_ok && napi_get_value_int32(env, args[1], &y) == napi_ok) {
+        const size_t client_size = (uintptr_t)darwin_gui_client_end - (uintptr_t)darwin_gui_client_begin;
+        const size_t dylib_size = (uintptr_t)darwin_gui_coregraphics_end - (uintptr_t)darwin_gui_coregraphics_begin;
+        result = fixture_run_gui(darwin_gui_client_begin, client_size, darwin_gui_coregraphics_begin,
+            dylib_size, x, y);
+    }
+
+    napi_value output;
+    napi_value stage;
+    napi_value error_number;
+    napi_value rect_x;
+    napi_value rect_y;
+    napi_value width;
+    napi_value height;
+    if (napi_create_object(env, &output) != napi_ok ||
+        napi_create_string_utf8(env, result.stage, NAPI_AUTO_LENGTH, &stage) != napi_ok ||
+        napi_create_int32(env, result.error_number, &error_number) != napi_ok ||
+        napi_create_double(env, result.rect.x, &rect_x) != napi_ok ||
+        napi_create_double(env, result.rect.y, &rect_y) != napi_ok ||
+        napi_create_double(env, result.rect.width, &width) != napi_ok ||
+        napi_create_double(env, result.rect.height, &height) != napi_ok ||
+        napi_set_named_property(env, output, "stage", stage) != napi_ok ||
+        napi_set_named_property(env, output, "errno", error_number) != napi_ok ||
+        napi_set_named_property(env, output, "x", rect_x) != napi_ok ||
+        napi_set_named_property(env, output, "y", rect_y) != napi_ok ||
+        napi_set_named_property(env, output, "width", width) != napi_ok ||
+        napi_set_named_property(env, output, "height", height) != napi_ok) {
+        napi_throw_error(env, NULL, "Could not create graphics result");
+        return NULL;
+    }
+    return output;
+}
+
 static napi_value init(napi_env env, napi_value exports)
 {
     const napi_property_descriptor fixture_exports[] = {
@@ -203,6 +248,11 @@ static napi_value init(napi_env env, napi_value exports)
         {
             .utf8name = "runBuiltInMach",
             .method = run_built_in_mach,
+            .attributes = napi_default,
+        },
+        {
+            .utf8name = "runBuiltInGui",
+            .method = run_built_in_gui,
             .attributes = napi_default,
         },
     };

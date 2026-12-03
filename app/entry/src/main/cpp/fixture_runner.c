@@ -1,6 +1,7 @@
 #include "fixture_runner.h"
 #include "fixture_binding.h"
 #include "fixture_cli.h"
+#include "fixture_gui.h"
 #include "fixture_mach.h"
 
 #include <errno.h>
@@ -35,7 +36,7 @@ enum fixture_kind {
     FIXTURE_COUNTER,
     FIXTURE_DYLIB_CLIENT,
     FIXTURE_DYLIB_LIBRARY,
-    FIXTURE_TRAP_LIBRARY,
+    FIXTURE_BRIDGE_LIBRARY,
 };
 
 #define MH_MAGIC_64 UINT32_C(0xfeedfacf)
@@ -279,14 +280,14 @@ static struct fixture_result map_fixture(const uint8_t *image, size_t image_size
     enum fixture_kind kind, struct mapped_fixture *fixture)
 {
     const bool is_client = kind == FIXTURE_DYLIB_CLIENT;
-    const bool needs_trap_patch = kind == FIXTURE_TRAP_LIBRARY;
-    const bool is_library = kind == FIXTURE_DYLIB_LIBRARY || needs_trap_patch;
-    const bool require_data = kind == FIXTURE_COUNTER || is_client || needs_trap_patch;
+    const bool needs_bridge = kind == FIXTURE_BRIDGE_LIBRARY;
+    const bool is_library = kind == FIXTURE_DYLIB_LIBRARY || needs_bridge;
+    const bool require_data = kind == FIXTURE_COUNTER || is_client || needs_bridge;
     struct fixture_layout layout = {0};
     if (!read_fixture_layout(image, image_size, is_library ? MH_DYLIB : MH_EXECUTE, &layout) ||
         (layout.data.vm_size != 0) != require_data || layout.constant_data != is_client ||
         (layout.bindings.size != 0) != is_client ||
-        (needs_trap_patch && (layout.data_size != sizeof(uintptr_t) ||
+        (needs_bridge && (layout.data_size != sizeof(uintptr_t) ||
             (layout.data_offset % sizeof(uintptr_t)) != 0)) ||
         (layout.dylib_name != NULL) != (is_client || is_library)) {
         return (struct fixture_result){.stage = "Mach-O"};
@@ -340,7 +341,7 @@ static struct fixture_result map_fixture(const uint8_t *image, size_t image_size
         .data = require_data ? memory + (size_t)data_offset : NULL,
         .layout = layout,
     };
-    if (!needs_trap_patch) {
+    if (!needs_bridge) {
         const int error = seal_fixture_text(&mapped);
         if (error != 0) {
             munmap(memory, (size_t)span);
@@ -476,17 +477,17 @@ struct fixture_result fixture_run_linked(const uint8_t *image, size_t image_size
     return result;
 }
 
-typedef bool (*trap_patcher)(const struct fixture_exports *, void *);
+typedef bool (*bridge_installer)(const struct fixture_exports *, void *);
 
-static struct fixture_result activate_trap_library(const struct mapped_fixture *client,
-    const struct mapped_fixture *library, trap_patcher patch)
+static struct fixture_result activate_bridge_library(const struct mapped_fixture *client,
+    const struct mapped_fixture *library, bridge_installer install)
 {
     const struct fixture_exports exports = image_exports(library);
-    if (!patch(&exports, library->data + (size_t)library->layout.data_offset)) {
-        return (struct fixture_result){.stage = "Darwin trap"};
+    if (!install(&exports, library->data + (size_t)library->layout.data_offset)) {
+        return (struct fixture_result){.stage = "Darwin 调用桥"};
     }
     if (mprotect(library->data, (size_t)library->layout.data.vm_size, PROT_READ) != 0) {
-        return (struct fixture_result){.stage = "mprotect trap bridge", .error_number = errno};
+        return (struct fixture_result){.stage = "mprotect 调用桥", .error_number = errno};
     }
     const int error = seal_fixture_text(library);
     if (error != 0) {
@@ -495,18 +496,18 @@ static struct fixture_result activate_trap_library(const struct mapped_fixture *
     return bind_library(client, library);
 }
 
-static struct fixture_result load_trap_client(struct fixture_bytes executable_image,
+static struct fixture_result load_bridge_client(struct fixture_bytes executable_image,
     struct fixture_bytes library_image, struct mapped_fixture *client, struct mapped_fixture *library,
-    trap_patcher patch)
+    bridge_installer install)
 {
     struct fixture_result result = map_fixture(executable_image.data, executable_image.size,
         FIXTURE_DYLIB_CLIENT, client);
     if (result.stage != NULL) {
         return result;
     }
-    result = map_fixture(library_image.data, library_image.size, FIXTURE_TRAP_LIBRARY, library);
+    result = map_fixture(library_image.data, library_image.size, FIXTURE_BRIDGE_LIBRARY, library);
     if (result.stage == NULL) {
-        result = activate_trap_library(client, library, patch);
+        result = activate_bridge_library(client, library, install);
         if (result.stage == NULL) {
             return result;
         }
@@ -516,7 +517,7 @@ static struct fixture_result load_trap_client(struct fixture_bytes executable_im
     return result;
 }
 
-static int unmap_trap_client(const struct mapped_fixture *client, const struct mapped_fixture *library)
+static int unmap_bridge_client(const struct mapped_fixture *client, const struct mapped_fixture *library)
 {
     const int library_error = munmap(library->base, library->size) == 0 ? 0 : errno;
     const int client_error = munmap(client->base, client->size) == 0 ? 0 : errno;
@@ -533,14 +534,14 @@ struct fixture_cli_result fixture_run_cli(const uint8_t *image, size_t image_siz
 
     struct mapped_fixture client;
     struct mapped_fixture library;
-    const struct fixture_result loaded = load_trap_client((struct fixture_bytes){image, image_size},
+    const struct fixture_result loaded = load_bridge_client((struct fixture_bytes){image, image_size},
         (struct fixture_bytes){dylib, dylib_size}, &client, &library, fixture_cli_patch_write);
     if (loaded.stage != NULL) {
         return (struct fixture_cli_result){.stage = loaded.stage, .error_number = loaded.error_number};
     }
 
     struct fixture_cli_result result = fixture_cli_call(client.entry_address, argument, argument_size);
-    const int error = unmap_trap_client(&client, &library);
+    const int error = unmap_bridge_client(&client, &library);
     if (error != 0 && strcmp(result.stage, "ok") == 0) {
         result.stage = "munmap";
         result.error_number = error;
@@ -553,14 +554,38 @@ struct fixture_mach_result fixture_run_mach(const uint8_t *image, size_t image_s
 {
     struct mapped_fixture client;
     struct mapped_fixture library;
-    const struct fixture_result loaded = load_trap_client((struct fixture_bytes){image, image_size},
+    const struct fixture_result loaded = load_bridge_client((struct fixture_bytes){image, image_size},
         (struct fixture_bytes){dylib, dylib_size}, &client, &library, fixture_mach_patch);
     if (loaded.stage != NULL) {
         return (struct fixture_mach_result){.stage = loaded.stage, .error_number = loaded.error_number};
     }
 
     struct fixture_mach_result result = fixture_mach_call(client.entry_address);
-    const int error = unmap_trap_client(&client, &library);
+    const int error = unmap_bridge_client(&client, &library);
+    if (error != 0 && strcmp(result.stage, "ok") == 0) {
+        result.stage = "munmap";
+        result.error_number = error;
+    }
+    return result;
+}
+
+struct fixture_gui_result fixture_run_gui(const uint8_t *image, size_t image_size,
+    const uint8_t *dylib, size_t dylib_size, int32_t x, int32_t y)
+{
+    if (x < 0 || x >= FIXTURE_GUI_WIDTH || y < 0 || y >= FIXTURE_GUI_HEIGHT) {
+        return (struct fixture_gui_result){.stage = "Core Graphics 输入坐标"};
+    }
+
+    struct mapped_fixture client;
+    struct mapped_fixture library;
+    const struct fixture_result loaded = load_bridge_client((struct fixture_bytes){image, image_size},
+        (struct fixture_bytes){dylib, dylib_size}, &client, &library, fixture_gui_install);
+    if (loaded.stage != NULL) {
+        return (struct fixture_gui_result){.stage = loaded.stage, .error_number = loaded.error_number};
+    }
+
+    struct fixture_gui_result result = fixture_gui_call(client.entry_address, x, y);
+    const int error = unmap_bridge_client(&client, &library);
     if (error != 0 && strcmp(result.stage, "ok") == 0) {
         result.stage = "munmap";
         result.error_number = error;

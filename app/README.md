@@ -16,6 +16,8 @@ HarmonyOS ARM64 实验应用。Native 层按 Mach-O 的虚拟地址差装载内�
   通过宿主转发 32 字节请求给 NativeChildProcess 服务。样例分配一对固定端口名，
   按请求和回包的消息头校验端口与消息 ID，并检查无效目的端口和服务连接回收。
   验收值是回包 `42` 和两个不同的进程号。
+- 「运行图形样例」动态调用 Core Graphics 的 `CGContextFillRect`，由 ArkUI
+  Canvas 显示 guest 计算的矩形。点击画布后，点击坐标会传入 Mach-O 并触发重绘。
 
 执行失败时，界面显示阶段和可用的 errno。
 
@@ -50,3 +52,5 @@ export DEVECO_SDK_HOME="$DEVECO_HOME/sdk"
 调试签名使用包名 `app.hackeris.honguo`，Profile 需包含
 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`。将签名 HAP 安装到
 Profile 已登记的目标平板或 2-in-1 后，依次运行样例。日志标签为 `DarwinCore`。
+
+三阶段真机结果与覆盖范围见 [HarmonyOS ARM64 运行路径验收](docs/compatibility-validation.md)。

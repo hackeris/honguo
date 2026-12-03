@@ -1,0 +1,25 @@
+# HarmonyOS ARM64 运行路径验收
+
+在 HarmonyOS API 26 的 ARM64 Pad 上，用同一个调试签名 HAP 验证了动态 CLI、
+跨进程 Mach 消息和触摸重绘。样例均由项目源码构建为 macOS ARM64 Mach-O，并在
+HarmonyOS 端装载执行。
+
+| 阶段 | 真机验收 |
+| --- | --- |
+| M1 动态 CLI | 主程序通过 dylib 绑定调用源码构建的 `write` 入口。宿主传入 `argv[1]`，接收 stdout，主程序返回退出码 `0`。计算、数据段和单指针动态绑定样例一并通过。 |
+| M2 跨进程 Darwin 服务 | Mach-O 调用 `mach_msg`，请求经本机 Unix socket 交给独立的 NativeChildProcess。无效目的端口先返回错误，合法请求回包 `42`，并核对不同的 PID 和服务连接关闭。连续运行两次获得两个服务进程。 |
+| M3 轻量 GUI | Mach-O 调用 `CGContextFillRect`，宿主 Canvas 显示矩形。触摸坐标重新进入 Mach-O 后，矩形从 `(16,18)` 移到 `(144,88)`，大小为 `96 × 40`。触摸前后都核对了画布像素。 |
+
+M1 采用内置 dylib、导出字典树和普通非惰性指针绑定，`write` 通过自有
+Darwin ARM64 trap 入口接入宿主。M2 使用 Mach 消息头和一对样例端口名，
+服务按每次调用独立启动。M3 接入单个 Core Graphics 绘制接口，并通过
+ArkUI 转换坐标后上屏。通用 `dyld`、Mach port 权利管理、AppKit 窗口和第三方
+应用兼容性分别需要额外验收。
+[XNU Mach 消息定义](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/mach/message.h) ·
+[Apple CGContextFillRect 文档](https://developer.apple.com/documentation/coregraphics/cgcontext/fill%28_%3A%29-7a0rk?language=objc)
+
+## 复验
+
+按 [构建说明](../README.md) 安装签名 HAP 后，运行 CLI 样例并核对输出与输入、
+退出码 `0`。连续运行两次 Mach 消息样例，核对回包和不同的服务 PID。运行图形
+样例后点击画布右上角，核对矩形的位置变化。日志标签为 `DarwinCore`。

@@ -28,3 +28,14 @@ export interface MachResult {
 }
 
 export const runBuiltInMach: () => Promise<MachResult>;
+
+export interface GuiResult {
+  stage: string;
+  errno: number;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+}
+
+export const runBuiltInGui: (x: number, y: number) => GuiResult;

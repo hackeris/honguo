@@ -7,6 +7,9 @@ struct Index {
   @State private status: string = '';
   @State private cliArgument: string = 'Honguo CLI';
   @State private machRunning: boolean = false;
+  private readonly guiWidth: number = 240;
+  private readonly guiHeight: number = 128;
+  private readonly canvas: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
 
   private runFixture(): void {
     const result = fixture.runBuiltInFixture();
@@ -70,6 +73,25 @@ struct Index {
     }
   }
 
+  private paintCanvasBackground(): void {
+    this.canvas.fillStyle = '#E7EDF2';
+    this.canvas.fillRect(0, 0, this.guiWidth, this.guiHeight);
+  }
+
+  private runGui(x: number, y: number): void {
+    const result = fixture.runBuiltInGui(x, y);
+    if (result.stage !== 'ok') {
+      this.reportFailure('Core Graphics fixture', result.stage, result.errno);
+      return;
+    }
+    this.paintCanvasBackground();
+    this.canvas.fillStyle = '#226F63';
+    this.canvas.fillRect(result.x, this.guiHeight - result.y - result.height, result.width, result.height);
+    this.status = `通过，图形矩形 ${result.x},${result.y} ${result.width}×${result.height}`;
+    hilog.info(0x0, 'DarwinCore', 'Core Graphics draw %{public}d,%{public}d %{public}dx%{public}d',
+      result.x, result.y, result.width, result.height);
+  }
+
   private reportFailure(sample: string, stage: string, errno: number): void {
     const detail = errno === 0 ? stage : `${stage}，errno ${errno}`;
     this.status = `执行失败（${detail}）`;
@@ -78,37 +100,51 @@ struct Index {
   }
 
   build() {
-    Column({ space: 20 }) {
-      Text('Darwin Core')
-        .fontSize(32)
-        .fontWeight(FontWeight.Bold)
-      Text('运行内置的 macOS ARM64 Mach-O 样例。')
-        .fontSize(16)
-      Button('运行样例')
-        .onClick(() => this.runFixture())
-      Button('运行数据段样例')
-        .onClick(() => this.runCounter())
-      Button('运行动态库样例')
-        .onClick(() => this.runLinked())
-      TextInput({ placeholder: 'CLI 参数', text: this.cliArgument })
-        .width('80%')
-        .constraintSize({ maxWidth: 420 })
-        .maxLength(256)
-        .onChange((value: string) => this.cliArgument = value)
-      Button('运行 CLI 样例')
-        .onClick(() => this.runCli())
-      Button('运行 Mach 消息样例')
-        .enabled(!this.machRunning)
-        .onClick(() => this.runMach())
-      if (this.status.length > 0) {
-        Text(this.status)
-          .fontSize(18)
-          .textAlign(TextAlign.Center)
+    Scroll() {
+      Column({ space: 12 }) {
+        Text('Darwin Core')
+          .fontSize(32)
+          .fontWeight(FontWeight.Bold)
+        Text('运行内置的 macOS ARM64 Mach-O 样例。')
+          .fontSize(16)
+        Row({ space: 8 }) {
+          Button('运行样例').onClick(() => this.runFixture())
+          Button('运行数据段样例').onClick(() => this.runCounter())
+          Button('运行动态库样例').onClick(() => this.runLinked())
+        }
+        TextInput({ placeholder: 'CLI 参数', text: this.cliArgument })
+          .width('80%')
+          .constraintSize({ maxWidth: 420 })
+          .maxLength(256)
+          .onChange((value: string) => this.cliArgument = value)
+        Row({ space: 8 }) {
+          Button('运行 CLI 样例').onClick(() => this.runCli())
+          Button('运行 Mach 消息样例')
+            .enabled(!this.machRunning)
+            .onClick(() => this.runMach())
+        }
+        Button('运行图形样例').onClick(() => this.runGui(16, 18))
+        Canvas(this.canvas)
+          .id('guest-canvas')
+          .accessibilityText('Mach-O 绘图区')
+          .width(this.guiWidth)
+          .height(this.guiHeight)
+          .onReady(() => this.paintCanvasBackground())
+          .onClick((event: ClickEvent) => {
+            const x = Math.min(this.guiWidth - 1, Math.max(0, Math.floor(event.x)));
+            const y = Math.min(this.guiHeight - 1, Math.max(0, Math.floor(this.guiHeight - event.y)));
+            this.runGui(x, y);
+          })
+        if (this.status.length > 0) {
+          Text(this.status)
+            .fontSize(18)
+            .textAlign(TextAlign.Center)
+        }
       }
+      .width('100%')
+      .padding(24)
     }
     .width('100%')
     .height('100%')
-    .justifyContent(FlexAlign.Center)
-    .padding(24)
   }
 }
