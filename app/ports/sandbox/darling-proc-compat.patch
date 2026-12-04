@@ -1,0 +1,393 @@
+diff --git a/docs/design/filesystem.md b/docs/design/filesystem.md
+index d7b803efc33cdffa81706501ac0f0f0fecb1e1f3..4ccfa59ac158311f13ff95caf900488a3d6cdea6 100644
+--- a/docs/design/filesystem.md
++++ b/docs/design/filesystem.md
+@@ -147,7 +147,7 @@ guest 的软链在 guest 命名空间内解析，绝对目标重新从 guest 根
+ - **宿主读取受限时**，观察档及以上用名册持有锁核验已登记的目标进程。桌面会话内的载体打开自身的 `stat`、`statm` 和可读的主线程 `stat`，通过引擎私有套接字把只读句柄交给宿主会话监督循环。监督方在查询时读取内核计数，核对发送者、载体 PID 和启动时刻，并按名册代际应答。guest 仍走既有的读权限与读后身份复核。CPU、RSS、VSZ、运行状态和线程数来自真实载体统计，RSS 与 VSZ 包含载体中的引擎映射。原位 exec 继续使用同一组句柄，桥接 exec 换用新载体的句柄，并累加同一 guest 进程此前已登记载体的 CPU 时间。
+ - **数据来源**：`stat` = 宿主 `/proc/<host_pid>/stat`（线程档 `/proc/<host_pid>/task/<host_tid>/stat`）原文，comm 换成名册 guest 名，pid/ppid 在观察面换成 guest 号；`status` 的 State/Threads/FDSize 取宿主同文件，Name 用名册 guest 名，PPid 在 observe 及以上档取名册行 `guest_ppid`、off 档取宿主文件，Uid/Gid 与 Umask 按身份视图渲染，不搬宿主 Cap/Groups；`statm` = 宿主 `/proc/<host_pid>/statm` 原文（线程共用进程的 statm）；`comm` = 名册 guest 名 + `\n`；`cmdline` = 名册 guest 名 + `\0`。名册行只提供 guest 名、guest/宿主 pid、凭据和启动时刻，没有 argv/exe 路径；宿主 cmdline 含宿主路径与应用参数，按泄漏面不直通。
+ - **统计缺口**：缺少可用统计句柄时，`stat` 与 `status` 回退到名册身份，`statm` 返回七个零字段。逐线程目录仍依赖宿主可读。`cmdline` 提供程序名和结尾 NUL，完整的 guest argv 与逐线程的 `PR_SET_NAME` 可见性待实现。
+-- **不存在与越界**：名册外 pid（宿主进程、其他 app、已退出、pid 复用残行、未登记同 app 进程）在读位 open/stat/access/readlink 四面统一 `ENOENT`；写位打开按本节写位优先规则回 `EACCES`。目标进程存在但请求的文件不在上面的清单里（`exe`、`cwd`、`fd`、`fdinfo`、`maps`、`smaps`、`io`、`environ`、`cgroup`、`ns/*` 等）同样 `ENOENT`，不是 `EACCES`。`task/<tid>` 的 tid 必须是目标宿主线程目录里真实存在的线程（主线程另接受 guest pid 别名）；不存在的 tid、别的进程的 tid、0 与带前导零的数字都 `ENOENT`。
++- **不存在与越界**：名册外 pid（宿主进程、其他 app、已退出、pid 复用残行、未登记同 app 进程）在读位 open/stat/access/readlink 四面统一 `ENOENT`；写位打开按本节写位优先规则回 `EACCES`。目标进程存在但请求的文件不在上面的清单里（`exe`、`cwd`、`fd`、`fdinfo`、`maps`、`smaps`、`io`、`environ`、`cgroup` 等）同样 `ENOENT`，不是 `EACCES`。`ns/user` 和 `ns/mnt` 的跟随式 `stat`、`fstatat`、`statx` 在当前客体视图内提供两种合成身份。每次查询仍核对进程名册。打开 namespace、读取链接与查询其他 namespace 类型仍回 `ENOENT`。`task/<tid>` 的 tid 必须是目标宿主线程目录里真实存在的线程（主线程另接受 guest pid 别名）；不存在的 tid、别的进程的 tid、0 与带前导零的数字都 `ENOENT`。
+ - **自身数字 pid**：`/proc/<自身pid>` 与 `/proc/self` 指向同一个合成目录，支持路径 stat、open 和通过目录 fd 访问已声明子项。`observe` 及以上档也接受自身 guest pid；它与宿主载体号不相等时，仍使用本地 self 视图。目录只列 profile 已声明的 self 子项，多用户档路径属主使用当前 euid/egid。`/proc/<自身pid>/statm` 与 `self/statm` 同源，读取当前宿主载体的内存页统计。
+ - **权限与身份**：文件节点 `0444`、目录 `0555`；对它们的写开继续按本节统一口径回 `EACCES`（内核目录形态是 `EISDIR`，已登记）。节点属主在 `multiuser off`（root 默认档）= 配置身份，在 `multiuser on` = 目标名册行发布的 euid/egid；行凭据未发布时按 fail-closed 回 `ENOENT`，不回落配置身份。`status` 的 Uid/Gid 四列与节点属主同源。逐进程目录 fd 的 `fstat` 使用与路径 `stat` 相同的 guest 属性。
+ - **性能**：路径解析是固定次数的字符串比较；每次名册查询扫 ≤256 行并读一次宿主 `/proc/<host_pid>/stat` 复核启动时刻。按面计：读打开文件 3 次查询（调用方 resolve、open 内 resolve、读完后二次复核），打开目录 2 次（无二次复核），stat/access 在 `multiuser off` 档 2 次、`on` 档 3 次（再加属主查询），readlink 2 次；`task/<tid>` 族每次还要 stat 一次宿主 `/proc/<host_pid>/task/<host_tid>`。目录列举按宿主目录 `getdents64` 读到 EOF（线程多时多轮），文件 open 一次宿主文件读。没有全 `/proc` 扫描，也没有为一次 open 建索引；名册行读取只经 `vfs_pts_roster_card_get_ex`（region 模块的主入口），不直接解释行布局。
+@@ -280,7 +280,7 @@ fd 指向 inode，不指向名字。引擎的 fd 记账里，**路径只用于
+ - **O_TMPFILE**：`fstat` 的类型与 mode 来自匿名 inode（创建时传入的 mode），`fchmod` 只改匿名 inode，`getdents64` 交给内核回 `ENOTDIR`。`linkat(/proc/self/fd/<n>)` 取名使用宿主建链或复制回退。匿名 fd 经 SCM_RIGHTS 传递后仍是无名称 fd。
+ - **SCM_RIGHTS**：接收 fd 补记账后，`fstat`/`fchmod`/`*at` 的 dirfd 基准/`execveat` 的 fd→路径反查与本地 open 的 fd 同源；同一 inode 上的路径 stat 与 fd fstat 看到同一份 guest 属性。`/dev` 透传 fd 反查不到树内名字，按无名称 fd 作答（`fchmod` 直接落设备 fd，宿主权限决定成败）。
+ - **接收 fd 的层别副作用（已登记）**：补记账让接收 fd 有了层别，树内 fd 的 `mmap(PROT_EXEC)` 因此从“无层别直通”切到 `vfs_mm` 的扫描路径。方向是收紧；本地 open 的树内 fd 一直走这条扫描，两者语义一致。
+-- **目录流游标（getdents64）**：目录 fd 按批直读打开的文件描述（首次读复制一个引擎私有目录锚，锚与 guest 目录 fd 共享同一打开文件描述；`/proc` 合成目录仍消费合成流）。“读到哪”记在这份共享的打开文件偏移里（`lseek(62)` 是直通），每批由宿主 `getdents64` 推进。因此 `lseek(fd,0,SEEK_SET)` 后重扫（`rewinddir`）看到期间新增/删除，`lseek(fd,cookie)`（`seekdir`）从该条之后续读，`dup`/`fork` 共享同一打开文件描述所以游标也共享——与内核同形。边界：`count` 小于最小记录（24B）或记录放不下时回 `EINVAL`；`O_PATH` 等不可 `seek` 的目录描述符回 `EBADF`；`SEEK_END` 由宿主内核按真实目录 inode 作答（tmpfs 实测 `EINVAL`），引擎不改写。写回 guest 失败时整批 `-EFAULT`、锚游标回滚到批起点（零消费，下次重发同一批）；目录已删除时宿主 `getdents64` 回 `ENOENT`。合成域目录（`/proc` 等）只有合成流一条读取路径：dup 不复制流，dup 后的号 `getdents64` 回 `ENOTDIR`，不回退直读宿主同名目录。当前读数与目标模型见 [filesystem-fd-consistency.md](filesystem-fd-consistency.md)。
++- **目录流游标（getdents64）**：目录 fd 按批直读打开的文件描述（首次读复制一个引擎私有目录锚，锚与 guest 目录 fd 共享同一打开文件描述；`/proc` 合成目录仍消费合成流）。“读到哪”记在这份共享的打开文件偏移里（`lseek(62)` 是直通），每批由宿主 `getdents64` 推进。因此 `lseek(fd,0,SEEK_SET)` 后重扫（`rewinddir`）看到期间新增/删除，`lseek(fd,cookie)`（`seekdir`）从该条之后续读，`dup`/`fork` 共享同一打开文件描述所以游标也共享——与内核同形。边界：`count` 小于最小记录（24B）或记录放不下时回 `EINVAL`；`O_PATH` 等不可 `seek` 的目录描述符回 `EBADF`；`SEEK_END` 由宿主内核按真实目录 inode 作答（tmpfs 实测 `EINVAL`），引擎不改写。写回 guest 失败时整批 `-EFAULT`、锚游标回滚到批起点（零消费，下次重发同一批）；目录已删除时宿主 `getdents64` 回 `ENOENT`。合成域目录（`/proc` 等）只有合成流一条读取路径。`dup` 为同一合成流增加独立的引擎私有 fd 引用，继续使用真实目录 fd 的共享游标。缺少合成流时 `getdents64` 回 `ENOTDIR`。当前读数与目标模型见 [filesystem-fd-consistency.md](filesystem-fd-consistency.md)。
+ - **工作目录对象**：`chdir` 和 `fchdir` 让内核持有目录。`getcwd` 和相对名解析将其当前位置映射回 guest。目录改名后名称随对象变化，删除后 `getcwd` 返回 `ENOENT`。同进程线程共享这个工作目录，宿主路径操作应使用绝对路径。 [目录 fd 与工作目录](filesystem-fd-consistency.md)
+ - **exec 权限与换身份（已接线）**：guest 可执行位只有一个判定源 `vfs_identity_exec_check`：guest mode 键优先、缺失回落物理 mode；`multiuser on` 时最终 X 走 `vfs_perm_exec`（有效身份 + 附加组 + 能力）；`multiuser off` 按 fake root 零能力语义判（运行时身份 + 属主/属组/其他位，xattr 属主非 0 的 0700 文件对 uid 0 也回 `EACCES`）；软链 fd 回 `ELOOP`，目录/设备/FIFO 回 `EACCES`，属性读失败回 `-errno`。`multiuser on` 的最终 ELF 装载前还会应用 setuid/setgid 位并计算 AT_SECURE（nnp 置位时不提升；脚本自身的位忽略、解释器的位生效），初始栈与 `/proc/self/auxv` 同值；`multiuser off` 与首装/宿主外部装载不应用文件 setuid 位。三个入口都在装载之前判定：`do_exec` 在路径解析后、试开与取参之前（内核 `alloc_bprm` 先 `do_open_execat` 判权限、后 `copy_strings` 拷 argv，所以“无执行位 + 坏 argv”回 `EACCES` 而不是 `EFAULT`，本机 6.6 原生实测同一结果；失败把 errno 原样返回 guest，进程存活；`-ENOENT`/`-ENOTDIR` 也只表示目标不存在，不再回退到内嵌载体）、`do_execveat` 空名分支在 fd 校验后、guest 路径反查前（fd 面判定）、`rootfs_load_and_run` **先 open 目标、再用同一个 fd 复核**（避免路径 stat 与 open 之间的 TOCTOU 窗）。装载时点复核失败时，装载器把 `0x80|errno` 令牌写到通知管，桥收尸后把 `-errno` 返回 guest，并复原 SIGCHLD 掩码。**open 自身失败**（典型 = shebang 解释器不存在/不可读）也走同一通道：errno 直接来自 open（`ENOENT`/`EACCES`/`ELOOP`/`ENOTDIR` 等），不是猜的；只有“实际装载失败”（fstat/读/shebang 格式/ELF 校验）才维持 126 死法。
+ - **无名称 fd 的 fexecve**：`execveat(fd, "", AT_EMPTY_PATH)` 先过 fd 面 exec 门，再按 `vfs_fd_guest_path` 取 guest 路径进入装载。按 fd 的来路分三类，不能混成一句“内核回 ETXTBSY”：
+diff --git a/entry/src/main/cpp/sandbox/tests_proc_roster.c b/entry/src/main/cpp/sandbox/tests_proc_roster.c
+index c766d6df274639d543bcea863ac64834e9624deb..15334ec0cfb3b761cc8831f53b0a0300f024f6d9 100644
+--- a/entry/src/main/cpp/sandbox/tests_proc_roster.c
++++ b/entry/src/main/cpp/sandbox/tests_proc_roster.c
+@@ -357,6 +357,103 @@ static int root_has(const char *name)
+     return rc < 0 ? -1 : found;
+ }
+
++static int dir_next_is(int fd, const char *name)
++{
++    _Alignas(8) char data[24];
++    const struct linux_dirent64 *entry;
++    size_t offset = 0;
++    long size = run_getdents64(fd, data, (long)sizeof data);
++
++    return size > 0 && vfs_dents_iter(data, (size_t)size, &offset, &entry) == 1
++        && strcmp(entry->d_name, name) == 0;
++}
++
++static void case_dup_proc_stream(void)
++{
++    int fd = doopen("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++    long regs[3] = { fd, F_DUPFD_CLOEXEC, 0 };
++    long copy;
++    char data[4096];
++
++    chk(fd >= 0, "proc dup fixture open rc=%d", fd);
++    if (fd < 0)
++        return;
++    copy = do_dup(regs);
++    chk(copy >= 0, "proc dup rc=%ld", copy);
++    if (copy >= 0) {
++        chk(dir_next_is(fd, "."), "proc original first entry");
++        chk(dir_next_is((int)copy, ".."), "proc dup shares original stream offset");
++        engine_fd_world_forget(fd);
++        (void)close(fd);
++        chk(run_getdents64((int)copy, data, (long)sizeof data) > 0,
++            "proc dup stays readable after closing original");
++        engine_fd_world_forget((int)copy);
++        (void)close((int)copy);
++    } else {
++        engine_fd_world_forget(fd);
++        (void)close(fd);
++    }
++
++    fd = doopen("/proc", O_RDONLY | O_DIRECTORY | O_CLOEXEC);
++    chk(fd >= 0, "proc fcntl fixture open rc=%d", fd);
++    if (fd < 0)
++        return;
++    regs[0] = fd;
++    copy = do_fcntl(regs);
++    chk(copy >= 0, "proc F_DUPFD_CLOEXEC rc=%ld", copy);
++    if (copy >= 0) {
++        chk(dir_next_is((int)copy, "."), "proc fcntl copy first entry");
++        engine_fd_world_forget((int)copy);
++        (void)close((int)copy);
++        chk(dir_next_is(fd, ".."), "proc original shares offset after closing fcntl copy");
++    }
++    engine_fd_world_forget(fd);
++    (void)close(fd);
++    (void)printf("ROSTER-PROC-DUP shared-offset close-order\n");
++}
++
++static long namespace_stat(int dirfd, const char *path, struct stat *st)
++{
++    long regs[4] = { dirfd, (long)(uintptr_t)path, (long)(uintptr_t)st, 0 };
++
++    return do_newfstatat(regs);
++}
++
++static void case_namespace_identity(long child)
++{
++    struct stat user = { 0 }, mount = { 0 }, peer = { 0 };
++    char path[80];
++    int fd;
++
++    chk(namespace_stat(AT_FDCWD, "/proc/self/ns/user", &user) == 0,
++        "stat own user namespace identity");
++    chk(namespace_stat(AT_FDCWD, "/proc/self/ns/mnt", &mount) == 0,
++        "stat own mount namespace identity");
++    chk(user.st_ino != mount.st_ino && S_ISREG(user.st_mode) && S_ISREG(mount.st_mode),
++        "user and mount namespace identities must differ");
++
++    snprintf(path, sizeof path, "/proc/%ld", child);
++    fd = doopen(path, O_RDONLY | O_DIRECTORY);
++    chk(fd >= 0, "open live roster child for namespace fstatat rc=%d", fd);
++    if (fd >= 0) {
++        chk(namespace_stat(fd, "ns/user", &peer) == 0 && peer.st_dev == user.st_dev
++                && peer.st_ino == user.st_ino,
++            "live roster child has matching user namespace identity");
++        chk(namespace_stat(fd, "ns/mnt", &peer) == 0 && peer.st_dev == mount.st_dev
++                && peer.st_ino == mount.st_ino,
++            "live roster child has matching mount namespace identity");
++        engine_fd_world_forget(fd);
++        (void)close(fd);
++    }
++    chk(namespace_stat(AT_FDCWD, "/proc/2147483647/ns/user", &peer) == -ENOENT,
++        "namespace stat rejects an unlisted pid");
++    chk(namespace_stat(AT_FDCWD, "/proc/self/ns/pid", &peer) == -ENOENT,
++        "namespace stat rejects unsupported kinds");
++    chk(doopen("/proc/self/ns/user", O_RDONLY) == -ENOENT,
++        "namespace identity exposes no namespace descriptor");
++    (void)printf("ROSTER-PROC-NS stat fstatat filtered\n");
++}
++
+ /* 内核启动时刻（测试侧独立读取，不经过引擎）。回 0 成功。 */
+ static int kernel_starttime(long pid, unsigned long long *out)
+ {
+@@ -2623,6 +2720,8 @@ int main(void)
+
+     case_kill_scan();
+     case_parent_child(parent_pid, (long)child);
++    case_dup_proc_stream();
++    case_namespace_identity((long)child);
+     roster_case_readonly((long)child);
+     roster_case_readonly_failure();
+     roster_case_other_statm_fallback();
+diff --git a/entry/src/main/cpp/sandbox/vfs_dirents.c b/entry/src/main/cpp/sandbox/vfs_dirents.c
+index 645aff5297ee0605bfd97328d7d37ff19afccf1f..c61e1dc944c3a8d80673d8504ff0120d6de4cddd 100644
+--- a/entry/src/main/cpp/sandbox/vfs_dirents.c
++++ b/entry/src/main/cpp/sandbox/vfs_dirents.c
+@@ -564,10 +564,8 @@ long do_getdents64(const long *regs)
+
+         if (dom >= 0 && pf->domains[dom].kind == SANDBOX_DOMAIN_PASSTHROUGH)
+             return -ENOTDIR;
+-        /* 合成域只有合成流一条读取路径：dup 不复制流（新号槽内无 synth），
+-         * 直读会按宿主同名目录读（宿主 /proc 全集、宿主 PID 与引擎私有
+-         * 号）。照透传域同判 fail-closed，不回退直读；本档判据是
+-         * -ENOTDIR，不是"碰巧 EBADF"。 */
++        /* 合成域只有合成流一条读取路径。缺少有效流时拒绝，避免返回宿主
++         * /proc 中未过滤的目录项。 */
+         if (dom >= 0 && pf->domains[dom].kind == SANDBOX_DOMAIN_SYNTHESIS && synth < 0)
+             return -ENOTDIR;
+     }
+diff --git a/entry/src/main/cpp/sandbox/vfs_fdtable.c b/entry/src/main/cpp/sandbox/vfs_fdtable.c
+index 368f4ea6a73cf2177ecff0f781b6be93e1ae1729..b5d36d4314d758baf14eedb348f53799c13afae6 100644
+--- a/entry/src/main/cpp/sandbox/vfs_fdtable.c
++++ b/entry/src/main/cpp/sandbox/vfs_fdtable.c
+@@ -463,7 +463,8 @@ int vfs_fd_synth_attach_engine(int fd, int synth_fd, int role)
+         return -1;
+     if (s->synth_fd >= 0 && s->synth_fd != synth_fd)
+         slot_drop_synth(s, fd); /* 防御：同槽旧合成流先释放 */
+-    synth_fd = slot_synth_take_private(synth_fd);
++    if (synth_fd < ENGINE_PRIVATE_FD_MIN)
++        synth_fd = slot_synth_take_private(synth_fd);
+     s->synth_fd = synth_fd;
+     s->synth_role = role;
+     s->layer = VFS_LAYER_SYNTH;
+@@ -543,17 +544,28 @@ int vfs_fd_dup_track(int newfd, int oldfd)
+         slot_clear(newfd);
+         return -1;
+     }
+-    /* 合成域目录：源槽路径已经过身份复核（槽内 dev+ino+类型与当前 fd 全同）
+-     * 时直接继承。合成流不随 dup 复制，但 guest 名字必须保留——否则
+-     * getdents 的合成域判定拿不到路径，只能退化成"碰巧 EBADF"，
+-     * 泄漏门失去统一判据。 */
++    /* Each alias owns an engine fd for the same filtered stream. Closing an
++     * alias releases only its reference, while the kernel shares the offset. */
+     if (s->layer == VFS_LAYER_SYNTH && slot_path_identity_status(s, oldfd) == 1) {
+         long pid = s->proc_pid;
+         unsigned long long birthday = s->proc_birthday;
+         int rc = vfs_fd_track(newfd, s->path, VFS_LAYER_SYNTH);
++        int stream;
++        int copy;
+
+         if (rc == 0 && pid != 0)
+             rc = vfs_fd_proc_dir_bind(newfd, pid, birthday);
++        if (rc != 0)
++            return rc;
++        stream = vfs_fd_synth_fd(oldfd);
++        if (stream < 0)
++            return 0; /* Keep the path so an alias without a stream fails closed. */
++        copy = fcntl(stream, F_DUPFD_CLOEXEC, ENGINE_PRIVATE_FD_MIN);
++        if (copy < 0)
++            return -1;
++        rc = vfs_fd_synth_attach_engine(newfd, copy, s->synth_role);
++        if (rc != 0)
++            (void)close(copy);
+         return rc;
+     }
+     layer = (s->layer == VFS_LAYER_SYNTH) ? VFS_LAYER_RW : s->layer;
+diff --git a/entry/src/main/cpp/sandbox/vfs_fdtable.h b/entry/src/main/cpp/sandbox/vfs_fdtable.h
+index 8fa3735ecb4b125e8771dbb5482535422ade300c..f2f9d7a5fa1d3635a72f1c2b26b00e388754d4f8 100644
+--- a/entry/src/main/cpp/sandbox/vfs_fdtable.h
++++ b/entry/src/main/cpp/sandbox/vfs_fdtable.h
+@@ -85,7 +85,7 @@ int vfs_fdtable_iter(int (*cb)(int fd, void *arg), void *arg);
+ /* 层别：打开时归一化选中的层；SYNTH = 合成域 fd（/proc 合成目录挂合成流
+  * 时用；合成文件 fd 不记账——/proc 无归一化映射，按路径记账反使 fstat 反查
+  * 落空，read/fstat 走真内核 fd 本体即语义完备）。dup 对身份复核通过的
+- * 合成域槽继承 guest 路径但不复制合成流，getdents64 对无流档回 ENOTDIR。
++ * 合成域槽继承 guest 路径和合成流引用，getdents64 对无流档回 ENOTDIR。
+  * BIND（设计 §十一"绑定域 fd 的记账口径"）：路径命中绑定表，宿主实体在
+  * **绑定目标**内而非任一层——不记这个层别，反向映射（vfs_guest_path_
+  * from_proc_fd 的剥层判据）与 getdents 快照都会把绑定 fd 误当层内 fd 处理。
+@@ -93,7 +93,7 @@ int vfs_fdtable_iter(int (*cb)(int fd, void *arg), void *arg);
+  * vfs_normalize.c 侧有 _Static_assert 对账（跨文件耦合常量纪律，规范 §10）。 */
+ #define VFS_LAYER_RO    0 /* 只读层（rootfs 组装层） */
+ #define VFS_LAYER_RW    1 /* overlay 可写层 */
+-#define VFS_LAYER_SYNTH 2 /* 合成域 fd（/proc 合成流；dup 继承路径但无流） */
++#define VFS_LAYER_SYNTH 2 /* 合成域 fd（/proc 合成流及其 dup 引用） */
+ #define VFS_LAYER_BIND  3 /* 绑定表命中（宿主 = 绑定目标内的实体） */
+
+ /* 记账一条：路径拷入内部存储（调用方串可为栈缓冲）。重复 track 覆盖原
+@@ -182,9 +182,9 @@ int vfs_fd_dir_anchor_fd(int fd);
+  * 拒绝或复制失败时一律清目标槽（newfd 号可能残留上一个 fd 的陈旧路径，
+  * 不清则错路径残留）；复制路径取复核的权威结果，不盲抄源槽内路径。
+  * 调用方照常返回 newfd 给 guest（记账失败不致命，该 fd 仅失去路径类语义，
+- * *at 面走 vfs_at_base_directory 的 /proc 兜底）。合成挂接（synth_fd）不随
+- * 复制：dup 出的是【真目录 fd】的副本，合成 fd 是独立 memfd；层别为 SYNTH
+- * 的源按 RW 落槽（layer 字段当前仅判"是否记账"，值非语义承重）。 */
++ * *at 面走 vfs_at_base_directory 的 /proc 兜底）。SYNTH 域通过私有 fd
++ * 复制合成流引用，共享读取偏移。原合成流不可复核或复制失败时，保留目标路径，
++ * 目录读取继续走无合成流的拒绝路径。 */
+ int vfs_fd_dup_track(int newfd, int oldfd);
+
+ /* guest 规范路径查询（死亡 + 记账身份复核）：fd 已关当场清槽返回 NULL；
+diff --git a/entry/src/main/cpp/sandbox/vfs_proc.c b/entry/src/main/cpp/sandbox/vfs_proc.c
+index c1940695aeef46e3a3f001d7be88e2a38bc3cd6b..006e75e692442726ca95027927409c24b88441df 100644
+--- a/entry/src/main/cpp/sandbox/vfs_proc.c
++++ b/entry/src/main/cpp/sandbox/vfs_proc.c
+@@ -578,6 +578,57 @@ unsigned char vfs_proc_other_pid_resolve(
+     return proc_other_pid_parse(pf, gpath, pid_out);
+ }
+
++long vfs_proc_namespace_stat(const struct sandbox_profile *pf, const char *path, struct stat *sb)
++{
++    const char *component;
++    const char *cursor = path;
++    size_t len = proc_path_component(&cursor, &component);
++    long pid;
++    int self;
++    int kind;
++
++    if (!proc_comp_eq(component, len, "proc"))
++        return 1;
++    len = proc_path_component(&cursor, &component);
++    self = proc_comp_eq(component, len, "self");
++    if (!self && !proc_pid_parse(component, len, &pid))
++        return 1;
++    len = proc_path_component(&cursor, &component);
++    if (!proc_comp_eq(component, len, "ns"))
++        return 1;
++    len = proc_path_component(&cursor, &component);
++    if (proc_comp_eq(component, len, "user"))
++        kind = 1;
++    else if (proc_comp_eq(component, len, "mnt"))
++        kind = 2;
++    else
++        return 1;
++    if (*cursor != '\0')
++        return -ENOENT;
++
++    /* Require the profile's process view and the same roster check as PID
++     * directories. Numeric aliases of self use the same projected identities. */
++    if (sandbox_profile_synthesis_resolve(pf, "/proc/self/status", sandbox_diag_pid(), NULL)
++        != SANDBOX_SYNTH_STATUS)
++        return -ENOENT;
++    if (!self && pid != sandbox_diag_pid()) {
++        int observe = vfs_pts_exec_identity_mode() >= SANDBOX_EXEC_IDENTITY_OBSERVE;
++
++        if ((!observe || pid != vfs_pts_identity_guest_pid())
++            && proc_other_card_load(pid, observe, SANDBOX_SYNTH_OTHER_DIR, NULL) != 0)
++            return -ENOENT;
++    }
++
++    /* Sandbox exposes one user and one mount namespace identity in this view.
++     * These keys never identify a host namespace object. */
++    memset(sb, 0, sizeof *sb);
++    sb->st_ino = (ino_t)((1ull << 40) + (unsigned)kind);
++    sb->st_mode = S_IFREG | 0444u;
++    sb->st_nlink = 1;
++    sb->st_blksize = 4096;
++    return 0;
++}
++
+ /* 合成 fd 底座：宿主私有未链接临时文件（树根父目录，guest 路径模型不可
+  * 达，见 vfs_host_private_tmp_open），填 len 字节内容后回卷到头。
+  * 返回 fd；失败 -errno。 */
+diff --git a/entry/src/main/cpp/sandbox/vfs_proc.h b/entry/src/main/cpp/sandbox/vfs_proc.h
+index 33d4f6d371b79bdd803501ff4e78b35a5a615221..4af32e4d7056d90d83ac03e01e60058f82988b68 100644
+--- a/entry/src/main/cpp/sandbox/vfs_proc.h
++++ b/entry/src/main/cpp/sandbox/vfs_proc.h
+@@ -58,6 +58,10 @@ extern "C" {
+  * 合成失败 → -errno（调用方直返）。 */
+ long vfs_proc_open(const char *gpath, int flags, unsigned char provider);
+
++/* Following stat for user/mount namespace identities. Returns 1 for unrelated
++ * paths. No host namespace descriptor or host inode is exposed. */
++long vfs_proc_namespace_stat(const struct sandbox_profile *pf, const char *path, struct stat *sb);
++
+ static inline int vfs_proc_cpu_provider(unsigned char provider)
+ {
+     return provider >= SANDBOX_SYNTH_CPU_SYSFS && provider <= SANDBOX_SYNTH_CPU_ONLINE_LIST;
+diff --git a/entry/src/main/cpp/sandbox/vfs_stat.c b/entry/src/main/cpp/sandbox/vfs_stat.c
+index e88cda6a6e3cfc021da1cf71eeee038a685f8f64..7a88804749daa5a4fd0aa11d46cadc2ec45fcc95 100644
+--- a/entry/src/main/cpp/sandbox/vfs_stat.c
++++ b/entry/src/main/cpp/sandbox/vfs_stat.c
+@@ -478,7 +478,8 @@ static long synth_stat_fill(unsigned char provider, const char *full, unsigned n
+  *     复核；其余真实设备路径 fstatat 宿主真身。
+  *   - 域内 uid/gid = 配置身份（同 do_fstat 未记账档）；mode/dev/ino/rdev 保真。 */
+ static long stat_domain_probe(const char *gpath, const char *cwd, unsigned nofollow,
+-    const struct norm_ctx *nc, const struct norm_io_ops *io, struct stat *sb)
++    int namespace_identity, const struct norm_ctx *nc, const struct norm_io_ops *io,
++    struct stat *sb)
+ {
+     struct vfs_domain_path dpath;
+     const struct sandbox_profile *pf
+@@ -505,6 +506,12 @@ static long stat_domain_probe(const char *gpath, const char *cwd, unsigned nofol
+     if (cls == VFS_DOMAIN_PROC) {
+         unsigned char prov = dpath.provider;
+
++        if (prov == 0u && namespace_identity && nofollow == 0u) {
++            long rc = vfs_proc_namespace_stat(pf, dpath.full, sb);
++
++            if (rc != 1)
++                return rc;
++        }
+         /* 白名单未命中时再查同 app 进程名册：/proc/<pid>/{stat,status} 对
+          * 名册内 pid 可见；名册外仍与 open 同口 -ENOENT。 */
+         if (prov == 0u)
+@@ -819,7 +826,7 @@ long do_newfstatat(const long *regs)
+     /* F1b 域判定（pts/合成/透传）：命中即交付（0），域内失败直回（负 errno），
+      * 非域路径（1）落 A 段 norm 语义。域内合成/别名面读共享表，仍在 D 段
+      * （持 L0）原样处理。 */
+-    rc = stat_domain_probe(ctx.guest_path, ctx.cwd, nofollow, nc, io, &sb);
++    rc = stat_domain_probe(ctx.guest_path, ctx.cwd, nofollow, 1, nc, io, &sb);
+     if (rc == 0) {
+         rc = stat_copy_out(&sb, (void *)regs[2]);
+         goto out;
+@@ -1276,7 +1283,7 @@ long do_statx(const long *regs)
+     if (rc != 0)
+         goto out;
+     /* F1b 域判定（同 do_newfstatat；域内属性经 stat_to_statx 转换后交付）。 */
+-    rc = stat_domain_probe(ctx.guest_path, ctx.cwd, nofollow, nc, io, &sb);
++    rc = stat_domain_probe(ctx.guest_path, ctx.cwd, nofollow, 1, nc, io, &sb);
+     if (rc == 0) {
+         stat_to_statx(&sb, &sx);
+         rc = statx_copy_out(&sx, (void *)regs[4]);
+@@ -1581,7 +1588,7 @@ static long faccess_at_path(struct stat_path_ctx *ctx, int mode, int nofollow, i
+     /* F1b 域判定（同 do_newfstatat）：命中走身份判定、域内失败直回、非域
+      * 路径落 A 段的 norm/宿主 stat 语义。 */
+     rc = stat_domain_probe(
+-        ctx->guest_path, ctx->cwd, nofollow != 0 ? 1u : 0u, ctx->nc, ctx->io, &sb);
++        ctx->guest_path, ctx->cwd, nofollow != 0 ? 1u : 0u, 0, ctx->nc, ctx->io, &sb);
+     if (rc == 0)
+         return faccess_identity_model(&sb, mode, use_effective, &perm);
+     if (rc != 1)
+diff --git a/scripts/unit_test_proc_roster.sh b/scripts/unit_test_proc_roster.sh
+index 3eb91dabe01bd74932a85cbc3b9f2e2599ca2f04..de01827da00cd0bb68a82f1c87ef31632a157ec7 100755
+--- a/scripts/unit_test_proc_roster.sh
++++ b/scripts/unit_test_proc_roster.sh
+@@ -37,7 +37,8 @@ set -eo pipefail
+
+ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
+ SRC="$ROOT/entry/src/main/cpp/sandbox"
+-TMP="$(mktemp -d /tmp/unit_proc_roster.XXXXXX)"
++TMP="$(mktemp -d "${TMPDIR:-/tmp}/unit_proc_roster.XXXXXX")"
++export PROC_ROSTER_TMP_ROOT="$TMP"
+ trap 'rm -rf "$TMP"' EXIT
+
+ CFLAGS="-std=c11 -O2 -Wall -Wextra -Wconversion -Wsign-conversion -Werror"
+@@ -106,7 +107,8 @@ echo "== [3/4] 绿色驱动（父子/自视图/根过滤/满/陈旧/收尸/身
+ PROC_ROSTER_TMP_ROOT="$TMP" "$TMP/tests_proc_roster" | tee "$TMP/roster.log" \
+     || fail "驱动有红（见上）"
+ grep -q "unit_proc_roster: PASS " "$TMP/roster.log" || fail "驱动无 PASS 收尾行"
+-for label in ROSTER-STAT ROSTER-STATUS ROSTER-SELF ROSTER-ROOT ROSTER-FULL ROSTER-FULL-PRODUCT \
++for label in ROSTER-STAT ROSTER-STATUS ROSTER-SELF ROSTER-ROOT ROSTER-PROC-DUP ROSTER-PROC-NS \
++    ROSTER-FULL ROSTER-FULL-PRODUCT \
+     ROSTER-STALE ROSTER-MARK-EXIT ROSTER-HOST-PARENT ROSTER-CRED-OFF \
+     ROSTER-OTHER-STATM ROSTER-OTHER-COMM ROSTER-OTHER-DIR ROSTER-OTHER-DIRFD \
+     ROSTER-OTHER-THREAD ROSTER-OTHER-THREAD-FIELDS ROSTER-OTHER-STATM-FALLBACK; do

@@ -74,8 +74,14 @@ Linux 对照在 QEMU 的 ARM64 Debian 13 系统虚拟机中运行，内核为 `6
 结果保存在 `.local/darling-2a/vm/runtime-result.log`，关机日志在同目录的
 `serial-runtime.log`。
 
-接下来验证同一客体进程视图内可比较的 namespace 身份，以及复制 fd 后合成 `/proc`
-目录流共享偏移。保留 launcher 对已有服务实例的身份判定和 Sandbox 的进程过滤。
+[Sandbox 适配补丁](../sandbox/README.md) 在 ARM64 Linux 上通过了合成 namespace 身份、
+目录流共享偏移和关闭顺序测试。Pad 上现有 Sandbox 的后续探针发现，launcher 用于
+核对已有服务的 `/proc/<pid>/exe` 和完整参数还有缺口。保留 launcher 对已有服务实例
+的身份判定和 Sandbox 的进程过滤。
+
+Linux 后续两轮跟踪中，`darlingserver` 在 launcher 等待期间已经退出，多个由 `mldr`
+装载的服务被 PID 1 收养。另一次冷启动到达 `main` 并返回 `23`，`shutdown` 后仍留有
+socket 和 PID 文件。进程跟踪保存在 `.local/darling-2a/vm/trace/result.log`。
 
 ## 启动期内存适配
 
