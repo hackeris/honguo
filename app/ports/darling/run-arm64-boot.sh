@@ -1,0 +1,61 @@
+#!/bin/sh
+set -eu
+
+bundle=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
+if [ "$#" -ne 1 ]; then
+    echo "Usage: $0 <new-results-directory>" >&2
+    exit 2
+fi
+mkdir -- "$1"
+results=$(CDPATH='' cd -- "$1" && pwd -P)
+
+runtime=$bundle/runtime/usr
+loader=$runtime/libexec/darling/bin/mldr
+launcher=$runtime/bin/darling
+fixture=$bundle/fixtures/boot-main
+export LD_LIBRARY_PATH="$bundle/host-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
+export DARLING_NONROOT=1
+export DPREFIX="$results/prefix"
+unset __mldr_sockpath
+
+run() {
+    label=$1
+    shift
+    rc=0
+    timeout -k 5s 45s "$@" >"$results/$label.stdout" 2>"$results/$label.stderr" || rc=$?
+    printf '%s\n' "$rc" >"$results/$label.exit"
+    printf '%s=%s\n' "$label" "$rc"
+}
+
+{
+    uname -m
+    id
+    getconf GNU_LIBC_VERSION
+    sha256sum "$launcher" "$runtime/bin/darlingserver" "$loader" \
+        "$runtime/libexec/darling/usr/lib/dyld" \
+        "$runtime/libexec/darling/usr/lib/libSystem.B.dylib" "$fixture"
+} >"$results/environment.log" 2>&1
+
+run mldr-missing-socket "$loader" "$fixture"
+run mldr-missing-image env "__mldr_sockpath=$results/unused.sock" "$loader" "$results/missing.macho"
+run launcher-proc "$bundle/fixtures/check-launcher-proc" "$runtime/bin/darlingserver"
+run launch "$launcher" exec "$fixture" honguo 'two words'
+run shutdown "$launcher" shutdown
+
+if [ -d "$DPREFIX" ]; then
+    find "$DPREFIX" -maxdepth 1 \( -type s -o -name '.*.pid' \) -print >"$results/prefix-residuals.log"
+else
+    : >"$results/prefix-residuals.log"
+fi
+
+if [ "$(cat "$results/launch.exit")" = 23 ] &&
+    grep -qx 'honguo-darling-main argc=3' "$results/launch.stdout" &&
+    grep -qx 'arg1=<honguo>' "$results/launch.stdout" &&
+    grep -qx 'arg2=<two words>' "$results/launch.stdout" &&
+    [ "$(cat "$results/shutdown.exit")" = 0 ] &&
+    [ ! -s "$results/prefix-residuals.log" ]; then
+    echo 'darling-arm64-boot=pass'
+    exit 0
+fi
+echo 'darling-arm64-boot=fail'
+exit 1

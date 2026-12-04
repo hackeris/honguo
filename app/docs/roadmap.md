@@ -40,15 +40,17 @@
 
 ## 当前优先事项
 
-阶段 A 与阶段 B 的准备工作并行推进。Linux 侧构建最小运行时并记录基线，
-Pad 侧先验证 [Ability 调试入口](../README.md#ability-调试入口) 的冷启动、热启动和日志采集。
-两侧以同一运行时制品、同一 Mach-O 和同一组阶段日志汇合。
+阶段 A 与阶段 B 并行推进。Pad 已通过 [Ability 调试入口](../README.md#ability-调试入口)
+验证冷启动、热启动和日志采集。[2a 启动复验](../ports/darling/README.md#2a--arm64-启动复验)
+使用独立的 Sandbox 应用复跑上游 ARM64 CI 制品，并准备了 Linux 和 Pad 共用的输入。
 
 1. 完成阶段 A。固定上游提交、子模块、构建依赖和目标架构。先跑未经修改的 Linux
-   基线，再对比加入 `vchroot_path_inline` 后的启动和退出。
-2. 进入阶段 B 后，按 trace 核对 `get_system_config`、`cs_get_state`、
-   `set_executable_path` 和 `set_executable_uuid` 等启动调用。优先处理实测命中的
-   缓冲区依赖，并保留 errno 和阶段信息。
+   基线，再对比加入 `vchroot_path_inline` 后的启动和退出。ARM64 CI 制品已在
+   Linux 虚拟机进入一次 `main`，后续一轮独立前缀超时，需继续验证启动及清理。
+2. 阶段 B 已到达 Darling 的 ELF launcher。先核对 Sandbox 客体的 namespace 身份查询和
+   `/proc` 目录流在 `dup` 后的语义，让 launcher 完成现有服务的判定。到达启动 RPC 后，
+   按 trace 核对 `get_system_config`、`cs_get_state`、`set_executable_path` 和
+   `set_executable_uuid` 等缓冲区，并保留 errno 和阶段信息。
 3. 阶段 B、C 是运行时选型关口。适配集中在启动 RPC、客体协作拷贝和已有宿主能力时，
    继续使用 Darling 上游。若实测需要大范围改动进程或信号语义，用 VibeDarling 跑同一
    输入并比较补丁范围。两套都需要大范围改造时，再评估组件级复用。

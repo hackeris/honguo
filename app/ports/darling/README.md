@@ -1,4 +1,83 @@
-# Darling 启动期内存适配
+# Darling 启动适配
+
+## 2a · ARM64 启动复验
+
+探针使用上游 CI 的 ARM64 `darling-core`、`darling-system`、`darling-cli`，
+以及 Debian 13 客体缺少的 `libxml2.so.16`。CI 制品来自提交
+`816cea6490d93886e2d4eb54b8c026c48e58bab5`，用来复跑原始启动链。
+下文两份 RPC 补丁则以 `559cc9ce` 为基准，需另行构建验证。
+[Darling CI 制品](https://github.com/darlinghq/darling/actions/runs/44890770706/artifacts/14702695239)
+
+在 `honguo/` 下载 CI ZIP 和 Ubuntu 的 ARM64 `libxml2-16` 包，构建脚本会校验两者的
+SHA-256。需要 Clang 18、LLD 18、AArch64 GNU C 编译器、`dpkg-deb` 和 `unzip`。
+[libxml2-16 软件包](https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxml2/libxml2-16_2.15.2+dfsg-0.1_arm64.deb)
+
+```sh
+work=.local/darling-2a
+mkdir -p "$work/downloads"
+gh api repos/darlinghq/darling/actions/artifacts/14702695239/zip \
+    > "$work/downloads/debs-arm64.zip"
+xml=libxml2-16_2.15.2+dfsg-0.1_arm64.deb
+curl -fL "https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxml2/$xml" \
+    -o "$work/downloads/$xml"
+app/ports/darling/prepare-arm64-ci.sh "$work/downloads/debs-arm64.zip" \
+    "$work/downloads/$xml" "$work/bundle"
+```
+
+将生成的 `darling-arm64-boot.tar.gz` 解包到 ARM64 Linux 或 Pad 的 Sandbox Debian 客体。
+在 Pad 上，给下面的命令指定已连接的设备地址，再在 Sandbox 终端点「启动」。
+
+```sh
+hdc -t "$target" file send -b app.hackeris.sandbox "$work/bundle/darling-arm64-boot.tar.gz" \
+    /data/storage/el2/base/haps/entry/files/rootfs/tmp/darling-arm64-boot.tar.gz
+hdc -t "$target" shell 'aa start -a EntryAbility -b app.hackeris.sandbox --ps terminal 1'
+```
+
+在 ARM64 Linux 或 Sandbox 客体里以普通用户执行。每轮传入一个新目录，避免共享
+Darling 前缀和 socket。
+
+```sh
+mkdir -p /tmp/honguo-darling-ci
+tar -xzf /tmp/darling-arm64-boot.tar.gz -C /tmp/honguo-darling-ci
+sh /tmp/honguo-darling-ci/run-arm64-boot.sh /tmp/honguo-darling-first
+sh /tmp/honguo-darling-ci/run-arm64-boot.sh /tmp/honguo-darling-second
+```
+
+`darlingserver` 需要能从客体动态链接器的默认搜索路径加载 `libxml2.so.16`。在 ARM64
+Debian 13 对照虚拟机中，将包内 `host-libs/libxml2.so.16` 放进虚拟机的
+`/usr/lib/aarch64-linux-gnu/`。Darling launcher 启动服务时会过滤 `LD_LIBRARY_PATH`。
+[CI 对应的环境处理源码](https://github.com/darlinghq/darling/blob/816cea6490d93886e2d4eb54b8c026c48e58bab5/src/startup/launcher-env.c)
+
+每轮记录运行时和样例的哈希、`mldr` 的两个上游入口用例、launcher 所需的 procfs 操作、
+启动与关闭的退出码及输出。样例是动态 ARM64 Mach-O，链接 Darling 的
+`/usr/lib/libSystem.B.dylib`。进入 `main` 后打印两个参数并返回 `23`。
+
+在 HarmonyOS `7.0.0.111`（API 26）的 Sandbox `1.0.19` 上，两次独立前缀复跑
+都执行了 GNU/Linux ELF 的 `darling` 和 `mldr`。完整命令在
+`launcherFindPrefixServer` 的第一个 namespace `stat` 失败，`darlingserver` 尚未启动。
+后续目录探针也复现了 `dup` 丢失合成目录流。原始结果保存在
+`.local/darling-2a/device/final/`。 [CI 对应的 launcher 源码](https://github.com/darlinghq/darling/blob/816cea6490d93886e2d4eb54b8c026c48e58bab5/src/startup/launcher-server.c)
+
+| 客体操作 | Pad Sandbox | ARM64 Debian 13 虚拟机 |
+| --- | --- | --- |
+| `stat` 已解包的 `darlingserver` | 成功 | 成功 |
+| `stat` `/proc/self/ns/user` 和 `/proc/self/ns/mnt` | `ENOENT` | 成功 |
+| `open` `/proc`，再 `dup` 和 `fdopendir` | 成功 | 成功 |
+| 用 `readdir` 读取复制出的 `/proc` fd | `ENOTDIR` | 成功 |
+| 直接 `opendir` 和 `readdir` 读取 `/proc` | 成功 | 成功 |
+
+Linux 对照在 QEMU 的 ARM64 Debian 13 系统虚拟机中运行，内核为 `6.12.118`。
+两边运行时组件与 Mach-O 的 SHA-256 一致。Linux 第一轮进入 `main`，回传预期参数和
+退出码 `23`。`shutdown` 返回 `0`，前缀仍残留 `.init.pid` 和 `.darlingserver.sock`。
+第二轮使用新前缀，启动 45 秒超时，前缀留下 socket 文件。虚拟机关机时，systemd 还
+报告在等两个 `mldr` 进程结束。稳定性和退出清理仍需验证。
+结果保存在 `.local/darling-2a/vm/runtime-result.log`，关机日志在同目录的
+`serial-runtime.log`。
+
+接下来验证同一客体进程视图内可比较的 namespace 身份，以及复制 fd 后合成 `/proc`
+目录流共享偏移。保留 launcher 对已有服务实例的身份判定和 Sandbox 的进程过滤。
+
+## 启动期内存适配
 
 使用 `DARLING_NONROOT` 启动时，`mldr` 向 `darlingserver` 查询 vchroot 路径。
 这发生在 macOS 程序和 libSystem 接管之前。此时 mldr 的 RPC 接收钩子遇到
