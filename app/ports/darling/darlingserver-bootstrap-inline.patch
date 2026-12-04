@@ -1,0 +1,300 @@
+diff --git a/include/darlingserver/rpc-supplement.h b/include/darlingserver/rpc-supplement.h
+index 9558ea41f982b1b4da3a86353c3b4636151a86ca..9f0d844aef216941f060ca264031cdbe64986005 100644
+--- a/include/darlingserver/rpc-supplement.h
++++ b/include/darlingserver/rpc-supplement.h
+@@ -13,6 +13,15 @@ extern "C" {
+ // structures do, so that every architecture uses the same layout.
+ #define DSERVER_RPC_ALIGN64 __attribute__((aligned(8)))
+
++#define DSERVER_RPC_PATH_MAX 4096
++typedef struct dserver_rpc_path {
++	char bytes[DSERVER_RPC_PATH_MAX];
++} dserver_rpc_path_t;
++
++typedef struct dserver_rpc_uuid {
++	uint8_t bytes[16];
++} dserver_rpc_uuid_t;
++
+ // A call that fails with -DSERVER_RPC_RESTART had no effect and must be made again, unchanged, once the
+ // signal that interrupted it has been handled. The server returns it when a signal for the calling thread
+ // interrupts work that the call needs from that thread (a server-to-client call, e.g. to map memory).
+diff --git a/internal-include/darlingserver/message.hpp b/internal-include/darlingserver/message.hpp
+index 50e7fc42fc07ff9619041fd959939ad8097cb23d..6799e907fec65fde76326359fa33b1459b001eb5 100644
+--- a/internal-include/darlingserver/message.hpp
++++ b/internal-include/darlingserver/message.hpp
+@@ -198,7 +198,7 @@ namespace DarlingServer {
+ 		std::optional<Message> pop();
+
+ 		bool sendMany(int socket);
+-		bool receiveMany(int socket);
++		bool receiveMany(int socket, size_t bufferSpace = 256);
+
+ 		bool empty() const;
+ 	};
+diff --git a/scripts/generate-rpc-wrappers.py b/scripts/generate-rpc-wrappers.py
+index 1811dab5797894b4475841705eaee20456ccac3a..5ac3ec62e79f69932a519f4691886449965a2a45 100755
+--- a/scripts/generate-rpc-wrappers.py
++++ b/scripts/generate-rpc-wrappers.py
+@@ -906,6 +906,34 @@ calls = [
+ 		('memory_users', 'uint32_t'),
+ 		('flags', 'uint32_t'),
+ 	]),
++
++	# mldr uses these before its server-to-client RPC handlers are installed.
++	('vchroot_path_inline', [], [
++		('length', 'uint64_t'),
++		('path', 'dserver_rpc_path_t'),
++	]),
++	('cs_get_state_inline', [
++		('pid', 'int32_t'),
++	], [
++		('state', 'dserver_cs_state_t'),
++	]),
++	('set_executable_path_inline', [
++		('length', 'uint64_t'),
++		('path', 'dserver_rpc_path_t'),
++	], []),
++	('set_executable_uuid_inline', [
++		('uuid', 'dserver_rpc_uuid_t'),
++	], []),
++	('get_system_config_inline', [], [
++		('config', 'dserver_system_config_t'),
++	]),
++]
++
++INLINE_PAYLOAD_TYPES = [
++	'dserver_rpc_path_t',
++	'dserver_rpc_uuid_t',
++	'dserver_cs_state_t',
++	'dserver_system_config_t',
+ ]
+
+ ALLOWED_PRIVATE_TYPES = [
+@@ -929,7 +957,7 @@ def parse_type(param_tuple, is_public):
+ 		if not is_public and len(param_tuple) > 2:
+ 			type_str = param_tuple[2].strip()
+
+-	if not is_public and type_str not in ALLOWED_PRIVATE_TYPES:
++	if not is_public and type_str not in ALLOWED_PRIVATE_TYPES and type_str not in INLINE_PAYLOAD_TYPES:
+ 		raise ValueError('Invalid private type: ' + type_str)
+
+ 	return type_str
+@@ -1005,6 +1033,7 @@ public_header.write("""\
+ #include <sys/types.h>
+ #include <stdint.h>
+ #include <stdbool.h>
++#include <darlingserver/rpc-supplement.h>
+
+ #ifdef __cplusplus
+ extern "C" {
+@@ -1278,7 +1307,11 @@ for call in calls:
+ 		if is_fd(param):
+ 			fd_count_in_reply += 1
+
+-		internal_header.write(", " + parse_type(param, False) + " " + param_name)
++		private_type = parse_type(param, False)
++		if private_type in INLINE_PAYLOAD_TYPES:
++			internal_header.write(", const " + private_type + "& " + param_name)
++		else:
++			internal_header.write(", " + private_type + " " + param_name)
+ 	internal_header.write(") { \\\n")
+
+ 	internal_header.write("\t\t\trpcReplyLog.debug() << \"Replying to call #\" << dserver_callnum_" + call_name + " << \" (dserver_callnum_" + call_name + ") from PID \" << _header.pid << \", TID \" << _header.tid << \" with result code \" << resultCode ")
+@@ -1286,7 +1319,8 @@ for call in calls:
+ 	for param in reply_parameters:
+ 		param_name = param[0]
+
+-		internal_header.write("<< \", " + param_name + "=\" << " + param_name + " ")
++		if parse_type(param, False) not in INLINE_PAYLOAD_TYPES:
++			internal_header.write("<< \", " + param_name + "=\" << " + param_name + " ")
+
+ 	internal_header.write("<< rpcReplyLog.endLog; \\\n")
+
+@@ -1865,21 +1899,15 @@ for call in calls:
+
+ 	library_source.write("};\n\n")
+
+-public_header.write("// we don't care about multiple evaluation here\n")
+-public_header.write("#define dserver_rpc_helper_max(a, b) (((b) > (a)) ? (b) : (a))\n\n")
+-
+-curr_call_len_str = "0"
+-curr_reply_len_str = "0"
+-for call in calls:
+-	call_name = call[0]
+-	call_parameters = call[1]
+-	reply_parameters = call[2]
+-	flags = call[3] if len(call) >= 4 else 0
+-	curr_call_len_str = "(dserver_rpc_helper_max(sizeof(dserver_rpc_call_" + call_name + "_t), " + curr_call_len_str + "))"
+-	curr_reply_len_str = "(dserver_rpc_helper_max(sizeof(dserver_rpc_reply_" + call_name + "_t), " + curr_reply_len_str + "))"
+-
+-public_header.write("#define DSERVER_RPC_CALL_MAX_LENGTH " + curr_call_len_str + "\n")
+-public_header.write("#define DSERVER_RPC_REPLY_MAX_LENGTH " + curr_reply_len_str + "\n")
++# Size the receive buffers without recursively expanding a max macro.
++for kind in ("call", "reply"):
++	union_name = "dserver_rpc_" + kind + "_storage"
++	public_header.write("union " + union_name + " {\n")
++	for call in calls:
++		call_name = call[0]
++		public_header.write("\tdserver_rpc_" + kind + "_" + call_name + "_t " + call_name + "_message;\n")
++	public_header.write("};\n")
++	public_header.write("#define DSERVER_RPC_" + kind.upper() + "_MAX_LENGTH sizeof(union " + union_name + ")\n\n")
+ public_header.write("#define DSERVER_RPC_CALL_MAX_FD_COUNT " + str(max_call_fd_count) + "\n")
+ public_header.write("#define DSERVER_RPC_REPLY_MAX_FD_COUNT " + str(max_reply_fd_count) + "\n\n")
+
+diff --git a/src/call.cpp b/src/call.cpp
+index 3940d55494e5a086eb58dd5370ab781717dc77f5..393fbb777108f169271e25e086a7767b8393d735 100644
+--- a/src/call.cpp
++++ b/src/call.cpp
+@@ -486,6 +486,25 @@ void DarlingServer::Call::VchrootPath::processCall() {
+ 	_sendReply(code, fullLength);
+ };
+
++void DarlingServer::Call::VchrootPathInline::processCall() {
++	dserver_rpc_path_t payload{};
++	auto thread = _thread.lock();
++	auto process = thread ? thread->process() : nullptr;
++	if (!process) {
++		_sendReply(-ESRCH, 0, payload);
++		return;
++	}
++
++	const auto path = process->vchrootPath();
++	if (path.size() >= sizeof(payload.bytes)) {
++		_sendReply(-ENAMETOOLONG, 0, payload);
++		return;
++	}
++
++	memcpy(payload.bytes, path.c_str(), path.size() + 1);
++	_sendReply(0, path.size(), payload);
++};
++
+ void DarlingServer::Call::TaskSelfTrap::processCall() {
+ 	const auto taskSelfPort = dtape_task_self_trap();
+ 	_sendReply(0, taskSelfPort);
+@@ -933,6 +952,17 @@ void DarlingServer::Call::GetSystemConfig::processCall() {
+ 	_sendReply(code);
+ };
+
++void DarlingServer::Call::GetSystemConfigInline::processCall() {
++	auto thread = _thread.lock();
++	auto process = thread ? thread->process() : nullptr;
++	if (!process) {
++		_sendReply(-ESRCH, {});
++		return;
++	}
++
++	_sendReply(0, SystemConfig::sharedInstance().current());
++};
++
+ void DarlingServer::Call::WaitSystemConfig::processCall() {
+ 	int code = 0;
+
+@@ -1385,6 +1415,27 @@ void DarlingServer::Call::SetExecutablePath::processCall() {
+ 	_sendReply(code);
+ }
+
++void DarlingServer::Call::SetExecutablePathInline::processCall() {
++	auto thread = _thread.lock();
++	auto process = thread ? thread->process() : nullptr;
++	if (!process) {
++		_sendReply(-ESRCH);
++		return;
++	}
++	if (_body.length >= sizeof(_body.path.bytes)) {
++		_sendReply(-ENAMETOOLONG);
++		return;
++	}
++	if (_body.path.bytes[_body.length] != '\0' ||
++		memchr(_body.path.bytes, '\0', _body.length) != nullptr) {
++		_sendReply(-EINVAL);
++		return;
++	}
++
++	process->setExecutablePath(std::string(_body.path.bytes, _body.length));
++	_sendReply(0);
++};
++
+ namespace {
+
+ 	// The last known path of each file that has been given a file reference. References are shared
+@@ -1519,6 +1570,20 @@ void DarlingServer::Call::SetExecutableUuid::processCall() {
+ 	_sendReply(code);
+ };
+
++void DarlingServer::Call::SetExecutableUuidInline::processCall() {
++	auto thread = _thread.lock();
++	auto process = thread ? thread->process() : nullptr;
++	if (!process) {
++		_sendReply(-ESRCH);
++		return;
++	}
++
++	std::array<uint8_t, 16> uuid;
++	memcpy(uuid.data(), _body.uuid.bytes, uuid.size());
++	process->setExecutableUuid(uuid);
++	_sendReply(0);
++};
++
+ void DarlingServer::Call::GetExecutableUuid::processCall() {
+ 	int code = 0;
+
+@@ -1917,6 +1982,24 @@ void DarlingServer::Call::CsGetState::processCall() {
+ 	_sendReply(code);
+ };
+
++void DarlingServer::Call::CsGetStateInline::processCall() {
++	auto thread = _thread.lock();
++	auto process = thread ? thread->process() : nullptr;
++	if (!process) {
++		_sendReply(-ESRCH, {});
++		return;
++	}
++
++	std::shared_ptr<Process> target;
++	int code = lookUpCodeSigningTarget(process, _body.pid, false, target);
++	if (code != 0) {
++		_sendReply(code, {});
++		return;
++	}
++
++	_sendReply(0, target->codeSigningState());
++};
++
+ void DarlingServer::Call::CsCopyEntitlements::processCall() {
+ 	int code = 0;
+ 	uint64_t length = 0;
+diff --git a/src/message.cpp b/src/message.cpp
+index e545f0b843e50dd29676b5286ff2681d3984b484..18055c6d10d880dd5608f91d4373b6251fd03b4c 100644
+--- a/src/message.cpp
++++ b/src/message.cpp
+@@ -633,7 +633,7 @@ bool DarlingServer::MessageQueue::sendMany(int socket) {
+ 	return canSendMore;
+ };
+
+-bool DarlingServer::MessageQueue::receiveMany(int socket) {
++bool DarlingServer::MessageQueue::receiveMany(int socket, size_t bufferSpace) {
+ 	bool canReadMore = true;
+ 	std::unique_lock lock(_lock);
+ 	struct mmsghdr mmsgs[std::tuple_size<decltype(_receiveSlots)>::value];
+@@ -642,7 +642,7 @@ bool DarlingServer::MessageQueue::receiveMany(int socket) {
+ 	while (ret >= 0) {
+ 		for (size_t i = 0; i < _receiveSlots.size(); ++i) {
+ 			if (!_receiveSlots[i]) {
+-				_receiveSlots[i].emplace();
++				_receiveSlots[i].emplace(bufferSpace);
+ 			}
+ 			mmsgs[i].msg_hdr = _receiveSlots[i]->rawHeader();
+ 			mmsgs[i].msg_len = 0;
+diff --git a/src/server.cpp b/src/server.cpp
+index 19455a02c8116cf8b722d1ebaa578fe87af19a94..58512276cdb7b3ad17528633c9cc1d6dcf239a36 100644
+--- a/src/server.cpp
++++ b/src/server.cpp
+@@ -669,7 +669,7 @@ void DarlingServer::Server::start() {
+
+ 	while (true) {
+ 		if (_canRead) {
+-			_canRead = _inbox.receiveMany(_listenerSocket);
++			_canRead = _inbox.receiveMany(_listenerSocket, DSERVER_RPC_CALL_MAX_LENGTH);
+
+ 			while (auto msg = _inbox.pop()) {
+ 				// TODO: this could be done concurrently

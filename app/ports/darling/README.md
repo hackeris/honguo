@@ -143,7 +143,45 @@ Pad 上两轮 Honguo 冷启动都通过了 `launcher-proc`。每轮写入 `.init
 `533ea01284a094df9d7d4277f201189219cd760e5547d75d565b73d6950eadcf`。
 日志在 `.local/darling-2a/next/pad-socket-final/`。
 
-## 启动期内存适配
+## 2a · mldr 内联启动 RPC
+
+[mldr 补丁](mldr-bootstrap-inline.patch)和 [darlingserver 补丁](darlingserver-bootstrap-inline.patch)
+以 CI 使用的 Darling `816cea6490d93886e2d4eb54b8c026c48e58bab5` 为基线，构建时成套应用。启动 RPC 直接在报文中携带代码
+签名状态、可执行文件路径及 UUID、系统配置和 vchroot 路径。服务端沿用原有进程访问
+判定和配置来源。执行文件路径最多 4095 字节，完整请求为 4120 字节，服务端从生成的
+协议结构取得接收容量。对比生成头文件验证了原有 114 个编号和 359 个消息结构。
+
+使用支持 ARM64 Linux 的 Clang CMake 工具链，准备目标的 C++ 标准库及 OpenSSL 3、
+libxml2 开发头文件和库，并在构建机安装 Ninja、Bison 和 Flex。在 `honguo/` 执行以下命令。
+脚本在输出目录检出固定版本和所需子模块，并构建 Linux 侧的两个启动组件。
+
+```sh
+app/ports/darling/build-arm64-bootstrap.sh "$arm64_toolchain" .local/darling-2a/bootstrap-build
+```
+
+产物为输出目录的 `bin/mldr` 和 `bin/darlingserver`。生成客体载荷时成套替换
+CI 载荷中的 `runtime/usr/bin/darlingserver`，以及 `runtime/usr/libexec/darling/`
+下的 `bin/mldr`、`usr/libexec/darling/mldr`，再运行 `app/tools/prepare-darling-rootfs.sh`。
+Pad 复验使用相同的 `boot-main`、dyld 和 libSystem，
+通过 `darling --cold --trace` 采集分发记录。
+
+ARM64 Debian 13 虚拟机第一轮进入 `main`，正确打印两项参数并返回 `23`。关闭返回
+`0`，前缀保留 PID 与 socket 文件。第二轮独立前缀启动超时，关闭返回 `1`。
+服务端日志确认五种内联 RPC 都有成功调用。Pad 上代码签名状态、执行路径、UUID
+和系统配置的内联 RPC 均返回 `0`。`shellspawn` 未就绪，最终
+`launch=124`、`shutdown=0`、`cleanup=0 killed=0`。记录在
+`.local/darling-2a/bootstrap-rpc/vm-final/serial.log` 和 `.local/darling-2a/bootstrap-rpc/pad-final/`。
+
+临时诊断版记录了同一客体进程进入 `dyld`。随后 `task_self_trap`、`mach_reply_port`
+和 `started_suspended` 的 `sendmsg` 返回 `ENOENT`。同一轮 Sandbox 跟踪收到了
+`mldr` 的发送请求和回复，未观察到 `dyld` 侧失败请求进入发送分发器。
+Sandbox 对本轮 Mach-O 可执行映射记录的是 `mmap2noarch`。Darling 的
+libsystem_kernel 源码显示 RPC 发送直接使用 Linux `sendmsg`。这些读数指向
+Mach-O 内的 Linux 系统调用入口，下一轮用自有样例确认映射和跳板行为。
+诊断记录在 `.local/darling-2a/bootstrap-rpc/pad-dispatch/`。
+[CI 对应的 libsystem_kernel RPC 钩子](https://github.com/darlinghq/darling-xnu/blob/a793f09b860b1d44f192a3783393a2f906d303e4/darling/src/libsystem_kernel/emulation/include/linux_premigration/resources/dserver-rpc-defs.h)
+
+## 早期 vchroot 与协作式内存探针
 
 使用 `DARLING_NONROOT` 启动时，`mldr` 向 `darlingserver` 查询 vchroot 路径。
 这发生在 macOS 程序和 libSystem 接管之前。此时 mldr 的 RPC 接收钩子遇到
@@ -155,8 +193,8 @@ S2C 会中止，路径因此通过普通 RPC 回复携带。
 - [mldr-vchroot-path-inline.patch](mldr-vchroot-path-inline.patch) 让 mldr 读取这条回复，
   检查长度和 NUL 后继续装载。两份补丁应应用到同一构建。
 
-补丁保留了原有 RPC 编号和 `Process::readMemory/writeMemory` 接口。真实启动链还需要
-处理系统配置、代码签名状态、执行文件路径和 UUID 等缓冲区。
+这份早期补丁的基线版本见下方上游来源。上面的 2a 补丁使用 CI 对应版本，并覆盖后续
+启动 RPC。
 接入常规跨进程拷贝时，需要验证 libSystem 阶段的 S2C 以及持锁路径的调用时序。
 
 ## 复验
@@ -182,6 +220,12 @@ tools/darling-memory-probe/check-darling-bootstrap.sh
 越界或不可访问页返回 `EFAULT`，失败的跨页写入验证已写前缀，连接断开映射为 `ESRCH`。
 
 ## 上游来源
+
+- 2a 的配对构建固定 Darling `816cea6490d93886e2d4eb54b8c026c48e58bab5` 及其
+  darlingserver `7b5ea10ddb86e32d1f03fad23b4ab81976349e8d` 子模块。改动涉及 `src/startup/mldr/mldr.c`、RPC 生成器和服务端
+  方法及消息队列，遵循相关文件的 GPL-3.0-or-later 声明。
+  [Darling 源码](https://github.com/darlinghq/darling/tree/816cea6490d93886e2d4eb54b8c026c48e58bab5)
+  [darlingserver 源码](https://github.com/darlinghq/darlingserver/tree/7b5ea10ddb86e32d1f03fad23b4ab81976349e8d)
 
 - Darling `559cc9ce01192cc1b24d37ae3cd08118fb2ea621`，涉及
   `src/startup/mldr/mldr.c` 和构建测试所用的 RPC 接收钩子。补丁遵循文件原有的

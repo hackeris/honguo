@@ -44,14 +44,15 @@
 验证冷启动、热启动和日志采集。[2a 启动复验](../ports/darling/README.md#2a--arm64-启动复验)
 使用独立的 Sandbox 应用复跑上游 ARM64 CI 制品，并准备了 Linux 和 Pad 共用的输入。
 
-1. 完成阶段 A。固定上游提交、子模块、构建依赖和目标架构。先跑未经修改的 Linux
-   基线，再对比加入 `vchroot_path_inline` 后的启动和退出。ARM64 CI 制品已在
-   Linux 虚拟机进入一次 `main`，后续一轮独立前缀超时，需继续验证启动及清理。
+1. 阶段 A 已固定 ARM64 CI 运行时及配对补丁的上游提交和构建入口。继续在 Linux
+   对照中复现独立前缀偶发超时和关闭残留，记录进程及 socket 的生命周期。
 2. 阶段 B 已在 Honguo 调试 HAP 内通过 [Sandbox `/proc` 预检](../ports/darling/README.md#在-honguo-中运行)，
-   并在 Pad 上完成 `mldr` 的 `checkin`。下一项是处理启动 RPC 的跨进程缓冲区。
-   优先验证 `cs_get_state` 的固定大小回复和 `set_executable_path` 的有界路径输入，
-   两处都已实测返回 `ENOSYS`。完成后继续跟踪 `launchd`、`shellspawn` 和样例的
-   `main`，复验关闭后前缀和进程的清理。已有实例的执行文件和前缀身份也需复验。
+   并验证了 `mldr` 的 `checkin` 及代码签名状态、执行路径、UUID、系统配置的内联 RPC。
+   使用同一对补丁，ARM64 Linux 首轮进入样例 `main` 并返回 `23`，第二轮仍超时。
+   Pad 已进入 `dyld` 的早期初始化，`task_self_trap` 等 RPC 发送返回 `ENOENT`，
+   Sandbox 未观察到这些发送进入分发器。接下来用自有 Mach-O 复验 Linux 系统调用的
+   入口和跳板，再验证 `launchd`、
+   `shellspawn` 和样例的 `main`。 [启动 RPC 复验](../ports/darling/README.md#2a--mldr-内联启动-rpc)
 3. 阶段 B、C 是运行时选型关口。适配集中在启动 RPC、客体协作拷贝和已有宿主能力时，
    继续使用 Darling 上游。若实测需要大范围改动进程或信号语义，用 VibeDarling 跑同一
    输入并比较补丁范围。两套都需要大范围改造时，再评估组件级复用。
