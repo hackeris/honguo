@@ -15,6 +15,7 @@ add_library(darwin_fixture SHARED
   bridges/mach.c
   fixtures/runner.c
   host/napi_cocoa.c
+  host/napi_darling.c
   host/napi_fixture.c
   host/napi_memory_probe.c
   $<TARGET_OBJECTS:darwin_fixture_images>
@@ -23,6 +24,16 @@ target_include_directories(darwin_fixture PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(darwin_fixture PRIVATE c_std_11)
 target_compile_options(darwin_fixture PRIVATE -Wall -Wextra)
 target_link_libraries(darwin_fixture PRIVATE libace_napi.z.so libchild_process.so)
+
+set(sandbox_engine_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.local/darling-sandbox/engine/entry/src/main/cpp")
+file(GLOB sandbox_engine_cmake CONFIGURE_DEPENDS "${sandbox_engine_dir}/CMakeLists.txt")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND sandbox_engine_cmake)
+  add_subdirectory("${sandbox_engine_dir}" sandbox_engine)
+  target_sources(darwin_fixture PRIVATE "${sandbox_engine_dir}/sandbox/guest_external_entry.c")
+  target_include_directories(darwin_fixture PRIVATE "${sandbox_engine_dir}")
+  target_compile_definitions(darwin_fixture PRIVATE HONGUO_DARLING_SANDBOX)
+  target_link_libraries(darwin_fixture PRIVATE sandbox_engine)
+endif()
 
 add_library(darwin_mach_service SHARED host/mach_service.c)
 target_include_directories(darwin_mach_service PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")

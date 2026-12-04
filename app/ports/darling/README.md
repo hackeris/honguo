@@ -83,6 +83,36 @@ Linux 后续两轮跟踪中，`darlingserver` 在 launcher 等待期间已经退
 装载的服务被 PID 1 收养。另一次冷启动到达 `main` 并返回 `23`，`shutdown` 后仍留有
 socket 和 PID 文件。进程跟踪保存在 `.local/darling-2a/vm/trace/result.log`。
 
+### 在 Honguo 中运行
+
+在 `honguo/` 运行 `app/tools/prepare-sandbox-engine.sh`，然后按现有方式构建并安装
+`app.hackeris.honguo` 的调试 HAP。源码准备脚本检出固定的 Sandbox 引擎源码、应用
+现有适配补丁，并复用该版本的 CMake 源清单、导出表和 `guest_external_entry`。
+调试 HAP 的 `status` 会显示 `darling=true`。
+
+用 ARM64 Debian 13 的已解包目录与上面准备的 CI `payload/` 生成设备载荷。下列命令
+在 `honguo/` 运行，`debian_root` 指向解包后的 Debian 目录，`target` 是已连接的 Pad。
+
+```sh
+app/tools/prepare-darling-rootfs.sh "$debian_root" "$work/bundle/payload" "$work/honguo-fixture"
+hdc -t "$target" file send -z -b app.hackeris.honguo "$work/honguo-fixture/darling-rootfs-v1.tar" \
+    /data/storage/el2/base/haps/entry/files/darling-rootfs-v1.tar
+app/tools/run-debug-command.sh "$target" darling --cold
+```
+
+首次请求由 Sandbox 的 `rootfs_untar_path` 解包，之后复用应用私有的 `darling-rootfs-v1`。
+每轮用新的 `/tmp/<请求 ID>` 结果目录和 Darling 前缀。`HonguoDebug` 汇总两条 mldr
+预检、`/proc` 兼容检查、Darling 启动与关闭结果、客体退出信号和引擎清理结果。
+客体详细日志位于 `darling-rootfs-v1/tmp/<请求 ID>/`。
+
+Pad 上两轮 Honguo 冷启动都通过了 `launcher-proc`。每轮写入 `.init.pid` 并创建
+`.darlingserver.sock`，随后观察到 `launch=124` 和 `shutdown=1`。补充探针在启动
+等待期间看到 `darlingserver` 和 `mldr` 同时存活，当时目录里只有 server socket。
+客体读取 `/proc/<server-pid>/task/<server-pid>/children` 得到 `ENOENT`，与 launcher
+的 `Failed to shutdown Darling container` 路径吻合。两次标准验收的引擎清理均返回
+`0`，各终止一个残留客体进程。补充采样轮的清理返回 `EBUSY`，该轮单独留档。
+原始日志保存在 `.local/darling-2a/honguo/`。
+
 ## 启动期内存适配
 
 使用 `DARLING_NONROOT` 启动时，`mldr` 向 `darlingserver` 查询 vchroot 路径。

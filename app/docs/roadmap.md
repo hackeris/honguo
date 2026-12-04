@@ -47,11 +47,12 @@
 1. 完成阶段 A。固定上游提交、子模块、构建依赖和目标架构。先跑未经修改的 Linux
    基线，再对比加入 `vchroot_path_inline` 后的启动和退出。ARM64 CI 制品已在
    Linux 虚拟机进入一次 `main`，后续一轮独立前缀超时，需继续验证启动及清理。
-2. 阶段 B 已到达 Darling 的 ELF launcher。[Sandbox `/proc` 补丁](../ports/sandbox/README.md)
-   已通过本地 ARM64 回归。真机复验需要带补丁的 HAP，同时核对 launcher 使用的进程
-   执行文件身份与前缀身份。到达启动 RPC 后，按 trace 核对 `get_system_config`、
-   `cs_get_state`、`set_executable_path` 和 `set_executable_uuid` 等缓冲区，并保留
-   errno 和阶段信息。
+2. 阶段 B 已在 Honguo 调试 HAP 内通过 [Sandbox `/proc` 预检](../ports/darling/README.md#在-honguo-中运行)，
+   并启动 `darlingserver` 与 `mldr`。现在跟踪 `mldr` 到 `launchd` 和 `shellspawn` 的
+   启动顺序，同时核对 launcher 关闭时使用的 `task/<pid>/children`，以及已有实例
+   核对所需的执行文件与前缀身份。到达启动 RPC 后，按 trace 核对
+   `get_system_config`、`cs_get_state`、`set_executable_path` 和 `set_executable_uuid`
+   等缓冲区，并保留 errno 和阶段信息。
 3. 阶段 B、C 是运行时选型关口。适配集中在启动 RPC、客体协作拷贝和已有宿主能力时，
    继续使用 Darling 上游。若实测需要大范围改动进程或信号语义，用 VibeDarling 跑同一
    输入并比较补丁范围。两套都需要大范围改造时，再评估组件级复用。

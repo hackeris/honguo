@@ -5,7 +5,7 @@ import fixture from 'libdarwin_fixture.so';
 
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
-type DebugCommand = 'status' | 'cli' | 'memory';
+type DebugCommand = 'status' | 'cli' | 'memory' | 'darling';
 type DebugLaunch = 'cold' | 'hot';
 
 interface DebugRequest {
@@ -17,6 +17,7 @@ interface DebugRequest {
 export class DebugControl {
   private pending?: DebugRequest;
   private windowStatus?: number;
+  private filesDir: string = '';
   private running: boolean = false;
 
   accept(want: Want, launch: DebugLaunch): void {
@@ -34,7 +35,7 @@ export class DebugControl {
       return;
     }
     if (typeof rawCommand !== 'string' || (rawCommand !== 'status' && rawCommand !== 'cli' &&
-      rawCommand !== 'memory')) {
+      rawCommand !== 'memory' && rawCommand !== 'darling')) {
       hilog.warn(0x0, 'HonguoDebug',
         'id=%{public}s command=- launch=%{public}s phase=result status=-22 stage=unknown-command', id, launch);
       return;
@@ -49,8 +50,9 @@ export class DebugControl {
     this.dispatch();
   }
 
-  setupWindow(status: number): void {
+  setupWindow(status: number, filesDir: string): void {
     this.windowStatus = status;
+    this.filesDir = filesDir;
     this.dispatch();
   }
 
@@ -84,7 +86,8 @@ export class DebugControl {
       switch (request.command) {
         case 'status':
           this.log(request, 'result', 0, 'ready',
-            `build=${BUILD_MODE_NAME} version=${VERSION_NAME} memory=${fixture.isDarlingMemoryProbeEnabled()}`);
+            `build=${BUILD_MODE_NAME} version=${VERSION_NAME} memory=${fixture.isDarlingMemoryProbeEnabled()}` +
+            ` darling=${fixture.isDarlingBootEnabled()}`);
           break;
         case 'cli': {
           const result = fixture.runBuiltInCli('Honguo CLI');
@@ -96,6 +99,17 @@ export class DebugControl {
           const result = await fixture.runDarlingMemoryProbe();
           this.log(request, 'result', result.status, result.stage,
             `checks=${result.checks} server=${result.serverPid} target=${result.targetPid}`);
+          break;
+        }
+        case 'darling': {
+          if (!fixture.isDarlingBootEnabled()) {
+            this.log(request, 'result', -38, 'sandbox-engine-unavailable', '');
+            break;
+          }
+          const result = await fixture.runDarlingBoot(this.filesDir, request.id);
+          this.log(request, 'result', result.status, result.stage,
+            `exit=${result.exitCode} signal=${result.signal} cleanup=${result.cleanup} killed=${result.killed}` +
+            ` output=${result.output}`);
           break;
         }
       }

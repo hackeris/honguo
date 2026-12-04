@@ -21,7 +21,7 @@ export default class EntryAbility extends UIAbility {
       if (error.code !== 0) {
         hilog.error(0x0, 'DarwinCore', 'loadContent failed (%{public}d)', error.code);
       }
-      this.debugControl.setupWindow(error.code);
+      this.debugControl.setupWindow(error.code, this.context.filesDir);
     });
   }
 

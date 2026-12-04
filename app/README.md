@@ -47,7 +47,8 @@ Darling 的启动补丁和本机复验命令见 [Darling 移植记录](ports/dar
 ## Ability 调试入口
 
 调试 HAP 接收 `honguoCommand` 和 `honguoRequestId` 两个 Want 参数。运行
-`status` 查询调试能力，运行 `cli` 执行内置动态 CLI，运行 `memory` 执行内存探针。
+`status` 查询调试能力，`cli` 执行内置动态 CLI，`memory` 执行内存探针，`darling`
+在嵌入的 Sandbox 引擎内运行 Darling 启动探针。
 `memory` 使用上节说明的 Sandbox 源码准备步骤。每个请求在 `HonguoDebug` 日志中
 记录请求 ID、冷启动或热启动、执行阶段和结果码。
 
@@ -56,12 +57,16 @@ target=YOUR_HDC_TARGET
 tools/run-debug-command.sh "$target" status --cold
 tools/run-debug-command.sh "$target" cli
 tools/run-debug-command.sh "$target" memory
+tools/run-debug-command.sh "$target" darling --cold
 ```
 
 脚本用 `hdc shell` 启动 Ability，等待相同请求 ID 的终态并按结果退出。
 直接执行时，将整条 `aa` 命令作为一个参数传给 `hdc shell`。
 请求 ID 由 1 至 48 个字母、数字、下划线或短横线组成。命令由固定列表解析。
 [华为 aa 工具文档](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/aa-tool/)
+
+`darling` 需要准备 Sandbox 引擎源码、重新构建调试 HAP，并向应用数据推入 ARM64
+客体镜像。 [Darling 真机复验](ports/darling/README.md#在-honguo-中运行)
 
 ## 代码组织
 

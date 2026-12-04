@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 3 || (${3:-} != '' && ${3:-} != '--cold') ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory> [--cold]\n' "$0" >&2
+    printf 'Usage: %s <hdc-target> <status|cli|memory|darling> [--cold]\n' "$0" >&2
     exit 2
 fi
 target=$1
@@ -10,7 +10,7 @@ command=$2
 cold=${3:-}
 
 case "$command" in
-    status|cli|memory) ;;
+    status|cli|memory|darling) ;;
     *) printf 'Unknown command %s\n' "$command" >&2; exit 2 ;;
 esac
 
@@ -29,7 +29,11 @@ if [[ "$launch" != *'start ability successfully'* ]]; then
     exit 1
 fi
 
-deadline=$((SECONDS + 20))
+wait_seconds=20
+if [[ "$command" == darling ]]; then
+    wait_seconds=150
+fi
+deadline=$((SECONDS + wait_seconds))
 while ((SECONDS < deadline)); do
     logs=$(timeout 5 "$hdc" -t "$target" shell "hilog -x -T HonguoDebug")
     request_log=$(awk -v id="id=$request " 'index($0, id) { print }' <<< "$logs")

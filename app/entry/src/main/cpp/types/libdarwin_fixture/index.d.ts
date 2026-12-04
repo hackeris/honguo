@@ -69,3 +69,16 @@ export interface MemoryProbeResult {
 
 export const runDarlingMemoryProbe: () => Promise<MemoryProbeResult>;
 export const isDarlingMemoryProbeEnabled: () => boolean;
+
+export interface DarlingBootResult {
+  stage: string;
+  status: number;
+  exitCode: number;
+  signal: number;
+  cleanup: number;
+  killed: number;
+  output: string;
+}
+
+export const isDarlingBootEnabled: () => boolean;
+export const runDarlingBoot: (filesDir: string, requestId: string) => Promise<DarlingBootResult>;

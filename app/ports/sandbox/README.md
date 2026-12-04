@@ -29,5 +29,5 @@ ARM64 `libsandbox_engine.so`。日志与制品在 `.local/darling-2a/`。
 
 Pad 上使用现有 Sandbox 复验了 launcher 接下来要读取的进程字段。可见客体进程的
 `comm` 可读，`stat` 查询 `exe` 返回 `ENOENT`，`cmdline` 只返回 `sleep\0`。
-因此，Darling 对已有实例的核对还需要可比较的执行文件与前缀身份。补丁版真机复验
-需要完整 Sandbox HAP 和匹配的调试签名。 [Darling 2a 启动复验](../darling/README.md#2a--arm64-启动复验)
+因此，Darling 对已有实例的核对还需要可比较的执行文件与前缀身份。补丁版引擎可
+交叉编译并随 Honguo 调试 HAP 部署。 [Darling 真机复验](../darling/README.md#在-honguo-中运行)

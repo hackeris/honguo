@@ -1,5 +1,6 @@
 #include "fixtures/runner.h"
 #include "napi_cocoa.h"
+#include "napi_darling.h"
 #include "napi_memory_probe.h"
 
 #include <napi/native_api.h>
@@ -263,7 +264,10 @@ static napi_value init(napi_env env, napi_value exports)
         napi_throw_error(env, NULL, "Could not register fixture runner");
         return NULL;
     }
-    return register_memory_probe(env, exports) != NULL ? register_cocoa(env, exports) : NULL;
+    if (register_memory_probe(env, exports) == NULL || register_darling_boot(env, exports) == NULL) {
+        return NULL;
+    }
+    return register_cocoa(env, exports);
 }
 
 static napi_module module = {
