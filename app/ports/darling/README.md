@@ -153,14 +153,14 @@ Pad 上两轮 Honguo 冷启动都通过了 `launcher-proc`。每轮写入 `.init
 
 使用支持 ARM64 Linux 的 Clang CMake 工具链，准备目标的 C++ 标准库及 OpenSSL 3、
 libxml2 开发头文件和库，并在构建机安装 Ninja、Bison 和 Flex。在 `honguo/` 执行以下命令。
-脚本在输出目录检出固定版本和所需子模块，并构建 Linux 侧的两个启动组件。
+脚本在输出目录检出固定版本和所需子模块，并构建 Linux 侧的 launcher、mldr 和服务端。
 
 ```sh
 app/ports/darling/build-arm64-bootstrap.sh "$arm64_toolchain" .local/darling-2a/bootstrap-build
 ```
 
-产物为输出目录的 `bin/mldr` 和 `bin/darlingserver`。生成客体载荷时成套替换
-CI 载荷中的 `runtime/usr/bin/darlingserver`，以及 `runtime/usr/libexec/darling/`
+产物为输出目录的 `bin/darling`、`bin/mldr` 和 `bin/darlingserver`。生成客体载荷时成套替换
+CI 载荷中的 `runtime/usr/bin/darling`、`runtime/usr/bin/darlingserver`，以及 `runtime/usr/libexec/darling/`
 下的 `bin/mldr`、`usr/libexec/darling/mldr`，再运行 `app/tools/prepare-darling-rootfs.sh`。
 Pad 复验使用相同的 `boot-main`、dyld 和 libSystem，
 通过 `darling --cold --trace` 采集分发记录。
@@ -172,14 +172,62 @@ ARM64 Debian 13 虚拟机第一轮进入 `main`，正确打印两项参数并返
 `launch=124`、`shutdown=0`、`cleanup=0 killed=0`。记录在
 `.local/darling-2a/bootstrap-rpc/vm-final/serial.log` 和 `.local/darling-2a/bootstrap-rpc/pad-final/`。
 
-临时诊断版记录了同一客体进程进入 `dyld`。随后 `task_self_trap`、`mach_reply_port`
-和 `started_suspended` 的 `sendmsg` 返回 `ENOENT`。同一轮 Sandbox 跟踪收到了
-`mldr` 的发送请求和回复，未观察到 `dyld` 侧失败请求进入发送分发器。
-Sandbox 对本轮 Mach-O 可执行映射记录的是 `mmap2noarch`。Darling 的
-libsystem_kernel 源码显示 RPC 发送直接使用 Linux `sendmsg`。这些读数指向
-Mach-O 内的 Linux 系统调用入口，下一轮用自有样例确认映射和跳板行为。
-诊断记录在 `.local/darling-2a/bootstrap-rpc/pad-dispatch/`。
-[CI 对应的 libsystem_kernel RPC 钩子](https://github.com/darlinghq/darling-xnu/blob/a793f09b860b1d44f192a3783393a2f906d303e4/darling/src/libsystem_kernel/emulation/include/linux_premigration/resources/dserver-rpc-defs.h)
+早期 Pad 诊断在 `dyld` 入口之后记录了 `sendmsg` 的 `ENOENT`，相关调用没有进入
+Sandbox 分发器。集成 [Sandbox Mach-O 扫描补丁](../sandbox/darling-macho-compat.patch)
+后，Pad 上的 `task_self_trap` 和 `mach_reply_port` 均返回成功并分配端口。随后
+原有的 `get_system_config` 和 `vchroot_path` 仍会触发 Sandbox 对客体
+`process_vm_readv/writev` 的 `ENOSYS`。`dyld` 路径初始化在 `vchroot_path` 失败后
+主动触发 `SIGABRT`，服务端处理信号时再遇到一次线程状态读取失败。
+记录在 `.local/darling-2a/bootstrap-rpc/pad-rpc-detail.EYU5fH/`。
+
+[Darling XNU 客户端补丁](xnu-bootstrap-inline.patch)固定在 `a793f09b860b1d44f192a3783393a2f906d303e4`。
+它将 `dyld` 和 `libsystem_kernel.dylib` 共享的路径、系统配置和代码签名状态查询切换到已有内联 RPC。
+在完整的 Darling `816cea6490d93886e2d4eb54b8c026c48e58bab5` 源码树中，将该补丁应用到
+`src/external/xnu`，并在 `src/external/darlingserver` 应用配套的服务端补丁。用
+`COMPONENTS=core` 配置 ARM64 Mach-O 构建，构建 `system_loader` 和 `system_kernel` 两个 CMake
+目标。两个产物需与内联 RPC 版 `darlingserver` 配套使用。ELF 构建脚本负责
+`darling`、`mldr` 和 `darlingserver`，Mach-O 目标由 Darling 自身的构建系统生成。
+
+两个 Mach-O 均已完成 ARM64 链接。路径初始化额外验证了空路径、4095 字节上限、无终止符、
+长度不符和 RPC 错误。Pad 已确认 `dyld` 中的路径与系统配置内联 RPC 成功，并继续验证依赖库。
+随后也验证了 `cs_get_state_inline`。下一处故障位于 `dyld` 的 `vchroot_fdpath`，它写入的
+主线程栈地址超出了初始映射。构建脚本会应用 [mldr 主栈补丁](mldr-main-stack.patch)，
+让 ARM64 沿用 Darling 的完整主栈映射和低端保护页。Pad 复验已进入 `libpthread` 初始化。
+`host_info(HOST_PRIORITY_INFO)` 首次发送 Mach 消息时，服务端读取 28 字节请求仍遇到
+`ENOSYS`。`libpthread` 在收到 `MACH_SEND_INVALID_DATA` 后执行 `brk #1`，探针暂未进入
+`main`。服务端日志、动态库地址和 ARM64 故障地址在
+`.local/darling-2a/bootstrap-rpc/pad-dyld-inline.TXRAZq/`。
+
+## 2a · 通过回调传输 Mach 消息数据
+
+`dyld` 和 `libsystem_kernel.dylib` 在运行时探测 Sandbox 的受检内存拷贝入口。
+协商成功后，客户端通过 `mldr` 提供的 `elf_calls` 共享会话令牌。服务端在活动 RPC 的客体
+进程上收到 `process_vm_readv/writev` 的 `ENOSYS` 时，使用 Darling 已有的 S2C 回调。
+客户端验证令牌后在自己的进程中拷贝，单条内联报文最多携带 4096 字节。大块数据通过现有
+Unix socket 传递临时内存文件的描述符，单次最多 1 MiB，客体仍以 4096 字节为单位做受检拷贝。
+Mach 消息解析、端口处理及原生 Linux 上的内存访问仍由 Darling 执行。 [Sandbox 拷贝补丁](../sandbox/sandbox-s2c-memory.patch)
+
+ELF 构建脚本应用 [mldr 会话补丁](mldr-s2c-memory.patch)、[服务端内存回调补丁](darlingserver-s2c-memory.patch)
+和 [服务端微线程迁移修复](darlingserver-microthread-migration.patch)。构建 ARM64 Mach-O 时，在
+`src/external/darlingserver` 应用相同的服务端补丁，并在 `src/external/xnu` 的内联启动补丁后应用
+[XNU 客体回调补丁](xnu-s2c-memory.patch)。在 `src/external/libkqueue` 的固定版本
+`e70b0caea9c981cef52eb20fc3b76ea787011483` 应用 [监听 socket 适配](libkqueue-acceptconn.patch)，
+由 `system_kernel` 编入运行时。用同一套产物替换 `mldr`、`darlingserver`、`dyld`
+和 `libsystem_kernel.dylib`。同时换上 [launcher socket 补丁](launcher-shellspawn-socket.patch)
+构建的 `darling`。在 `/proc/self/fd` 别名不可用时，launcher 可用客体前缀路径连接 `shellspawn`。
+微线程修复取自上游 `ef2f054` 的运行时改动。
+[DarlingServer 上游提交](https://github.com/darlinghq/darlingserver/commit/ef2f05495fd986b760970ef6f32f34788eaf3b80)
+
+Pad 已完成 `mach_msg_overwrite`，四笔 20 MiB 传输从约 40 秒缩到约 1.1 秒。跟踪启动也能并发
+执行 `launchd` 的时钟等待。HarmonyOS 对 `getsockopt(SO_ACCEPTCONN)` 返回 `ENOPROTOOPT` 时，
+libkqueue 使用 Darling 的监听状态记录，`launchd` 随后启动 `shellspawn`。
+
+`boot-main` 在多个全新前缀中进入 `main`，每轮打印 `argc=3`、`arg1=<honguo>`、`arg2=<two words>`，
+客体退出码为 `23`。三轮最终验收的调试结果均为 `status=0`，关闭和 Sandbox 清理均返回 `0`。
+探针只在本次新建的前缀中，确认服务端已退出后清理 PID 文件和 socket。记录位于
+`.local/darling-2a/bootstrap-rpc/pad-dyld-inline.9xzwFl/`、`.local/darling-2a/bootstrap-rpc/pad-dyld-inline.cxCBdb/`
+和 `.local/darling-2a/bootstrap-rpc/arm64-main/pad-installed.sC8mi2/`。已部署的调试 HAP、rootfs 归档
+和 SHA-256 清单位于 `.local/darling-2a/bootstrap-rpc/arm64-main/`。
 
 ## 早期 vchroot 与协作式内存探针
 
@@ -195,7 +243,6 @@ S2C 会中止，路径因此通过普通 RPC 回复携带。
 
 这份早期补丁的基线版本见下方上游来源。上面的 2a 补丁使用 CI 对应版本，并覆盖后续
 启动 RPC。
-接入常规跨进程拷贝时，需要验证 libSystem 阶段的 S2C 以及持锁路径的调用时序。
 
 ## 复验
 

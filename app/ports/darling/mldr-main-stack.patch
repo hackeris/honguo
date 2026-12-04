@@ -1,0 +1,44 @@
+diff --git a/src/startup/mldr/mldr.c b/src/startup/mldr/mldr.c
+--- a/src/startup/mldr/mldr.c
++++ b/src/startup/mldr/mldr.c
+@@ -814,7 +814,7 @@
+ }
+ #endif
+
+-#ifdef __i386__
++#if defined(__i386__) || defined(__aarch64__)
+ // How much stack the main thread gets: the stack limit, like the main thread
+ // of a macOS process (8 MB by default), but at most 8 MB and at least the
+ // initial size.
+@@ -832,7 +832,7 @@
+ // Maps the main thread stack in full, with a guard page at its low end. It goes
+ // right below the commpage when that range is free, otherwise wherever the
+ // kernel finds room; lr->stack_top is the end of the mapping either way.
+-static bool map_main_stack_i386(struct load_results* lr, unsigned long reserve) {
++static bool map_main_stack(struct load_results* lr, unsigned long reserve) {
+ 	const int prot = PROT_READ | PROT_WRITE;
+ 	const int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
+
+@@ -888,15 +888,13 @@
+ 	// again in mldr_apply_exec_policy().
+ 	mldr_apply_exec_policy(lr, false, 0);
+
+-#ifdef __i386__
+-	// A 32-bit process has the host's initial stack (with argv, envp and the
+-	// auxiliary vector) at a random place close to the top of the address
+-	// space, possibly right below the commpage. A main-thread stack that only
+-	// grows on demand then runs into that mapping without any fault and
+-	// overwrites those strings and the auxiliary vector (the C library reads
+-	// the page size from it). So the whole stack is mapped up front, and if
+-	// the space below the commpage is not free it is put elsewhere.
+-	if (!map_main_stack_i386(lr, main_stack_reserve(&limit, size))) {
++#if defined(__i386__) || defined(__aarch64__)
++	// Reserve the full main stack up front. On i386 the host's initial stack
++	// can occupy the space below the commpage. On HarmonyOS ARM64 a guest's
++	// stack mapping may stop growing at its initial MAP_GROWSDOWN boundary.
++	// Keep a guard at the low end and fall back to a different address if
++	// the range below the commpage is already in use.
++	if (!map_main_stack(lr, main_stack_reserve(&limit, size))) {
+ 		fprintf(stderr, "Failed to allocate the main thread stack: %d (%s)\n", errno, strerror(errno));
+ 		exit(1);
+ 	}

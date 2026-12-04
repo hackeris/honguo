@@ -1,0 +1,16 @@
+diff --git a/src/linux/platform.c b/src/linux/platform.c
+index 681248d..75842dc 100644
+--- a/src/linux/platform.c
++++ b/src/linux/platform.c
+@@ -405,8 +405,10 @@ linux_get_descriptor_type(struct knote *kn)
+                 return (0);
+                 break;
+ #ifdef DARLING
+-            /* Hack for WSL1 issue: https://github.com/microsoft/WSL/issues/8757 */
++            /* Some hosts lack SO_ACCEPTCONN. Use the listen state recorded
++             * by Darling's listen, dup and close hooks. */
+             case EINVAL:
++            case ENOPROTOOPT:
+                 lsock = __darling_kqueue_get_listen_status(kn->kev.ident);
+                 break;
+ #endif

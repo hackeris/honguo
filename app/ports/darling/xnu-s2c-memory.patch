@@ -1,0 +1,271 @@
+diff --git a/darling/src/libsystem_kernel/emulation/include/linux_premigration/resources/dserver-rpc-defs.h b/darling/src/libsystem_kernel/emulation/include/linux_premigration/resources/dserver-rpc-defs.h
+--- a/darling/src/libsystem_kernel/emulation/include/linux_premigration/resources/dserver-rpc-defs.h
++++ b/darling/src/libsystem_kernel/emulation/include/linux_premigration/resources/dserver-rpc-defs.h
+@@ -7,6 +7,8 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/network/sendto.h>
+ #include <darling/emulation/common/base.h>
+ #include <darling/emulation/conversion/duct_errno.h>
++#include <darling/emulation/conversion/fcntl/fcntl.h>
++#include <darling/emulation/conversion/network/duct.h>
+ #include <darling/emulation/conversion/network/getsockopt.h>
+ #include <darling/emulation/other/mach/lkm.h>
+ #include <darling/emulation/linux_premigration/elfcalls_wrapper.h>
+@@ -33,6 +35,7 @@
+ #endif
+
+ extern void* memcpy(void* dest, const void* src, __SIZE_TYPE__ n);
++extern uint64_t* __darling_s2c_memory_token_slot(void);
+
+ struct linux_sockaddr_un {
+ 	unsigned short int sun_family;
+@@ -82,6 +85,73 @@
+ 	return LINUX_SYSCALL(__NR_sendmsg, socket, message, 0);
+ #endif
+ };
++
++#if defined(__aarch64__)
++static int dserver_rpc_take_memory_fd(dserver_rpc_hooks_msghdr_t* message)
++{
++	dserver_rpc_hooks_cmsghdr_t* cmsg = DSERVER_RPC_HOOKS_CMSG_FIRSTHDR(message);
++	if (!cmsg || cmsg->cmsg_level != DSERVER_RPC_HOOKS_SOL_SOCKET ||
++		cmsg->cmsg_type != DSERVER_RPC_HOOKS_SCM_RIGHTS ||
++		cmsg->cmsg_len < DSERVER_RPC_HOOKS_CMSG_LEN(0) || cmsg->cmsg_len > message->msg_controllen) {
++		return -1;
++	}
++
++	size_t count = (cmsg->cmsg_len - DSERVER_RPC_HOOKS_CMSG_LEN(0)) / sizeof(int);
++	const unsigned char* descriptors = DSERVER_RPC_HOOKS_CMSG_DATA(cmsg);
++	int fd = -1;
++	if (count == 1 && !(message->msg_flags & LINUX_MSG_CTRUNC)) {
++		memcpy(&fd, descriptors, sizeof(fd));
++		return fd;
++	}
++	for (size_t index = 0; index < count; ++index) {
++		memcpy(&fd, descriptors + index * sizeof(fd), sizeof(fd));
++		close_internal(fd);
++	}
++	return -1;
++}
++
++// The staging descriptor contains only this transfer's bytes. Copy through the
++// Sandbox entry so guest addresses still get the usual access checks.
++static __attribute__((noinline)) int dserver_rpc_copy_memory_fd(
++	const dserver_s2c_call_memory_fd_t* call, int fd)
++{
++	if (call->length > DSERVER_S2C_MEMORY_FD_MAX || call->write > 1 ||
++		call->length > UINTPTR_MAX - call->address) {
++		return LINUX_EINVAL;
++	}
++
++	uint8_t buffer[DSERVER_S2C_MEMORY_MAX];
++	for (size_t done = 0; done < call->length;) {
++		size_t size = call->length - done;
++		if (size > sizeof(buffer)) {
++			size = sizeof(buffer);
++		}
++
++		void* guest = (void*)(uintptr_t)(call->address + done);
++		long result;
++		if (call->write) {
++			do {
++				result = LINUX_SYSCALL(__NR_pread64, fd, buffer, size, done);
++			} while (result == -LINUX_EINTR);
++			if (result == (long)size) {
++				result = LINUX_SYSCALL3(HONGUO_NR_GUEST_COPY, guest, buffer, size);
++			}
++		} else {
++			result = LINUX_SYSCALL3(HONGUO_NR_GUEST_COPY, buffer, guest, size);
++			if (result == (long)size) {
++				do {
++					result = LINUX_SYSCALL(__NR_pwrite64, fd, buffer, size, done);
++				} while (result == -LINUX_EINTR);
++			}
++		}
++		if (result != (long)size) {
++			return result < 0 && result >= -4095 ? -(int)result : LINUX_EIO;
++		}
++		done += size;
++	}
++	return 0;
++}
++#endif
+
+ static long int dserver_rpc_hooks_receive_message(int socket, dserver_rpc_hooks_msghdr_t* out_message) {
+ 	long int ret = 0;
+@@ -256,6 +326,94 @@
+ 					}
+ 				} break;
+
++				case dserver_s2c_msgnum_memory: {
++					if (ret != sizeof(dserver_s2c_call_memory_t) || (out_message->msg_flags & LINUX_MSG_TRUNC)) {
++						goto retry;
++					}
++					const dserver_s2c_call_memory_t* call = out_message->msg_iov->iov_base;
++					uint64_t* slot = __darling_s2c_memory_token_slot();
++					uint64_t token = slot ? __atomic_load_n(slot, __ATOMIC_RELAXED) : 0;
++					if (token == 0 || token != call->token) {
++						goto retry;
++					}
++
++					dserver_s2c_reply_memory_t reply = {
++						.header = {
++							.call_number = 0x52cca11,
++							.pid = dserver_rpc_hooks_get_pid(),
++							.tid = dserver_rpc_hooks_get_tid(),
++							.architecture = dserver_rpc_hooks_get_architecture(),
++							.s2c_number = dserver_s2c_msgnum_memory,
++						},
++					};
++					if (call->length > sizeof(call->bytes) || call->write > 1) {
++						reply.errno_result = LINUX_EINVAL;
++					} else {
++						const void* source = call->write ? call->bytes : (const void*)(uintptr_t)call->address;
++						void* destination = call->write ? (void*)(uintptr_t)call->address : reply.bytes;
++						long copied = LINUX_SYSCALL3(HONGUO_NR_GUEST_COPY, destination, source, call->length);
++						if (copied != call->length) {
++							reply.errno_result = copied < 0 && copied >= -4095 ? -(int)copied : LINUX_EFAULT;
++						}
++					}
++
++					dserver_rpc_hooks_iovec_t reply_data = {.iov_base = &reply, .iov_len = sizeof(reply)};
++					dserver_rpc_hooks_msghdr_t reply_message = {
++						.msg_name = dserver_rpc_hooks_get_server_address(),
++						.msg_namelen = dserver_rpc_hooks_get_server_address_length(),
++						.msg_iov = &reply_data,
++						.msg_iovlen = 1,
++					};
++					ret = dserver_rpc_hooks_send_message(socket, &reply_message);
++					if (ret < 0) {
++						return ret;
++					}
++				} break;
++
++#if defined(__aarch64__)
++				case dserver_s2c_msgnum_memory_fd: {
++					int fd = dserver_rpc_take_memory_fd(out_message);
++					const dserver_s2c_call_memory_fd_t* call = out_message->msg_iov->iov_base;
++					uint64_t* slot = __darling_s2c_memory_token_slot();
++					uint64_t token = slot ? __atomic_load_n(slot, __ATOMIC_RELAXED) : 0;
++					if (ret != sizeof(*call) || (out_message->msg_flags & LINUX_MSG_TRUNC) ||
++						token == 0 || token != call->token) {
++						if (fd >= 0) {
++							close_internal(fd);
++						}
++						goto retry;
++					}
++
++					dserver_s2c_reply_memory_fd_t reply = {
++						.header = {
++							.call_number = 0x52cca11,
++							.pid = dserver_rpc_hooks_get_pid(),
++							.tid = dserver_rpc_hooks_get_tid(),
++							.architecture = dserver_rpc_hooks_get_architecture(),
++							.s2c_number = dserver_s2c_msgnum_memory_fd,
++						},
++						.errno_result = LINUX_EINVAL,
++					};
++					if (fd >= 0) {
++						long status = LINUX_SYSCALL3(__NR_fcntl, fd, LINUX_F_SETFD, 1 /* FD_CLOEXEC */);
++						reply.errno_result = status < 0 ? -(int)status : dserver_rpc_copy_memory_fd(call, fd);
++						close_internal(fd);
++					}
++
++					dserver_rpc_hooks_iovec_t reply_data = {.iov_base = &reply, .iov_len = sizeof(reply)};
++					dserver_rpc_hooks_msghdr_t reply_message = {
++						.msg_name = dserver_rpc_hooks_get_server_address(),
++						.msg_namelen = dserver_rpc_hooks_get_server_address_length(),
++						.msg_iov = &reply_data,
++						.msg_iovlen = 1,
++					};
++					ret = dserver_rpc_hooks_send_message(socket, &reply_message);
++					if (ret < 0) {
++						return ret;
++					}
++				} break;
++#endif
++
+ 				default:
+ 					__simple_printf("Invalid S2C call number: %d", callhdr->s2c_number);
+ 					__simple_abort();
+diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/elfcalls_wrapper.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/elfcalls_wrapper.c
+--- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/elfcalls_wrapper.c
++++ b/darling/src/libsystem_kernel/emulation/src/linux_premigration/elfcalls_wrapper.c
+@@ -101,6 +101,14 @@
+ 	return elfcalls()->dlclose(module);
+ }
+
++uint64_t* __darling_s2c_memory_token_slot(void) {
++#if defined(__aarch64__)
++	if (ELFCALLS_HAS_FIELD(s2c_memory_token))
++		return _elfcalls->s2c_memory_token;
++#endif
++	return NULL;
++}
++
+ const void* __dserver_socket_address(void) {
+ 	return elfcalls()->dserver_socket_address();
+ };
+diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/resources/dserver-rpc-defs.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/resources/dserver-rpc-defs.c
+--- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/resources/dserver-rpc-defs.c
++++ b/darling/src/libsystem_kernel/emulation/src/linux_premigration/resources/dserver-rpc-defs.c
+@@ -8,6 +8,19 @@
+ #include <darling/emulation/xnu_syscall/bsd/impl/unistd/read.h>
+
+ #include <darlingserver/rpc.h>
++
++void __darling_enable_s2c_memory(void) {
++	uint64_t* slot = __darling_s2c_memory_token_slot();
++	if (!slot || __atomic_load_n(slot, __ATOMIC_RELAXED) != 0 ||
++		LINUX_SYSCALL3(HONGUO_NR_GUEST_COPY, 0, 0, 0) != 0) {
++		return;
++	}
++
++	uint64_t token = 0;
++	if (dserver_rpc_enable_s2c_memory(&token) == 0 && token != 0) {
++		__atomic_store_n(slot, token, __ATOMIC_RELAXED);
++	}
++}
+
+ #ifndef DSERVER_RPC_USE_LOG_FILE
+ 	// CHANGE TO 0 BEFORE COMMITTING
+diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/vchroot_userspace.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/vchroot_userspace.c
+--- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/vchroot_userspace.c
++++ b/darling/src/libsystem_kernel/emulation/src/linux_premigration/vchroot_userspace.c
+@@ -62,6 +62,7 @@
+ extern void *memcpy(void *dest, const void *src, __SIZE_TYPE__ n);
+ extern void* memmove(void* dest, const void* src, __SIZE_TYPE__ n);
+ extern int memcmp(const void* dest, const void* src, __SIZE_TYPE__ n);
++extern void __darling_enable_s2c_memory(void);
+
+ #define LINUX_S_IFMT 00170000
+ #define LINUX_S_IFLNK 0120000
+@@ -167,6 +168,8 @@
+
+ 	memcpy(prefix_path, path.bytes, (size_t)length + 1);
+ 	prefix_path_len = (int)length;
++
++	__darling_enable_s2c_memory();
+ }
+
+ int vchroot_expand(struct vchroot_expand_args* args)
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/mach/impl/mach_traps.c
+@@ -19,6 +19,8 @@
+ #include <darlingserver/rpc.h>
+ #include <darlingserver/rpc-supplement.h>
+
++extern void __darling_enable_s2c_memory(void);
++
+ #define UNIMPLEMENTED_TRAP() { char msg[] = "Called unimplemented Mach trap: "; write(2, msg, sizeof(msg)-1); write(2, __FUNCTION__, sizeof(__FUNCTION__)-1); write(2, "\n", 1); }
+
+ mach_port_name_t mach_reply_port_impl(void)
+@@ -75,6 +77,8 @@
+ 				mach_msg_size_t rcv_limit)
+ {
+ 	int code;
++
++	__darling_enable_s2c_memory();
+
+ retry:
+ 	code = dserver_rpc_mach_msg_overwrite(msg, option, send_size, rcv_size, rcv_name, timeout, notify, rcv_msg);

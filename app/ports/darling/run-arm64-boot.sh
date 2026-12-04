@@ -42,6 +42,21 @@ run launcher-proc "$bundle/fixtures/check-launcher-proc" "$runtime/bin/darlingse
 run launch "$launcher" exec "$fixture" honguo 'two words'
 run shutdown "$launcher" shutdown
 
+# This run owns a fresh prefix. Darwin services are already stopped before
+# removing the two files left by the launcher's shutdown path.
+if [ "$(cat "$results/shutdown.exit")" = 0 ] && [ -f "$DPREFIX/.init.pid" ]; then
+    server_pid=$(cat "$DPREFIX/.init.pid")
+    case "$server_pid" in
+        ''|0|1|*[!0-9]*) ;;
+        *)
+            if ! kill -0 "$server_pid" 2>/dev/null && [ ! -d "/proc/$server_pid" ]; then
+                find "$DPREFIX" -mindepth 1 -maxdepth 1 \
+                    \( -type f -name .init.pid -o -type s -name .darlingserver.sock \) -delete
+            fi
+            ;;
+    esac
+fi
+
 if [ -d "$DPREFIX" ]; then
     find "$DPREFIX" -maxdepth 1 \( -type s -o -name '.*.pid' \) -print >"$results/prefix-residuals.log"
 else

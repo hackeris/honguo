@@ -1,0 +1,101 @@
+diff --git a/entry/src/main/cpp/sandbox/dispatcher_pid_resource.c b/entry/src/main/cpp/sandbox/dispatcher_pid_resource.c
+--- a/entry/src/main/cpp/sandbox/dispatcher_pid_resource.c
++++ b/entry/src/main/cpp/sandbox/dispatcher_pid_resource.c
+@@ -10,6 +10,7 @@
+  */
+ #include "dispatcher.h"
+ #include "dispatcher_internal.h" /* collab 门/trace/ capset 原型 */
++#include "engine_guard.h"
+ #include "guest_memory.h" /* sigevent/timer id 的定长一次性读写 */
+ #include "vfs_identity.h" /* vfs_identity_prctl_nnp/do_capset/do_capset_as */
+ #include "vfs_normalize.h" /* vfs_norm_profile（multiuser 档开关） */
+@@ -257,6 +258,15 @@
+     rc = dispatch_clockid_translate(regs[0], &clockid);
+     if (rc != 0)
+         return rc;
++    /* Trace mode disables the assembly fast path for ordinary clocks, so a
++     * sleeping guest must release the engine just like other blocking calls. */
++    if (sandbox_engine_held()) {
++        struct sandbox_engine_release release = sandbox_engine_release_for_blocking(1);
++        rc = sandbox_engine_release_call6(&release, SYS_clock_nanosleep, clockid,
++            (int)regs[1], regs[2], regs[3], 0, 0);
++        sandbox_engine_enter();
++        return rc;
++    }
+     rc = syscall(SYS_clock_nanosleep, (clockid_t)clockid, (int)regs[1],
+         (const struct timespec *)(uintptr_t)regs[2], (struct timespec *)(uintptr_t)regs[3]);
+     return rc < 0 ? -errno : rc;
+diff --git a/entry/src/main/cpp/sandbox/tests_dispatcher_collab_identity.c b/entry/src/main/cpp/sandbox/tests_dispatcher_collab_identity.c
+--- a/entry/src/main/cpp/sandbox/tests_dispatcher_collab_identity.c
++++ b/entry/src/main/cpp/sandbox/tests_dispatcher_collab_identity.c
+@@ -515,6 +515,9 @@
+     CHECK("C19-clkid-miss", rc == -EINVAL, "未知 CPU clock pid 应 -EINVAL（rc=%ld）", rc);
+ }
+ 
++static int g_sleep_engine_held;
++static unsigned g_sleep_release_count;
++
+ static void case_clock_calls(void)
+ {
+     struct timespec ts;
+@@ -550,6 +553,12 @@
+     regs[0] = CLOCK_MONOTONIC;
+     rc = do_clock_nanosleep(regs);
+     CHECK("C19-clock-nanosleep", rc == 0, "115 正号 clock 零睡眠应成功（rc=%ld）", rc);
++
++    g_sleep_engine_held = 1;
++    rc = do_clock_nanosleep(regs);
++    CHECK("C19-clock-nanosleep-release", rc == 0 && g_sleep_release_count == 1 && g_sleep_engine_held,
++        "115 持锁时释放并重入引擎（rc=%ld, release=%u）", rc, g_sleep_release_count);
++    g_sleep_engine_held = 0;
+ }
+ 
+ static void case_timer_create(void)
+@@ -942,6 +951,24 @@
+     g_collab = 1;
+ }
+ 
++int sandbox_engine_held(void)
++{
++    return g_sleep_engine_held;
++}
++
++struct sandbox_engine_release sandbox_engine_release_for_blocking(int bracketed)
++{
++    CHECK("C19-clock-nanosleep-release", g_sleep_engine_held && bracketed, "115 用成对释放窗");
++    g_sleep_engine_held = 0;
++    g_sleep_release_count++;
++    return (struct sandbox_engine_release){ 0 };
++}
++
++void sandbox_engine_enter(void)
++{
++    g_sleep_engine_held = 1;
++}
++
+ /* 宿主驱动不运行引擎释放窗，由内核处理同一个等待调用。 */
+ long sandbox_engine_release_call6(const struct sandbox_engine_release *rel, long nr, long a0,
+     long a1, long a2, long a3, long a4, long a5)
+diff --git a/scripts/unit_test_dispatcher_collab_identity.sh b/scripts/unit_test_dispatcher_collab_identity.sh
+--- a/scripts/unit_test_dispatcher_collab_identity.sh
++++ b/scripts/unit_test_dispatcher_collab_identity.sh
+@@ -74,6 +74,7 @@
+ fi
+ for label in C18-w6-off C18-w6-on C18-w6-sig0 C18-w6-set \
+     C19-clkid-map C19-clkid-pass C19-clkid-miss C19-clock-get C19-clock-nanosleep \
++    C19-clock-nanosleep-release \
+     C19-timer-create C19-m4-table C19-capset C26-sigqueue-info C26-sigqueue-tg \
+     C5-kill-group-probe C8-getpgid-self C8-getpgid-reserved \
+     N1-worker-tid N1-sched N1-clock-get \
+@@ -130,9 +131,9 @@
+                  "    clockid = (int)regs[0]; /* drill: 撤 107 clockid 翻译 */\n"
+                  "    if (event_ptr != NULL && event.sigev_notify == DISPATCH_SIGEV_THREAD_ID) {"),
+     "nanosleepmap": ("    rc = dispatch_clockid_translate(regs[0], &clockid);\n"
+-                     "    if (rc != 0)\n        return rc;\n    rc = syscall(SYS_clock_nanosleep",
++                     "    if (rc != 0)\n        return rc;\n    /* Trace mode disables",
+                      "    clockid = (int)regs[0]; /* drill: 撤 115 clockid 翻译 */\n"
+-                     "    rc = syscall(SYS_clock_nanosleep"),
++                     "    /* Trace mode disables"),
+     "w6gate": ("if (sandbox_diag_on()) {\n        if (w6_diag_send_observed(nr)) {",
+                "if (1) {\n        if (w6_diag_send_observed(nr)) {"),
+     "killprobe": ("    if (target.kind == VFS_PTS_TARGET_GROUP && target.value < 0) {\n"

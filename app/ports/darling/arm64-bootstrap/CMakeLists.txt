@@ -38,6 +38,22 @@ include_directories("${DSERVER_SOURCE}/include" "${CMAKE_BINARY_DIR}/src/externa
 configure_file("${DARLING_SOURCE}/src/include/darling-config.h.in" include/darling-config.h)
 target_include_directories(darlingserver PRIVATE "${CMAKE_BINARY_DIR}/include")
 
+set(startup "${DARLING_SOURCE}/src/startup")
+add_executable(darling
+    "${startup}/darling.c"
+    "${startup}/launcher-env.c"
+    "${startup}/launcher-ids.c"
+    "${startup}/launcher-locale.c"
+    "${startup}/launcher-mode.c"
+    "${startup}/launcher-prefix.c"
+    "${startup}/launcher-pulse.c"
+    "${startup}/launcher-server.c"
+    "${startup}/launcher-tmp.c")
+target_compile_definitions(darling PRIVATE _GNU_SOURCE MLDR_BUILD INSTALL_PREFIX="/usr")
+target_include_directories(darling PRIVATE "${CMAKE_BINARY_DIR}/include")
+target_link_libraries(darling PRIVATE util)
+set_target_properties(darling PROPERTIES RUNTIME_OUTPUT_DIRECTORY "${CMAKE_BINARY_DIR}/src/startup")
+
 add_subdirectory("${DARLING_SOURCE}/src/startup/mldr" src/startup/mldr)
 target_compile_definitions(mldr PRIVATE __arm64__=1 _GNU_SOURCE MLDR_BUILD INSTALL_PREFIX="/usr")
 target_include_directories(mldr PRIVATE

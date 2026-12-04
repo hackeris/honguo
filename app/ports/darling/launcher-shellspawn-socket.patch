@@ -1,0 +1,22 @@
+diff --git a/src/startup/darling.c b/src/startup/darling.c
+index 8cef1e87..8ab47c40 100644
+--- a/src/startup/darling.c
++++ b/src/startup/darling.c
+@@ -1126,7 +1126,16 @@ int connectToShellspawn(void)
+ 		exit(1);
+ 	}
+ 
+-	if (connect(sockfd, (struct sockaddr*) &addr, sizeof(addr)) == -1)
++	int status = connect(sockfd, (struct sockaddr*) &addr, sizeof(addr));
++	// An embedded Sandbox may hide procfs fd aliases. Use its normal path
++	// resolution when the original prefix fits in the guest sockaddr_un.
++	if (status == -1 && errno == ENOENT &&
++		launcherSocketPath(addr.sun_path, sizeof(addr.sun_path), prefix, SHELLSPAWN_SOCKPATH))
++	{
++		status = connect(sockfd, (struct sockaddr*) &addr, sizeof(addr));
++	}
++
++	if (status == -1)
+ 	{
+ 		fprintf(stderr, "Error connecting to shellspawn in the container (%s" SHELLSPAWN_SOCKPATH "): %s\n", prefix, strerror(errno));
+ 		exit(1);

@@ -1,0 +1,401 @@
+diff --git a/entry/src/main/cpp/sandbox/vfs_mm.c b/entry/src/main/cpp/sandbox/vfs_mm.c
+--- a/entry/src/main/cpp/sandbox/vfs_mm.c
++++ b/entry/src/main/cpp/sandbox/vfs_mm.c
+@@ -18,6 +18,14 @@
+  * fail-closed 回 -EIO。匿名 EXEC（JIT）在 vfs_mm_mmap 直通，不涉此门；
+  * 非 ELF 文件里的裸 AArch64 代码与匿名 JIT 同档不扫描，登记为边界。
+  *
++ * Mach-O（thin arm64）的 EXEC 文件映射同样进入扫描点②：架构门返回 2，
++ * do_exec_mmap 用 macho_exec_phdrs 解析 LC_SEGMENT_64 的
++ * S_ATTR_PURE_INSTRUCTIONS 节，按档 A 严判据（只认 svc #0）打桩。
++ * Darling 的 dyld/libsystem_kernel 的 Linux 入口（_linux_syscall、
++ * _linux_syscall_cancelable、_sig_restorer）由此接入既有分发；Darwin
++ * svc #0x80 不在本层判据内，保持原样留给后续 Darwin 语义层。fat 二进制
++ * 暂按数据映射（当前运行时为 thin），登记为边界。
++ *
+  * 失败面纪律（规范 §3）：fstat/pread/扫描容量/记账表/扩页每步失败都有
+  * 名有姓（trace 标签 + -EIO/-ENOMEM），禁止静默降级——扫描桩化失败绝
+  * 不能把未扫描代码放行给 guest。失败路径对称回收（质量审查裁定）：任一
+@@ -1491,7 +1499,7 @@
+  * 可用时真正的兜底是 svc_patch 的逐站点 REACH 预检（超限按 SVC_ERR_REACH
+  * fail-closed 拒装载）。 */
+ static uint8_t *alloc_tramp(uintptr_t img_start, uintptr_t img_end, size_t cap, int *host_error,
+-    const Elf64_Phdr *vph, int vphnum, int holes_on, int *in_gap_out)
++    const Elf64_Phdr *vph, int vphnum, int holes_on, int prefer_down, int *in_gap_out)
+ {
+     uintptr_t ta, off;
+     int tries;
+@@ -1499,7 +1507,13 @@
+
+     if (in_gap_out != NULL)
+         *in_gap_out = 0;
+-    if (holes_on) {
++    /* prefer_down（Mach-O 按段映射）：镜像上方紧邻的是尚未映射的后续段
++     * （__DATA_CONST/__LINKEDIT），加载器随后用 MAP_FIXED_NOREPLACE 映射
++     * 会被桩表占住而 EEXIST（设备实测：dyld __TEXT 尾后放桩表，mldr 报
++     * "Cannot mmap segment __DATA_CONST at 0x100008000: File exists"）。
++     * 因此只向下扫掠，不上探、不走内核兜底；向下无槽即失败，让装载器
++     * 看到 -ENOMEM 而不是在下一段才失败。 */
++    if (holes_on && !prefer_down) {
+         p = dso_tramp_in_gap(img_start, img_end - img_start, cap, vph, vphnum);
+         if (p != NULL) {
+             if (in_gap_out != NULL)
+@@ -1507,18 +1521,20 @@
+             return p;
+         }
+     }
+-    ta = (img_end + (uintptr_t)GUEST_PAGE_SIZE - 1u) & (uintptr_t)GUEST_PAGE_MASK;
+-    p = mmap((void *)ta, cap, PROT_READ | PROT_WRITE,
+-        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+-    if (p != MAP_FAILED)
+-        return p;
+-    for (off = GUEST_PAGE_SIZE; off < MM_TRAMP_REACH; off += GUEST_PAGE_SIZE) {
+-        if (ta + off < ta) /* 地址回卷（ta 逼近地址空间顶端）：放弃扫掠走兜底 */
+-            break;
+-        p = mmap((void *)(ta + off), cap, PROT_READ | PROT_WRITE,
++    if (!prefer_down) {
++        ta = (img_end + (uintptr_t)GUEST_PAGE_SIZE - 1u) & (uintptr_t)GUEST_PAGE_MASK;
++        p = mmap((void *)ta, cap, PROT_READ | PROT_WRITE,
+             MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+         if (p != MAP_FAILED)
+             return p;
++        for (off = GUEST_PAGE_SIZE; off < MM_TRAMP_REACH; off += GUEST_PAGE_SIZE) {
++            if (ta + off < ta) /* 地址回卷（ta 逼近地址空间顶端）：放弃扫掠走兜底 */
++                break;
++            p = mmap((void *)(ta + off), cap, PROT_READ | PROT_WRITE,
++                MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
++            if (p != MAP_FAILED)
++                return p;
++        }
+     }
+     for (off = 0; off < MM_TRAMP_REACH; off += GUEST_PAGE_SIZE) {
+         uintptr_t down;
+@@ -1533,6 +1549,8 @@
+         if (p != MAP_FAILED)
+             return p;
+     }
++    if (prefer_down)
++        return NULL; /* 不上探、不走内核兜底：避开后续段（见函数头） */
+ #ifdef SANDBOX_VFS_MM_TEST
+     if (g_tramp_kernel_fallback_off)
+         return NULL;
+@@ -1560,6 +1578,8 @@
+  * 的 mmap offset）。ELF 头面把 phdr 重基为文件帧（文件偏移帧；该面 buf[0] 是
+  * ELF 魔数 ⇒ off 恒 0，见下方重基注释）；伪 phdr 面（单段窗口 vaddr=0）
+  * 不涉。
++ * macho_ph/macho_phnum 非空时按 Mach-O 纯指令节扫描（phdr 由
++ * macho_exec_phdrs 生成，文件帧；have_sections=0 走档 A 严判据）。
+  * 成功出参 tramp_out/tramp_cap_out＝已落位并记账的桩表区（扩页后实际
+  * cap，非初始 MM_TRAMP_INIT）——调用方其后任一失败分支凭此调
+  * tramp_release 对称回滚（质量审查：桩表由本函数提交，回收也得有
+@@ -1567,7 +1587,8 @@
+  * reserve 入参是随可执行映射预留的尾窗基址。固定地址的首段也可接收
+  * 对齐预留的尾窗。预检失败时释放尚未提交的尾窗，再按需要扩容重试。 */
+ static long scan_exec_range(const long *regs, uint8_t *buf, size_t len, off_t off,
+-    uintptr_t *tramp_out, size_t *tramp_cap_out, uintptr_t reserve)
++    const Elf64_Phdr *macho_ph, int macho_phnum, uintptr_t *tramp_out, size_t *tramp_cap_out,
++    uintptr_t reserve)
+ {
+     const Elf64_Ehdr *eh = (const Elf64_Ehdr *)buf;
+     const Elf64_Phdr *ph;
+@@ -1643,6 +1664,19 @@
+             nskip = 0;
+             sandbox_trace_nr(NR_MMAP, "no shdr in window: fallback tier A");
+         }
++    } else if (macho_ph != NULL && macho_phnum > 0) {
++        /* Mach-O thin arm64：phdr 由 macho_exec_phdrs 生成（文件帧，vaddr =
++         * 节文件偏移 - off；第 0 项 vaddr=0/filesz=0 钉住 lo）。档 A 严判据
++         * 只认 svc #0：dyld/libsystem_kernel 的 Linux 入口都是
++         * `mov x8,nr; svc #0`，Darwin 的 svc #0x80 保持原样。 */
++        memset(&fe, 0, sizeof fe);
++        fe.e_phnum = (Elf64_Half)macho_phnum;
++        eh = &fe;
++        ph = macho_ph;
++        phnum = macho_phnum;
++        have_sections = 0;
++        nskip = 0;
++        sandbox_trace_nr(NR_MMAP, "mmap2macho");
+     } else {
+         /* 单段伪 phdr（vaddr 0 → svc_patch lo=0，运行地址=buf 起算） */
+         memset(&fe, 0, sizeof fe);
+@@ -1664,7 +1698,7 @@
+     }
+
+     cap = MM_TRAMP_INIT;
+-    if (reserve == 0 && loader_fixed_mapping(regs[3], off)) {
++    if (macho_ph == NULL && reserve == 0 && loader_fixed_mapping(regs[3], off)) {
+         reserve = release_loader_tails((uintptr_t)buf, guest_map_length(len), 1);
+         if (reserve != 0) {
+             cap = MM_LOADER_TRAMP_SIZE;
+@@ -1686,7 +1720,7 @@
+             int host_error = 0;
+
+             tramp = alloc_tramp((uintptr_t)buf, (uintptr_t)buf + len, cap, &host_error, vph, vphnum,
+-                holes_on, &in_gap);
++                holes_on, macho_ph != NULL, &in_gap);
+             if (tramp == NULL) {
+                 sandbox_trace_nr(NR_MMAP, "mmap2tramp");
+                 return startup_mmap_failure(regs,
+@@ -1793,28 +1827,34 @@
+     return n;
+ }
+
+-/* 文件型可执行映射的架构门：返回 1 = 进入 svc 扫描/打桩，0 = 按数据映射
+- * 处理（复制文件内容、保留请求权限、不扫描、不建桩表、不改写字节），
++/* 文件型可执行映射的架构门：返回 1 = AArch64 ELF 进入 svc 扫描/打桩，
++ * 2 = Mach-O thin arm64 进入纯指令节扫描/打桩，0 = 按数据映射处理
++ * （复制文件内容、保留请求权限、不扫描、不建桩表、不改写字节），
+  * -EIO = 头读取真正出错（fail-closed，见下）。
+  *
+- * 判据读**文件偏移 0** 的 ELF 头，而不是映射窗口首字节：加载器按 PT_LOAD
+- * 逐段映射，带 PF_X 的窗口常从 0x1000 等非零偏移开始，窗口里没有 ELF 头。
+- * box64 装载 x86_64 ELF 正是这种形态；把 x86_64 指令流当 AArch64 扫描会在
+- * 0xD4000001 等巧合字节上误建桩并改写翻译输入。
++ * 判据读**文件偏移 0** 的头，而不是映射窗口首字节：加载器按段映射，
++ * 带 EXEC 的窗口常从非零偏移开始，窗口里没有文件头。box64 装载 x86_64
++ * ELF 正是这种形态；把 x86_64 指令流当 AArch64 扫描会在 0xD4000001 等
++ * 巧合字节上误建桩并改写翻译输入。
+  *
+- * 只有 ELFCLASS64 + ELFDATA2LSB + EM_AARCH64 进入扫描；非 ELF、其他
+- * e_machine、32 位与大端 ELF 一律按数据映射。
++ * 只有 ELFCLASS64 + ELFDATA2LSB + EM_AARCH64 进入 ELF 扫描；
++ * Mach-O 只认 thin arm64（magic 0xFEEDFACF + cputype 0x0100000C）。
++ * 非 ELF/非 Mach-O、其他架构、32 位与大端 ELF 一律按数据映射；fat
++ * Mach-O（0xCAFEBABE）当前按数据映射，登记为边界（Darling 运行时为
++ * thin）。
+  *
+- * 不足 20 字节的短读（含空文件）可以确定文件不是合法的 64 位 ELF，按
+- * 非 ELF 数据映射处理——短读不是"无法判定"，而是"确定太小、不可能是
+- * 目标 ELF"。只有 pread 真正返回错误（EINTR 重试后仍失败）才 fail-closed
+- * 回 -EIO，避免瞬时读错误被当成数据放行。调用方据此报错并 trace。 */
++ * 不足 20 字节的短读（含空文件）可以确定文件不是合法的 64 位 ELF 或
++ * Mach-O，按数据映射处理——短读不是"无法判定"，而是"确定太小、不可能
++ * 是目标镜像"。只有 pread 真正返回错误（EINTR 重试后仍失败）才
++ * fail-closed 回 -EIO，避免瞬时读错误被当成数据放行。调用方据此报错并
++ * trace。 */
+ static inline long file_exec_needs_scan(int fd)
+ {
+     unsigned char hdr[20]; /* e_ident[16] + e_type(2) + e_machine(2) */
+     size_t moff = offsetof(Elf64_Ehdr, e_machine);
+     uint16_t machine;
+     size_t got = 0;
++    uint32_t magic, cputype;
+
+     while (got < sizeof hdr) {
+         ssize_t n = pread_retry(fd, hdr + got, sizeof hdr - got, (off_t)got);
+@@ -1822,9 +1862,17 @@
+         if (n < 0)
+             return -EIO;
+         if (n == 0)
+-            return 0; /* 短读/空文件：不是合法 64 位 ELF → 数据映射 */
++            return 0; /* 短读/空文件：不是合法 64 位 ELF/Mach-O → 数据映射 */
+         got += (size_t)n;
+     }
++    /* Mach-O 头：magic 与 cputype 都是小端。先于 ELF 判据检查（两者
++     * 魔数互斥）。 */
++    magic = (uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8) | ((uint32_t)hdr[2] << 16)
++        | ((uint32_t)hdr[3] << 24);
++    cputype = (uint32_t)hdr[4] | ((uint32_t)hdr[5] << 8) | ((uint32_t)hdr[6] << 16)
++        | ((uint32_t)hdr[7] << 24);
++    if (magic == 0xFEEDFACFu && cputype == 0x0100000Cu)
++        return 2; /* Mach-O thin arm64：扫描 S_ATTR_PURE_INSTRUCTIONS 节 */
+     if (memcmp(hdr, ELFMAG, SELFMAG) != 0)
+         return 0; /* 非 ELF：按数据映射 */
+     if (hdr[EI_CLASS] != ELFCLASS64 || hdr[EI_DATA] != ELFDATA2LSB)
+@@ -1834,6 +1882,122 @@
+     return machine == EM_AARCH64 ? 1 : 0;
+ }
+
++/* Mach-O thin arm64 的可执行节 → 伪 PT_LOAD 数组（文件帧坐标）。
++ *
++ * 判据：LC_SEGMENT_64 内 flags 带 S_ATTR_PURE_INSTRUCTIONS（0x80000000）且
++ * size>0 的节；只收与映射窗口 [off, off+len) 相交的节，整节必须落在窗口
++ * 内，跨边界直接 fail-closed（窗口来自加载器按段映射，节跨段不是合法
++ * Mach-O）。出参是 svc_patch 消费的 phdr 数组：第 0 项恒为
++ * vaddr=0/filesz=0 的 PT_LOAD，把 svc_patch 的 lo 钉在缓冲起点；其后每节
++ * 一项，p_vaddr = 节文件偏移 - off（缓冲索引），p_filesz = 节大小。
++ *
++ * 只扫纯指令节：svc #0x80（Darwin 陷阱）不在本层严判据（is_svc_imm0）
++ * 内，留给后续 Darwin 语义层；数据节不进入扫描面。
++ *
++ * 返回 phdr 项数（>=1；==1 表示窗口内没有纯指令节，调用方 fail-closed），
++ * -EIO = 头/load commands 畸形、节跨窗口或节数超上限。读文件用 pread，
++ * 不依赖映射窗口首字节（加载器按段映射时窗口起点常非文件 0）。 */
++static long macho_exec_phdrs(int fd, off_t off, size_t len, Elf64_Phdr *out, int max_out)
++{
++    unsigned char hdr[32], cmd[8], seg[72], sec[80];
++    uint64_t cmdoff;
++    uint32_t ncmds, sizeofcmds;
++    int n = 1;
++
++    if (max_out < 2 || len == 0)
++        return -EIO;
++    if (pread_retry(fd, hdr, sizeof hdr, 0) != (ssize_t)sizeof hdr)
++        return -EIO;
++    if (((uint32_t)hdr[0] | ((uint32_t)hdr[1] << 8) | ((uint32_t)hdr[2] << 16)
++            | ((uint32_t)hdr[3] << 24))
++            != 0xFEEDFACFu
++        || ((uint32_t)hdr[4] | ((uint32_t)hdr[5] << 8) | ((uint32_t)hdr[6] << 16)
++               | ((uint32_t)hdr[7] << 24))
++            != 0x0100000Cu)
++        return -EIO;
++    ncmds = (uint32_t)hdr[16] | ((uint32_t)hdr[17] << 8) | ((uint32_t)hdr[18] << 16)
++        | ((uint32_t)hdr[19] << 24);
++    sizeofcmds = (uint32_t)hdr[20] | ((uint32_t)hdr[21] << 8) | ((uint32_t)hdr[22] << 16)
++        | ((uint32_t)hdr[23] << 24);
++    /* load commands 上界：畸形头不得让下面的循环跑飞。dyld 与
++     * libsystem_kernel 的 sizeofcmds 都远小于 64 KiB。 */
++    if (sizeofcmds > (64u * 1024u) || ncmds > sizeofcmds / 8u)
++        return -EIO;
++
++    /* 第 0 项：钉 lo=0（见函数头注释）。 */
++    memset(&out[0], 0, sizeof out[0]);
++    out[0].p_type = PT_LOAD;
++    out[0].p_flags = PF_R | PF_X;
++    out[0].p_vaddr = 0;
++    out[0].p_filesz = 0;
++    out[0].p_memsz = 0;
++
++    cmdoff = sizeof hdr;
++    for (uint32_t i = 0; i < ncmds; i++) {
++        uint32_t c, cs, nsects;
++
++        if (cmdoff > sizeof hdr + (uint64_t)sizeofcmds - 8
++            || pread_retry(fd, cmd, sizeof cmd, (off_t)cmdoff) != (ssize_t)sizeof cmd)
++            return -EIO;
++        c = (uint32_t)cmd[0] | ((uint32_t)cmd[1] << 8) | ((uint32_t)cmd[2] << 16)
++            | ((uint32_t)cmd[3] << 24);
++        cs = (uint32_t)cmd[4] | ((uint32_t)cmd[5] << 8) | ((uint32_t)cmd[6] << 16)
++            | ((uint32_t)cmd[7] << 24);
++        if (cs < sizeof cmd || cmdoff + cs > sizeof hdr + (uint64_t)sizeofcmds)
++            return -EIO;
++        if (c == 0x19u) { /* LC_SEGMENT_64 */
++            if (cs < 72 || pread_retry(fd, seg, sizeof seg, (off_t)cmdoff) != (ssize_t)sizeof seg)
++                return -EIO;
++            nsects = (uint32_t)seg[64] | ((uint32_t)seg[65] << 8) | ((uint32_t)seg[66] << 16)
++                | ((uint32_t)seg[67] << 24);
++            if (72u + (uint64_t)nsects * 80u > cs)
++                return -EIO;
++            for (uint32_t j = 0; j < nsects; j++) {
++                uint64_t size, start;
++                uint32_t foff, sflags;
++
++                if (pread_retry(fd, sec, sizeof sec,
++                        (off_t)(cmdoff + 72u + (uint64_t)j * 80u))
++                    != (ssize_t)sizeof sec)
++                    return -EIO;
++                size = (uint64_t)sec[40] | ((uint64_t)sec[41] << 8) | ((uint64_t)sec[42] << 16)
++                    | ((uint64_t)sec[43] << 24) | ((uint64_t)sec[44] << 32)
++                    | ((uint64_t)sec[45] << 40) | ((uint64_t)sec[46] << 48)
++                    | ((uint64_t)sec[47] << 56);
++                foff = (uint32_t)sec[48] | ((uint32_t)sec[49] << 8) | ((uint32_t)sec[50] << 16)
++                    | ((uint32_t)sec[51] << 24);
++                sflags = (uint32_t)sec[64] | ((uint32_t)sec[65] << 8) | ((uint32_t)sec[66] << 16)
++                    | ((uint32_t)sec[67] << 24);
++                if (!(sflags & 0x80000000u) || size == 0)
++                    continue; /* 非纯指令节/空节：不进入扫描面 */
++                if ((uint64_t)foff < (uint64_t)off) {
++                    if ((uint64_t)foff + size <= (uint64_t)off)
++                        continue; /* 节完全在窗口前 */
++                    return -EIO; /* 节跨窗口边界 */
++                }
++                start = (uint64_t)foff - (uint64_t)off;
++                if (start >= len)
++                    continue; /* 节完全在窗口后 */
++                if (size > (uint64_t)len - start)
++                    return -EIO; /* 节跨窗口边界 */
++                if (start & 3u)
++                    return -EIO; /* 非 4 字节对齐节无法字扫描 */
++                if (n >= max_out)
++                    return -EIO; /* 纯指令节数超上限：fail-closed，不静默漏扫 */
++                memset(&out[n], 0, sizeof out[n]);
++                out[n].p_type = PT_LOAD;
++                out[n].p_flags = PF_R | PF_X;
++                out[n].p_vaddr = start;
++                out[n].p_filesz = size;
++                out[n].p_memsz = size;
++                n++;
++            }
++        }
++        cmdoff += cs;
++    }
++    return n;
++}
++
+ /* DOS e_lfanew points to the PE signature and COFF header. Check for
+  * an AMD64 executable with a PE32+ optional header. */
+ static int file_is_amd64_pe(int fd)
+@@ -1872,8 +2036,8 @@
+ }
+
+ /* 替换实现主体（fd 已记账、prot 含 EXEC 的调用前置由 vfs_mm_mmap 保证）。
+- * 两个成功出口：扫描分支（AArch64 ELF）建桩表并 trace mmap2；数据分支
+- * （非 AArch64 ELF/非 ELF）只复制文件内容并 trace mmap2noarch。
++ * 两个成功出口：扫描分支（AArch64 ELF 或 Mach-O thin arm64）建桩表并
++ * trace mmap2；数据分支（其余文件）只复制文件内容并 trace mmap2noarch。
+  *
+  * 失败分支全枚举与回收对称性（质量审查）：
+  *   mmap2hdr（架构门 pread 出错）——尚未映射任何资源，无回收面；
+@@ -1906,10 +2070,14 @@
+     size_t want, got;
+     int aflags;
+     int replaces;
+-    /* 架构门：先读文件偏移 0 的 ELF 头；只有 AArch64 ELF 走扫描分支，其余
+-     * （含短读/空文件）走数据映射分支；只有头读真正出错才 fail-closed 回
+-     * -EIO（判据与失败口径见 file_exec_needs_scan）。 */
++    /* 架构门：先读文件偏移 0 的头；AArch64 ELF（返回 1）与 Mach-O thin
++     * arm64（返回 2）分别走各自的扫描分支，其余（含短读/空文件）走数据
++     * 映射分支；只有头读真正出错才 fail-closed 回 -EIO（判据与失败口径
++     * 见 file_exec_needs_scan）。 */
+     long gate = file_exec_needs_scan(fd);
++    Elf64_Phdr macho_ph[65]; /* Mach-O 纯指令节伪 phdr（第 0 项钉 lo） */
++    int macho_nph = 0;
++    int scan_mode;
+     int scan;
+     int map_error = 0;
+     long rc;
+@@ -1920,7 +2088,8 @@
+         sandbox_trace_nr(NR_MMAP, "mmap2hdr");
+         return startup_mmap_failure(regs, "elf-header-read", host_error, EIO);
+     }
+-    scan = (int)gate;
++    scan_mode = (int)gate;
++    scan = (scan_mode != 0);
+     if (!scan && flags == (MAP_PRIVATE | MAP_FIXED) && prot == (PROT_READ | PROT_WRITE | PROT_EXEC)
+         && off == 0 && guest_map_length(len) != 0 && (addr & (GUEST_PAGE_SIZE - 1)) == 0
+         && guest_maps_contains(addr, guest_map_length(len)) && vfs_fd_guest_path(fd) != NULL
+@@ -1951,6 +2120,23 @@
+     if (want > len)
+         want = len;
+
++    if (scan_mode == 2) {
++        /* Mach-O thin arm64：__TEXT 段按段映射（mldr 用
++         * mmap(seg_addr, filesize, useprot, MAP_FIXED_NOREPLACE|MAP_PRIVATE,
++         * fd, seg->fileoff)），窗口内只有该段。解析 load commands 取纯指令
++         * 节，整节必须落在窗口内；畸形头/节跨窗口/无纯指令节 fail-closed，
++         * 不把未扫描的代码放行。 */
++        long nph = macho_exec_phdrs(fd, off, len, macho_ph,
++            (int)(sizeof macho_ph / sizeof macho_ph[0]));
++
++        if (nph <= 1) {
++            sandbox_trace_nr(NR_MMAP, "mmap2machohdr");
++            return startup_mmap_failure(regs,
++                nph < 0 ? "macho-load-commands" : "macho-no-pure-sections", 0, EIO);
++        }
++        macho_nph = (int)nph;
++    }
++
+     /* 跳板预留尾（仅扫描分支；2026-10-14 实测修，Xwayland 装载面）：addr==0 请求
+      * （ld-musl 库装载 98/98 实测恒 addr==0）按 len+MM_TRAMP_INIT 超额
+      * 映射——尾窗 [buf+len, buf+len+MM_TRAMP_INIT) 即桩表首试区，**紧贴
+@@ -2036,8 +2222,8 @@
+         return (long)buf;
+     }
+
+-    rc = scan_exec_range(
+-        regs, buf, len, off, &tramp, &tramp_cap, reserve ? (uintptr_t)buf + len : 0);
++    rc = scan_exec_range(regs, buf, len, off, scan_mode == 2 ? macho_ph : NULL,
++        scan_mode == 2 ? macho_nph : 0, &tramp, &tramp_cap, reserve ? (uintptr_t)buf + len : 0);
+     if (rc != 0) {
+         if (replaces)
+             (void)release_loader_tails(addr, guest_map_length(len), 0);

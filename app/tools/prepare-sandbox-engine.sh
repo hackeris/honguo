@@ -4,7 +4,9 @@ set -euo pipefail
 app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 reference=${1:-$app/../.temp/sandbox}
 revision=62bf1aec2d58622ef53a5a16853484f864fe4465
-patches=("$app/ports/sandbox/darling-proc-compat.patch" "$app/ports/sandbox/darling-socket-compat.patch")
+patches=("$app/ports/sandbox/darling-proc-compat.patch" "$app/ports/sandbox/darling-socket-compat.patch"
+    "$app/ports/sandbox/darling-macho-compat.patch" "$app/ports/sandbox/sandbox-s2c-memory.patch"
+    "$app/ports/sandbox/sandbox-clock-nanosleep.patch")
 output=$app/.local/darling-sandbox
 mkdir -p "$output"
 staging=$(mktemp -d "$output/prepare.XXXXXX")

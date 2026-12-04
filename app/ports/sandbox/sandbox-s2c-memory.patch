@@ -1,0 +1,42 @@
+diff --git a/entry/src/main/cpp/sandbox/dispatcher.c b/entry/src/main/cpp/sandbox/dispatcher.c
+--- a/entry/src/main/cpp/sandbox/dispatcher.c
++++ b/entry/src/main/cpp/sandbox/dispatcher.c
+@@ -75,6 +75,28 @@
+ #include <sys/types.h>
+ #include <sys/uio.h> /* struct iovec（preadv2 参数原样交内核拷贝） */
+ #include <unistd.h>
++
++/* Honguo's Darling S2C memory transport. Both pointers are in this guest. */
++#define NR_HONGUO_GUEST_COPY 0x48504701L
++#define HONGUO_GUEST_COPY_MAX 4096u
++
++static long honguo_guest_copy(const long *regs)
++{
++    size_t size = (size_t)regs[2];
++    unsigned char buffer[HONGUO_GUEST_COPY_MAX];
++    long status;
++
++    if (size > sizeof buffer)
++        return -EINVAL;
++    if (size == 0)
++        return 0;
++
++    status = guest_memory_read(buffer, (const void *)(uintptr_t)regs[1], size);
++    if (status != (long)size)
++        return status;
++
++    return guest_memory_write((void *)(uintptr_t)regs[0], buffer, size);
++}
+
+ /* 假 pts 面件在"只编 dispatcher 子集"的宿主单测里缺席时按非 pts 处理
+  * （弱引用 + NULL 判据；先例 = vfs_pts.c 的 vfs_norm_profile 弱引用）。 */
+@@ -738,6 +760,9 @@
+             return do_capget(regs); /* capget：0 能力集 */
+         case NR_CAPSET:
+             return dispatch_capset(regs);
++        case NR_HONGUO_GUEST_COPY:
++            sandbox_trace_nr(nr, "honguo-guest-copy");
++            return honguo_guest_copy(regs);
+         case NR_PRCTL:
+             return do_prctl(regs); /* PR_GET_AUXV 自答（引擎快照），其余
+                                     * option 回穿（DISPATCH_PASS）——见 do_prctl */

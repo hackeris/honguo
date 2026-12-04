@@ -1,0 +1,77 @@
+diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/vchroot_userspace.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/vchroot_userspace.c
+--- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/vchroot_userspace.c
++++ b/darling/src/libsystem_kernel/emulation/src/linux_premigration/vchroot_userspace.c
+@@ -151,14 +151,22 @@
+
+ static void init_vchroot_path(void)
+ {
+-	uint64_t tmp_len;
+-	int code = dserver_rpc_vchroot_path(prefix_path, sizeof(prefix_path), &tmp_len);
++	uint64_t length;
++	dserver_rpc_path_t path;
++	int code = dserver_rpc_vchroot_path_inline(&length, &path);
+ 	if (code < 0) {
+ 		__simple_kprintf("Failed to get vchroot path: %d\n", code);
+ 		__simple_abort();
+ 	}
+
+-	prefix_path_len = (int)tmp_len;
++	if (length >= sizeof(path.bytes) || length >= sizeof(prefix_path) ||
++		path.bytes[length] != '\0' || strlen(path.bytes) != length) {
++		__simple_kprintf("Invalid vchroot path reply\n");
++		__simple_abort();
++	}
++
++	memcpy(prefix_path, path.bytes, (size_t)length + 1);
++	prefix_path_len = (int)length;
+ }
+
+ int vchroot_expand(struct vchroot_expand_args* args)
+diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/for-sysconfig.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/for-sysconfig.c
+--- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/for-sysconfig.c
++++ b/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/for-sysconfig.c
+@@ -29,7 +29,7 @@
+ };
+
+ int __darling_get_system_config(dserver_system_config_t* config) {
+-	return to_bsd_error(dserver_rpc_get_system_config(config, sizeof(*config)));
++	return to_bsd_error(dserver_rpc_get_system_config_inline(config));
+ };
+
+ int __darling_set_system_config(const dserver_system_config_t* config) {
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/csrctl.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/csrctl.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/csrctl.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/csrctl.c
+@@ -16,7 +16,7 @@
+ // protects any file.
+ static int active_config(uint32_t* config) {
+ 	dserver_system_config_t system_config;
+-	int ret = dserver_rpc_get_system_config(&system_config, sizeof(system_config));
++	int ret = dserver_rpc_get_system_config_inline(&system_config);
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+ 	*config = system_config.csr_active_config;
+diff --git a/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/for-sandbox.c b/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/for-sandbox.c
+--- a/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/for-sandbox.c
++++ b/darling/src/libsystem_kernel/emulation/src/linux_premigration/ext/for-sandbox.c
+@@ -43,7 +43,7 @@
+ 	if (pid <= 0)
+ 		return ESRCH;
+
+-	error = to_bsd_error(dserver_rpc_cs_get_state(pid, &state, sizeof(state)));
++	error = to_bsd_error(dserver_rpc_cs_get_state_inline(pid, &state));
+ 	if (error == 0)
+ 		*applied = (state.darling_flags & DSERVER_CS_SANDBOXED) != 0;
+ 	return error;
+diff --git a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/csops.c b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/csops.c
+--- a/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/csops.c
++++ b/darling/src/libsystem_kernel/emulation/src/xnu_syscall/bsd/impl/misc/csops.c
+@@ -27,7 +27,7 @@
+ #define CS_BLOB_HEADER_SIZE 8
+
+ int cs_get_state(int pid, dserver_cs_state_t* state) {
+-	int ret = dserver_rpc_cs_get_state(pid, state, sizeof(*state));
++	int ret = dserver_rpc_cs_get_state_inline(pid, state);
+ 	if (ret < 0)
+ 		return errno_linux_to_bsd(ret);
+ 	return 0;
