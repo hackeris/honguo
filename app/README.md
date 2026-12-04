@@ -1,9 +1,13 @@
-# Darwin Core
+# Honguo HarmonyOS 应用
 
-HarmonyOS ARM64 实验应用。Native 层按 Mach-O 的虚拟地址差装载内置映像，
-将代码所在页设为 RX、可写数据页设为 RW，然后调用 `LC_MAIN` 指向的入口。
+工程目录为 `app/`，应用包名为 `app.hackeris.honguo`。调试 HAP 可以内嵌
+Sandbox，引导 Darling 运行时启动动态 Mach-O 命令行程序。
+[Darling 构建与真机复验](ports/darling/README.md)
 
-完整 Darling 启动、AppKit 和日常应用的阶段安排见 [Honguo 推进路线](docs/roadmap.md)。
+## 内置回归样例
+
+Native 层按 Mach-O 的虚拟地址差装载内置映像，将代码页设为 RX、可写数据页
+设为 RW，然后调用 `LC_MAIN` 指向的入口。
 
 - 「运行样例」执行 `madd` 和 `ret`，预期返回 `42`。
 - 「运行数据段样例」通过 PC 相对寻址修改 `__DATA` 中的计数器。同一次装载
@@ -65,8 +69,8 @@ tools/run-debug-command.sh "$target" darling --cold
 请求 ID 由 1 至 48 个字母、数字、下划线或短横线组成。命令由固定列表解析。
 [华为 aa 工具文档](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/aa-tool/)
 
-`darling` 需要准备 Sandbox 引擎源码、重新构建调试 HAP，并向应用数据推入 ARM64
-客体镜像。附加 `--trace` 可采集 Sandbox 分发日志，日志写入应用私有目录，
+`darling` 需要准备 Sandbox 引擎源码、重新构建调试 HAP，并向应用数据推入配套的
+ARM64 rootfs。附加 `--trace` 可采集 Sandbox 分发日志，日志写入应用私有目录，
 单次请求最多 8 MiB。 [Darling 真机复验](ports/darling/README.md#在-honguo-中运行)
 
 ## 代码组织
@@ -83,12 +87,15 @@ Native 代码位于 `entry/src/main/cpp/`。
 ArkTS 页面与 Ability 入口位于 `entry/src/main/ets/`。运行时通过 POSIX 内存接口访问宿主，
 Ability Kit 和 N-API 的使用集中在桥接与宿主代码中。
 
+`ports/` 维护上游移植补丁和构建说明，`tools/` 提供准备依赖、打包 rootfs 和触发调试
+命令的脚本，`docs/` 记录设计、验收和路线图。
+
 ## 构建
 
 在本目录执行以下命令。将 `DEVECO_HOME` 指向含有 `bin/hvigorw`、
 `bin/ohpm` 和 `sdk` 的 Linux DevEco 命令行工具目录。
 
-```sh
+```bash
 if [ ! -e build-profile.json5 ]; then
   cp build-profile.template.json5 build-profile.json5
 fi
@@ -115,4 +122,4 @@ export DEVECO_SDK_HOME="$DEVECO_HOME/sdk"
 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`。将签名 HAP 安装到
 Profile 已登记的目标平板或 2-in-1 后，依次运行样例。日志标签为 `DarwinCore`。
 
-三阶段真机结果与覆盖范围见 [HarmonyOS ARM64 运行路径验收](docs/compatibility-validation.md)。
+内置样例和 Darling 启动的真机结果见 [HarmonyOS ARM64 运行路径验收](docs/compatibility-validation.md)。
