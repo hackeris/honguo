@@ -16,6 +16,7 @@ add_library(darwin_fixture SHARED
   fixtures/runner.c
   host/napi_cocoa.c
   host/napi_fixture.c
+  host/napi_memory_probe.c
   $<TARGET_OBJECTS:darwin_fixture_images>
 )
 target_include_directories(darwin_fixture PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
@@ -27,3 +28,18 @@ add_library(darwin_mach_service SHARED host/mach_service.c)
 target_include_directories(darwin_mach_service PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(darwin_mach_service PRIVATE c_std_11)
 target_compile_options(darwin_mach_service PRIVATE -Wall -Wextra)
+
+# prepare-memory-probe.sh stages the pinned Sandbox sources for this diagnostic.
+set(memory_probe_sandbox "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.local/darling-memory-probe/sandbox")
+file(GLOB memory_probe_revision CONFIGURE_DEPENDS "${memory_probe_sandbox}/revision")
+if(memory_probe_revision AND EXISTS "${memory_probe_sandbox}/guest_memory.c")
+  add_library(darwin_memory_probe OBJECT fixtures/memory_probe.c "${memory_probe_sandbox}/guest_memory.c")
+  set_target_properties(darwin_memory_probe PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
+  target_include_directories(darwin_memory_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${memory_probe_sandbox}")
+  target_compile_features(darwin_memory_probe PRIVATE c_std_11)
+  target_compile_options(darwin_memory_probe PRIVATE -Wall -Wextra)
+  foreach(probe_target darwin_fixture darwin_mach_service)
+    target_sources("${probe_target}" PRIVATE $<TARGET_OBJECTS:darwin_memory_probe>)
+    target_compile_definitions("${probe_target}" PRIVATE HONGUO_MEMORY_PROBE)
+  endforeach()
+endif()

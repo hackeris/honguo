@@ -1,0 +1,28 @@
+--- a/src/startup/mldr/mldr.c
++++ b/src/startup/mldr/mldr.c
+@@ -941,20 +941,20 @@
+ 	__mldr_close_process_lifetime_pipe(lifetime_pipe[0]);
+
+ 	if (!lr->root_path) {
+-		static char vchroot_buffer[4096];
++		static dserver_vchroot_path_payload_t vchroot_buffer;
+ 		uint64_t vchroot_path_length = 0;
+
+-		int code = dserver_rpc_vchroot_path(vchroot_buffer, sizeof(vchroot_buffer), &vchroot_path_length);
++		int code = dserver_rpc_vchroot_path_inline(&vchroot_path_length, &vchroot_buffer);
+ 		if (code < 0) {
+ 			fprintf(stderr, "Failed to retrieve vchroot path from darlingserver: %d\n", code);
+ 			exit(1);
+ 		}
+
+-		if (vchroot_path_length >= sizeof(vchroot_buffer)) {
+-			fprintf(stderr, "Vchroot path is too large for buffer\n");
++		if (vchroot_path_length >= sizeof(vchroot_buffer.bytes) || vchroot_buffer.bytes[vchroot_path_length] != '\0') {
++			fprintf(stderr, "Invalid vchroot path reply\n");
+ 			exit(1);
+ 		} else if (vchroot_path_length > 0) {
+-			lr->root_path = vchroot_buffer;
++			lr->root_path = vchroot_buffer.bytes;
+ 			lr->root_path_length = vchroot_path_length;
+ 		}
+ 	}

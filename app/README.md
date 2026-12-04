@@ -34,6 +34,14 @@ HarmonyOS ARM64 实验应用。Native 层按 Mach-O 的虚拟地址差装载内�
 独立子窗口中。点击标题栏关闭按钮会调用 Mach-O 中的 `windowShouldClose:`。
 当前实现面向这个固定样例的经典 dyld 重定位、Objective-C 消息与窗口生命周期。
 
+## 跨进程内存探针
+
+在 `app/` 运行 `tools/prepare-memory-probe.sh` 后重新构建调试 HAP，页面会显示
+「运行跨进程内存探针」。服务端通过继承的 Unix socket 发送拷贝请求，目标子进程用
+Sandbox 的同进程内存原语执行。探针覆盖路径回填、Mach 消息结构往返、跨页访问、
+无权访问的地址、部分写入和目标连接退出。通过时 `DarwinCore` 日志记录 `checks=127`。
+Darling 的启动补丁和本机复验命令见 [Darling 移植记录](ports/darling/README.md)。
+
 ## 代码组织
 
 Native 代码位于 `entry/src/main/cpp/`。

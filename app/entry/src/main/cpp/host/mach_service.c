@@ -1,4 +1,7 @@
 #include "bridges/mach_protocol.h"
+#ifdef HONGUO_MEMORY_PROBE
+#include "fixtures/memory_probe.h"
+#endif
 
 #include <AbilityKit/native_child_process.h>
 #include <poll.h>
@@ -32,3 +35,15 @@ void RunMachFixtureService(NativeChildProcess_Args args)
     }
     close(socket_fd);
 }
+
+#ifdef HONGUO_MEMORY_PROBE
+void RunMemoryProbeTarget(NativeChildProcess_Args args)
+{
+    const NativeChildProcess_Fd *fd = args.fdList.head;
+    if (fd == NULL || fd->fdName == NULL || strcmp(fd->fdName, MEMORY_PROBE_FD_NAME) != 0 || fd->fd < 0) {
+        return;
+    }
+    (void)memory_probe_target(fd->fd);
+    close(fd->fd);
+}
+#endif

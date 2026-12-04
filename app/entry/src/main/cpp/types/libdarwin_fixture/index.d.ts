@@ -58,3 +58,14 @@ export interface CocoaWindowResult {
 export const launchCocoaApp: (bytes: Uint8Array) => CocoaWindowResult;
 export const closeCocoaWindow: () => CocoaWindowResult;
 export const discardCocoaApp: () => void;
+
+export interface MemoryProbeResult {
+  stage: string;
+  status: number;
+  checks: number;
+  serverPid: number;
+  targetPid: number;
+}
+
+export const runDarlingMemoryProbe: () => MemoryProbeResult;
+export const isDarlingMemoryProbeEnabled: () => boolean;

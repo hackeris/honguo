@@ -1,0 +1,85 @@
+--- a/scripts/generate-rpc-wrappers.py
++++ b/scripts/generate-rpc-wrappers.py
+@@ -936,6 +936,11 @@
+ 		('rcv_name', 'uint32_t'),
+ 		('timeout', 'uint32_t'),
+ 	], [], XNU_TRAP_CALL | XNU_TRAP_NOPREFIX | XNU_TRAP_NOSUFFIX | XNU_TRAP_NO_DTAPE_DEF | ALLOW_INTERRUPTIONS),
++	# mldr queries its prefix before it can handle server-to-client requests.
++	('vchroot_path_inline', [], [
++		('length', 'uint64_t'),
++		('path', 'dserver_vchroot_path_payload_t'),
++	]),
+ ]
+
+ ALLOWED_PRIVATE_TYPES = [
+@@ -948,6 +953,7 @@
+ 	'uint32_t',
+ 	'int64_t',
+ 	'uint64_t',
++	'dserver_vchroot_path_payload_t',
+ ]
+
+ def parse_type(param_tuple, is_public):
+@@ -1069,6 +1075,11 @@
+
+ typedef enum dserver_callnum dserver_callnum_t;
+
++#define DSERVER_VCHROOT_PATH_MAX 4096
++typedef struct dserver_vchroot_path_payload {
++	char bytes[DSERVER_VCHROOT_PATH_MAX];
++} dserver_vchroot_path_payload_t;
++
+ #ifndef DSERVER_RPC_HOOKS_ARCHITECTURE
+ #define DSERVER_RPC_HOOKS_ARCHITECTURE 1
+ enum dserver_rpc_architecture {
+@@ -1308,7 +1319,11 @@
+ 		if is_fd(param):
+ 			fd_count_in_reply += 1
+
+-		internal_header.write(", " + parse_type(param, False) + " " + param_name)
++		private_type = parse_type(param, False)
++		if private_type == 'dserver_vchroot_path_payload_t':
++			internal_header.write(", const " + private_type + "& " + param_name)
++		else:
++			internal_header.write(", " + private_type + " " + param_name)
+ 	internal_header.write(") { \\\n")
+
+ 	internal_header.write("\t\t\trpcReplyLog.debug() << \"Replying to call #\" << dserver_callnum_" + call_name + " << \" (dserver_callnum_" + call_name + ") from PID \" << _header.pid << \", TID \" << _header.tid << \" with result code \" << resultCode ")
+@@ -1316,7 +1331,8 @@
+ 	for param in reply_parameters:
+ 		param_name = param[0]
+
+-		internal_header.write("<< \", " + param_name + "=\" << " + param_name + " ")
++		if parse_type(param, False) != 'dserver_vchroot_path_payload_t':
++			internal_header.write("<< \", " + param_name + "=\" << " + param_name + " ")
+
+ 	internal_header.write("<< rpcReplyLog.endLog; \\\n")
+
+--- a/src/call.cpp
++++ b/src/call.cpp
+@@ -498,6 +498,25 @@
+ 	_sendReply(code, fullLength);
+ };
+
++void DarlingServer::Call::VchrootPathInline::processCall() {
++	dserver_vchroot_path_payload_t payload{};
++	auto thread = _thread.lock();
++	auto process = thread ? thread->process() : nullptr;
++	if (!process) {
++		_sendReply(-ESRCH, 0, payload);
++		return;
++	}
++
++	const auto path = process->vchrootPath();
++	if (path.size() >= sizeof(payload.bytes)) {
++		_sendReply(-ENAMETOOLONG, 0, payload);
++		return;
++	}
++
++	memcpy(payload.bytes, path.c_str(), path.size() + 1);
++	_sendReply(0, path.size(), payload);
++};
++
+ void DarlingServer::Call::TaskSelfTrap::processCall() {
+ 	const auto taskSelfPort = dtape_task_self_trap();
+ 	_sendReply(0, taskSelfPort);
