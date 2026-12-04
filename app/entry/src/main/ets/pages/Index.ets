@@ -1,6 +1,7 @@
 import fixture from 'libdarwin_fixture.so';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { CocoaWindowHost } from '../host/CocoaWindowHost';
+import { DEBUG_CONTROL_ENABLED } from '../host/DebugControl';
 
 @Entry
 @Component
@@ -9,7 +10,8 @@ struct Index {
   @State private cliArgument: string = 'Honguo CLI';
   @State private machRunning: boolean = false;
   @State private cocoaLaunching: boolean = false;
-  private readonly memoryProbeEnabled: boolean = fixture.isDarlingMemoryProbeEnabled();
+  @State private memoryProbeRunning: boolean = false;
+  private readonly memoryProbeEnabled: boolean = DEBUG_CONTROL_ENABLED && fixture.isDarlingMemoryProbeEnabled();
   private readonly guiWidth: number = 240;
   private readonly guiHeight: number = 128;
   private readonly canvas: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
@@ -76,15 +78,22 @@ struct Index {
     }
   }
 
-  private runDarlingMemoryProbe(): void {
-    const result = fixture.runDarlingMemoryProbe();
-    hilog.info(0x0, 'DarwinCore',
-      'Darling memory probe stage=%{public}s status=%{public}d checks=%{public}d server=%{public}d target=%{public}d',
-      result.stage, result.status, result.checks, result.serverPid, result.targetPid);
-    if (result.stage === 'ok') {
-      this.status = '通过，路径回填、Mach 回包及内存错误处理';
-    } else {
-      this.reportFailure('Darling memory probe', result.stage, result.status);
+  private async runDarlingMemoryProbe(): Promise<void> {
+    this.memoryProbeRunning = true;
+    try {
+      const result = await fixture.runDarlingMemoryProbe();
+      hilog.info(0x0, 'DarwinCore',
+        'Darling memory probe stage=%{public}s status=%{public}d checks=%{public}d server=%{public}d target=%{public}d',
+        result.stage, result.status, result.checks, result.serverPid, result.targetPid);
+      if (result.stage === 'ok') {
+        this.status = '通过，路径回填、Mach 回包及内存错误处理';
+      } else {
+        this.reportFailure('Darling memory probe', result.stage, result.status);
+      }
+    } catch {
+      this.reportFailure('Darling memory probe', 'Native 异步调用', 0);
+    } finally {
+      this.memoryProbeRunning = false;
     }
   }
 
@@ -168,6 +177,7 @@ struct Index {
         if (this.memoryProbeEnabled) {
           Button('运行跨进程内存探针')
             .id('darling-memory-probe')
+            .enabled(!this.memoryProbeRunning)
             .onClick(() => this.runDarlingMemoryProbe())
         }
         Button('运行图形样例').onClick(() => this.runGui(16, 18))

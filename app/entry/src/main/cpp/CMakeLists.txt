@@ -32,7 +32,7 @@ target_compile_options(darwin_mach_service PRIVATE -Wall -Wextra)
 # prepare-memory-probe.sh stages the pinned Sandbox sources for this diagnostic.
 set(memory_probe_sandbox "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.local/darling-memory-probe/sandbox")
 file(GLOB memory_probe_revision CONFIGURE_DEPENDS "${memory_probe_sandbox}/revision")
-if(memory_probe_revision AND EXISTS "${memory_probe_sandbox}/guest_memory.c")
+if(CMAKE_BUILD_TYPE STREQUAL "Debug" AND memory_probe_revision AND EXISTS "${memory_probe_sandbox}/guest_memory.c")
   add_library(darwin_memory_probe OBJECT fixtures/memory_probe.c "${memory_probe_sandbox}/guest_memory.c")
   set_target_properties(darwin_memory_probe PROPERTIES POSITION_INDEPENDENT_CODE ON C_VISIBILITY_PRESET hidden)
   target_include_directories(darwin_memory_probe PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}" "${memory_probe_sandbox}")

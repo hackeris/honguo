@@ -40,6 +40,10 @@
 
 ## 当前优先事项
 
+阶段 A 与阶段 B 的准备工作并行推进。Linux 侧构建最小运行时并记录基线，
+Pad 侧先验证 [Ability 调试入口](../README.md#ability-调试入口) 的冷启动、热启动和日志采集。
+两侧以同一运行时制品、同一 Mach-O 和同一组阶段日志汇合。
+
 1. 完成阶段 A。固定上游提交、子模块、构建依赖和目标架构。先跑未经修改的 Linux
    基线，再对比加入 `vchroot_path_inline` 后的启动和退出。
 2. 进入阶段 B 后，按 trace 核对 `get_system_config`、`cs_get_state`、

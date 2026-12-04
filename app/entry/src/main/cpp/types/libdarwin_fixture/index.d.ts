@@ -67,5 +67,5 @@ export interface MemoryProbeResult {
   targetPid: number;
 }
 
-export const runDarlingMemoryProbe: () => MemoryProbeResult;
+export const runDarlingMemoryProbe: () => Promise<MemoryProbeResult>;
 export const isDarlingMemoryProbeEnabled: () => boolean;

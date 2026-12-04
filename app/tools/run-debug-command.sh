@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+if [[ $# -lt 2 || $# -gt 3 || (${3:-} != '' && ${3:-} != '--cold') ]]; then
+    printf 'Usage: %s <hdc-target> <status|cli|memory> [--cold]\n' "$0" >&2
+    exit 2
+fi
+target=$1
+command=$2
+cold=${3:-}
+
+case "$command" in
+    status|cli|memory) ;;
+    *) printf 'Unknown command %s\n' "$command" >&2; exit 2 ;;
+esac
+
+hdc=${HDC:-${DEVECO_SDK_HOME:-/apps/harmony/sdk}/default/openharmony/toolchains/hdc}
+bundle=app.hackeris.honguo
+request="honguo-$(date +%s)-$$"
+
+if [[ "$cold" == --cold ]]; then
+    timeout 8 "$hdc" -t "$target" shell "aa force-stop $bundle" >/dev/null
+fi
+
+launch=$(timeout 8 "$hdc" -t "$target" shell \
+    "aa start -a EntryAbility -b $bundle --ps honguoCommand $command --ps honguoRequestId $request")
+if [[ "$launch" != *'start ability successfully'* ]]; then
+    printf '%s\n' "$launch" >&2
+    exit 1
+fi
+
+deadline=$((SECONDS + 20))
+while ((SECONDS < deadline)); do
+    logs=$(timeout 5 "$hdc" -t "$target" shell "hilog -x -T HonguoDebug")
+    request_log=$(awk -v id="id=$request " 'index($0, id) { print }' <<< "$logs")
+    result=$(awk '/ phase=result / { result = $0 } END { print result }' <<< "$request_log")
+    if [[ -n "$result" ]]; then
+        printf '%s\n' "$request_log"
+        if [[ "$cold" == --cold && "$result" != *' launch=cold '* ]]; then
+            printf 'Expected a cold launch for %s\n' "$request" >&2
+            exit 1
+        fi
+        [[ "$result" == *' phase=result status=0 '* ]]
+        exit
+    fi
+    sleep 0.25
+done
+
+printf 'Timed out waiting for HonguoDebug request %s\n' "$request" >&2
+exit 1
