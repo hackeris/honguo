@@ -3,6 +3,8 @@
 HarmonyOS ARM64 实验应用。Native 层按 Mach-O 的虚拟地址差装载内置映像，
 将代码所在页设为 RX、可写数据页设为 RW，然后调用 `LC_MAIN` 指向的入口。
 
+完整 Darling 启动、AppKit 和日常应用的阶段安排见 [Honguo 推进路线](docs/roadmap.md)。
+
 - 「运行样例」执行 `madd` 和 `ret`，预期返回 `42`。
 - 「运行数据段样例」通过 PC 相对寻址修改 `__DATA` 中的计数器。同一次装载
   预期返回 `41` 和 `42`，重新装载预期返回 `41`。
