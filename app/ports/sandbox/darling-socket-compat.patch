@@ -1,0 +1,162 @@
+diff --git a/entry/src/main/cpp/sandbox/tests_vfs_socket.c b/entry/src/main/cpp/sandbox/tests_vfs_socket.c
+index 715ff149e6a6347a033dfe332582643468573483..e87975b498b565411370258330a953ed2f780f79 100644
+--- a/entry/src/main/cpp/sandbox/tests_vfs_socket.c
++++ b/entry/src/main/cpp/sandbox/tests_vfs_socket.c
+@@ -1377,6 +1377,26 @@ static void case_mapped_over_sun_path(void)
+         CHECK(n == 4 && memcmp(payload, "ping", 4) == 0, "长前缀下 DGRAM 收端收=%ld", (long)n);
+     }
+
++    {
++        struct sockaddr_storage dest;
++        socklen_t dest_len = 0;
++        struct iovec iov = { .iov_base = payload, .iov_len = 4 };
++        struct msghdr msg = { .msg_iov = &iov, .msg_iovlen = 1 };
++        int anchor_fd = -1;
++
++        rc = vfs_socket_sendmsg_dest_snapshot(&sa, r6[5], &dest, &dest_len, &anchor_fd);
++        CHECK(rc == 0 && anchor_fd >= 0, "long sendmsg address must pin the socket (rc=%ld)", rc);
++        if (rc == 0 && anchor_fd >= 0) {
++            msg.msg_name = &dest;
++            msg.msg_namelen = dest_len;
++            memcpy(payload, "pong", 4);
++            CHECK(sendmsg(dsfd, &msg, 0) == 4, "kernel must send through the socket pin");
++            CHECK(recv(dfd, payload, sizeof payload, 0) == 4 && memcmp(payload, "pong", 4) == 0,
++                "long sendmsg must reach the same socket");
++            close(anchor_fd);
++        }
++    }
++
+     /* 边界两档：107B guest 绝对路径（代理相对名 106B）可原路反剥；满
+      * 108B 无 NUL 名原生可建（代理相对名 107B），getname 回 108B 名 + 尾
+      * NUL 的原生形态。 */
+diff --git a/entry/src/main/cpp/sandbox/vfs_fd_create.c b/entry/src/main/cpp/sandbox/vfs_fd_create.c
+index 9ff7f32213a789c5091f9fd0963ecc4fc5654453..1bab7a075148753953d529052e960ec8e9d48b8e 100644
+--- a/entry/src/main/cpp/sandbox/vfs_fd_create.c
++++ b/entry/src/main/cpp/sandbox/vfs_fd_create.c
+@@ -1331,7 +1331,8 @@ static int msghdr_read_guest(const struct msghdr *umsg, struct msghdr *local)
+  * msg_name 为 NULL 或长度 0 时不动（内核按未命名/已连接语义处理）。
+  * multiuser 档先按 SO_DOMAIN/SO_TYPE 分流：只有 AF_UNIX dgram 解析地址；
+  * stream/seqpacket/非 AF_UNIX 原样交宿主（内核同样不看地址）。 */
+-static long send_msg_name_snapshot(int fd, struct msghdr *local, struct sockaddr_storage *shadow)
++static long send_msg_name_snapshot(
++    int fd, struct msghdr *local, struct sockaddr_storage *shadow, int *anchor_fd)
+ {
+     socklen_t len = 0;
+     long trans;
+@@ -1345,7 +1346,8 @@ static long send_msg_name_snapshot(int fd, struct msghdr *local, struct sockaddr
+     if (trans == 0)
+         rc = vfs_socket_addr_snapshot(local->msg_name, (long)local->msg_namelen, shadow, &len);
+     else
+-        rc = vfs_socket_dest_snapshot(local->msg_name, (long)local->msg_namelen, shadow, &len);
++        rc = vfs_socket_sendmsg_dest_snapshot(
++            local->msg_name, (long)local->msg_namelen, shadow, &len, anchor_fd);
+     if (rc != 0)
+         return rc;
+     local->msg_name = shadow;
+@@ -1974,6 +1976,7 @@ long do_sendmsg_create(const long *regs)
+     long r;
+     int saved_errno;
+     int check;
++    int anchor_fd = -1;
+
+     if (!engine_fd_world_guest_may_mutate(fd))
+         return -EBADF;
+@@ -2001,12 +2004,14 @@ long do_sendmsg_create(const long *regs)
+     }
+     if (ctl != NULL)
+         ctl_rewrite_scm_credentials(ctl, ctl_len, 1);
+-    check = (int)send_msg_name_snapshot(fd, &local, &name_shadow);
++    check = (int)send_msg_name_snapshot(fd, &local, &name_shadow, &anchor_fd);
+     if (check != 0) {
+         ctl_shadow_free(ctl, mapped_len);
+         return check;
+     }
+     r = release_call(SYS_sendmsg, fd, (long)(uintptr_t)&local, flags, 0, 0, 0, &saved_errno, 0);
++    if (anchor_fd >= 0)
++        (void)close(anchor_fd);
+     ctl_shadow_free(ctl, mapped_len);
+     if (r < 0) {
+         errno = saved_errno;
+diff --git a/entry/src/main/cpp/sandbox/vfs_socket.c b/entry/src/main/cpp/sandbox/vfs_socket.c
+index 418e5f49d684552f6e0b391d8fd5bbb89cbdfbcc..a19074364190458a0cb464dad6befc181caed32a 100644
+--- a/entry/src/main/cpp/sandbox/vfs_socket.c
++++ b/entry/src/main/cpp/sandbox/vfs_socket.c
+@@ -367,8 +367,38 @@ long vfs_socket_send_needs_translation(int fd)
+     return (type == SOCK_DGRAM) ? 1 : 0;
+ }
+
+-long vfs_socket_dest_snapshot(
+-    const void *uaddr, long raw_len, struct sockaddr_storage *out, socklen_t *out_len)
++/* Point the kernel at the resolved socket inode without switching cwd while a
++ * send blocks. The descriptor is private to this operation and stays open
++ * until the syscall returns. */
++static long socket_dest_pin(const char *host, struct sockaddr_un *sa, long *len, int *anchor_fd)
++{
++    char path[40];
++    struct stat st;
++    long rc;
++    int size;
++    int fd = open(host, O_PATH | O_CLOEXEC | O_NOFOLLOW);
++
++    if (fd < 0)
++        return -errno;
++    if (fstat(fd, &st) != 0) {
++        rc = -errno;
++    } else if (!S_ISSOCK(st.st_mode)) {
++        rc = -ECONNREFUSED;
++    } else {
++        size = snprintf(path, sizeof path, "/proc/self/fd/%d", fd);
++        rc = size > 0 && (size_t)size < sizeof path ? vfs_socket_addr_build(sa, path, len)
++                                                    : -ENAMETOOLONG;
++    }
++    if (rc != 0) {
++        (void)close(fd);
++        return rc;
++    }
++    *anchor_fd = fd;
++    return 0;
++}
++
++long vfs_socket_sendmsg_dest_snapshot(const void *uaddr, long raw_len, struct sockaddr_storage *out,
++    socklen_t *out_len, int *anchor_fd)
+ {
+     struct sockaddr_storage ss;
+     struct sockaddr_un sa2;
+@@ -420,6 +450,8 @@ long vfs_socket_dest_snapshot(
+             return rc;
+     }
+     rc = vfs_socket_addr_build(&sa2, host, &outlen);
++    if (rc == -ENAMETOOLONG && anchor_fd != NULL)
++        rc = socket_dest_pin(host, &sa2, &outlen, anchor_fd);
+     if (rc != 0)
+         return rc;
+     memset(out, 0, sizeof *out);
+@@ -428,6 +460,12 @@ long vfs_socket_dest_snapshot(
+     return 0;
+ }
+
++long vfs_socket_dest_snapshot(
++    const void *uaddr, long raw_len, struct sockaddr_storage *out, socklen_t *out_len)
++{
++    return vfs_socket_sendmsg_dest_snapshot(uaddr, raw_len, out, out_len, NULL);
++}
++
+ long vfs_socket_source_snapshot(
+     const struct sockaddr *sa, socklen_t len, struct sockaddr_storage *out, socklen_t *out_len)
+ {
+diff --git a/entry/src/main/cpp/sandbox/vfs_socket.h b/entry/src/main/cpp/sandbox/vfs_socket.h
+index e44f3031bf28a6e4b288adface1f3fbd3beaba6e..f34279140fa2ad46c48ea36b720bc3a080dc9047 100644
+--- a/entry/src/main/cpp/sandbox/vfs_socket.h
++++ b/entry/src/main/cpp/sandbox/vfs_socket.h
+@@ -126,6 +126,11 @@ long vfs_socket_addr_build(struct sockaddr_un *out, const char *path, long *out_
+ long vfs_socket_dest_snapshot(
+     const void *uaddr, long raw_len, struct sockaddr_storage *out, socklen_t *out_len);
+
++/* Single-message destination. Initialize *anchor_fd to -1 and close any
++ * returned descriptor after the syscall. The fd is an engine-private pin. */
++long vfs_socket_sendmsg_dest_snapshot(const void *uaddr, long raw_len, struct sockaddr_storage *out,
++    socklen_t *out_len, int *anchor_fd);
++
+ /* 发送向地址是否需要翻译（multiuser 档按 SO_DOMAIN/SO_TYPE 分流；root 档
+  * 恒 1 = 保持旧行为）。返回 1 = AF_UNIX dgram（翻译并判最终节点）、
+  * 0 = 不翻译（非 AF_UNIX 或 stream/seqpacket，内核不用地址）、

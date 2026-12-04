@@ -105,6 +105,15 @@ app/tools/run-debug-command.sh "$target" darling --cold
 预检、`/proc` 兼容检查、Darling 启动与关闭结果、客体退出信号和引擎清理结果。
 客体详细日志位于 `darling-rootfs-v1/tmp/<请求 ID>/`。
 
+需要 Sandbox 分发记录时，给调试命令附加 `--trace`。HAP 将记录写到应用的
+`files/darling-trace-<请求 ID>.log`，单次最多 8 MiB。将 `request` 设为输出中的请求 ID。
+
+```sh
+app/tools/run-debug-command.sh "$target" darling --cold --trace
+hdc -t "$target" file recv -b app.hackeris.honguo \
+    "/data/storage/el2/base/haps/entry/files/darling-trace-$request.log" "$work/"
+```
+
 Pad 上两轮 Honguo 冷启动都通过了 `launcher-proc`。每轮写入 `.init.pid` 并创建
 `.darlingserver.sock`，随后观察到 `launch=124` 和 `shutdown=1`。补充探针在启动
 等待期间看到 `darlingserver` 和 `mldr` 同时存活，当时目录里只有 server socket。
@@ -112,6 +121,27 @@ Pad 上两轮 Honguo 冷启动都通过了 `launcher-proc`。每轮写入 `.init
 的 `Failed to shutdown Darling container` 路径吻合。两次标准验收的引擎清理均返回
 `0`，各终止一个残留客体进程。补充采样轮的清理返回 `EBUSY`，该轮单独留档。
 原始日志保存在 `.local/darling-2a/honguo/`。
+
+后续真机跟踪发现宿主内核缺少 `task/<tid>/children`。补齐客体主线程的
+`children` 后，Pad 上 `shutdown` 返回 `0`，引擎报告 `cleanup=0 killed=0`。
+当时仍有 `.init.pid` 和 socket 文件留在前缀。记录在
+`.local/darling-2a/next/pad-fallback/`。
+
+启动跟踪复现了 `mldr` 首次 `sendmsg` 返回 `ENAMETOOLONG`。把诊断轮的前缀缩短
+后，`checkin`、`cs_register_image` 和 `set_dyld_info` 返回 `0`。`cs_get_state`
+写回 704 字节、`set_executable_path` 读取 67 字节时，客体的
+`process_vm_writev` 和 `process_vm_readv` 返回 `ENOSYS`。
+`mldr` 随后退出，`shellspawn` 未就绪，原有 Mach-O 未到达 `main`。
+诊断记录在 `.local/darling-2a/next/pad-rpc/` 和
+`.local/darling-2a/next/pad-short-prefix/`。
+
+加入 [Sandbox 长地址适配](../sandbox/README.md) 后，用原有前缀布局、同一镜像和
+同一 Mach-O 再跑一次。服务端日志确认 `checkin=0` 和 `set_dyld_info=0`，
+两处跨进程内存操作仍返回 `ENOSYS`。本轮 `launch=124`、`shutdown=0`，
+引擎清理结果为 `cleanup=0 killed=0`。恢复标准脚本复跑，退出与清理结果一致。
+签过名的调试 HAP SHA-256 为
+`533ea01284a094df9d7d4277f201189219cd760e5547d75d565b73d6950eadcf`。
+日志在 `.local/darling-2a/next/pad-socket-final/`。
 
 ## 启动期内存适配
 

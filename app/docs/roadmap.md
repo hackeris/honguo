@@ -48,11 +48,10 @@
    基线，再对比加入 `vchroot_path_inline` 后的启动和退出。ARM64 CI 制品已在
    Linux 虚拟机进入一次 `main`，后续一轮独立前缀超时，需继续验证启动及清理。
 2. 阶段 B 已在 Honguo 调试 HAP 内通过 [Sandbox `/proc` 预检](../ports/darling/README.md#在-honguo-中运行)，
-   并启动 `darlingserver` 与 `mldr`。现在跟踪 `mldr` 到 `launchd` 和 `shellspawn` 的
-   启动顺序，同时核对 launcher 关闭时使用的 `task/<pid>/children`，以及已有实例
-   核对所需的执行文件与前缀身份。到达启动 RPC 后，按 trace 核对
-   `get_system_config`、`cs_get_state`、`set_executable_path` 和 `set_executable_uuid`
-   等缓冲区，并保留 errno 和阶段信息。
+   并在 Pad 上完成 `mldr` 的 `checkin`。下一项是处理启动 RPC 的跨进程缓冲区。
+   优先验证 `cs_get_state` 的固定大小回复和 `set_executable_path` 的有界路径输入，
+   两处都已实测返回 `ENOSYS`。完成后继续跟踪 `launchd`、`shellspawn` 和样例的
+   `main`，复验关闭后前缀和进程的清理。已有实例的执行文件和前缀身份也需复验。
 3. 阶段 B、C 是运行时选型关口。适配集中在启动 RPC、客体协作拷贝和已有宿主能力时，
    继续使用 Darling 上游。若实测需要大范围改动进程或信号语义，用 VibeDarling 跑同一
    输入并比较补丁范围。两套都需要大范围改造时，再评估组件级复用。

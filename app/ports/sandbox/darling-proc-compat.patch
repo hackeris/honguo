@@ -20,8 +20,21 @@ index d7b803efc33cdffa81706501ac0f0f0fecb1e1f3..4ccfa59ac158311f13ff95caf900488a
  - **工作目录对象**：`chdir` 和 `fchdir` 让内核持有目录。`getcwd` 和相对名解析将其当前位置映射回 guest。目录改名后名称随对象变化，删除后 `getcwd` 返回 `ENOENT`。同进程线程共享这个工作目录，宿主路径操作应使用绝对路径。 [目录 fd 与工作目录](filesystem-fd-consistency.md)
  - **exec 权限与换身份（已接线）**：guest 可执行位只有一个判定源 `vfs_identity_exec_check`：guest mode 键优先、缺失回落物理 mode；`multiuser on` 时最终 X 走 `vfs_perm_exec`（有效身份 + 附加组 + 能力）；`multiuser off` 按 fake root 零能力语义判（运行时身份 + 属主/属组/其他位，xattr 属主非 0 的 0700 文件对 uid 0 也回 `EACCES`）；软链 fd 回 `ELOOP`，目录/设备/FIFO 回 `EACCES`，属性读失败回 `-errno`。`multiuser on` 的最终 ELF 装载前还会应用 setuid/setgid 位并计算 AT_SECURE（nnp 置位时不提升；脚本自身的位忽略、解释器的位生效），初始栈与 `/proc/self/auxv` 同值；`multiuser off` 与首装/宿主外部装载不应用文件 setuid 位。三个入口都在装载之前判定：`do_exec` 在路径解析后、试开与取参之前（内核 `alloc_bprm` 先 `do_open_execat` 判权限、后 `copy_strings` 拷 argv，所以“无执行位 + 坏 argv”回 `EACCES` 而不是 `EFAULT`，本机 6.6 原生实测同一结果；失败把 errno 原样返回 guest，进程存活；`-ENOENT`/`-ENOTDIR` 也只表示目标不存在，不再回退到内嵌载体）、`do_execveat` 空名分支在 fd 校验后、guest 路径反查前（fd 面判定）、`rootfs_load_and_run` **先 open 目标、再用同一个 fd 复核**（避免路径 stat 与 open 之间的 TOCTOU 窗）。装载时点复核失败时，装载器把 `0x80|errno` 令牌写到通知管，桥收尸后把 `-errno` 返回 guest，并复原 SIGCHLD 掩码。**open 自身失败**（典型 = shebang 解释器不存在/不可读）也走同一通道：errno 直接来自 open（`ENOENT`/`EACCES`/`ELOOP`/`ENOTDIR` 等），不是猜的；只有“实际装载失败”（fstat/读/shebang 格式/ELF 校验）才维持 126 死法。
  - **无名称 fd 的 fexecve**：`execveat(fd, "", AT_EMPTY_PATH)` 先过 fd 面 exec 门，再按 `vfs_fd_guest_path` 取 guest 路径进入装载。按 fd 的来路分三类，不能混成一句“内核回 ETXTBSY”：
+diff --git a/entry/src/main/cpp/sandbox/sandbox_profile.h b/entry/src/main/cpp/sandbox/sandbox_profile.h
+index 7019bad768accfe318c9c5b21aa2dc55adb46103..addd5b07883a5534570f0f1a130e2e42e780e5da 100644
+--- a/entry/src/main/cpp/sandbox/sandbox_profile.h
++++ b/entry/src/main/cpp/sandbox/sandbox_profile.h
+@@ -204,6 +204,8 @@ enum sandbox_synthesis_provider {
+     SANDBOX_SYNTH_CPU_DIR = 48,
+     SANDBOX_SYNTH_CPU_ONLINE = 49,
+     SANDBOX_SYNTH_CPU_ONLINE_LIST = 50,
++    SANDBOX_SYNTH_SELF_TASK_CHILDREN = 51,
++    SANDBOX_SYNTH_OTHER_TASK_CHILDREN = 52,
+ };
+
+ /* 绑定表一条（设计 §五）。guest_path 为**归一化形态**的键：绝对、无尾斜杠
 diff --git a/entry/src/main/cpp/sandbox/tests_proc_roster.c b/entry/src/main/cpp/sandbox/tests_proc_roster.c
-index c766d6df274639d543bcea863ac64834e9624deb..15334ec0cfb3b761cc8831f53b0a0300f024f6d9 100644
+index c766d6df274639d543bcea863ac64834e9624deb..7e1a3098bf9b1eec1dd93f7ba07a9e5bd6ac89f0 100644
 --- a/entry/src/main/cpp/sandbox/tests_proc_roster.c
 +++ b/entry/src/main/cpp/sandbox/tests_proc_roster.c
 @@ -357,6 +357,103 @@ static int root_has(const char *name)
@@ -128,7 +141,63 @@ index c766d6df274639d543bcea863ac64834e9624deb..15334ec0cfb3b761cc8831f53b0a0300
  /* 内核启动时刻（测试侧独立读取，不经过引擎）。回 0 成功。 */
  static int kernel_starttime(long pid, unsigned long long *out)
  {
-@@ -2623,6 +2720,8 @@ int main(void)
+@@ -990,6 +1087,7 @@ static void child_side(long parent_pid, int ready_fd, int gate_fd)
+     char path[64];
+     char buf[2048];
+     char comm[64];
++    char expected_child[32];
+     char value[128];
+     long n;
+
+@@ -1002,6 +1100,12 @@ static void child_side(long parent_pid, int ready_fd, int gate_fd)
+         (void)read(gate_fd, &c, 1u);
+     }
+
++    snprintf(path, sizeof path, "/proc/%ld/task/%ld/children", parent_pid, parent_pid);
++    snprintf(expected_child, sizeof expected_child, "%ld ", (long)getpid());
++    n = read_path(path, buf, sizeof buf);
++    chk(n > 0 && strcmp(buf, expected_child) == 0,
++        "a registered peer can read its parent's children");
++
+     snprintf(path, sizeof path, "/proc/%ld/status", parent_pid);
+     n = read_path(path, buf, sizeof buf);
+     chk(n > 0, "子读父 status rc=%ld", n);
+@@ -1432,6 +1536,34 @@ static void case_fail_closed(long outsider, long child)
+     chk(n > 0, "自视图 maps 回归 rc=%ld", n);
+ }
+
++static void case_task_children(long parent, long child, long outsider)
++{
++    char path[96];
++    char expected[32];
++    char buf[256];
++    struct stat st = { 0 };
++    long n;
++
++    snprintf(expected, sizeof expected, "%ld ", child);
++    snprintf(path, sizeof path, "/proc/self/task/%ld/children", parent);
++    n = read_path(path, buf, sizeof buf);
++    chk(n > 0 && strcmp(buf, expected) == 0,
++        "children must list only registered child %ld (rc=%ld)", child, n);
++    chk(namespace_stat(AT_FDCWD, path, &st) == 0 && S_ISREG(st.st_mode),
++        "children must stat as a regular file");
++    chk(doopen(path, O_WRONLY) == -EACCES, "children must be read-only");
++
++    snprintf(path, sizeof path, "/proc/%ld/task/%ld/children", child, child);
++    chk(read_path(path, buf, sizeof buf) == 0, "a peer without children must read as empty");
++
++    snprintf(path, sizeof path, "/proc/%ld/task/%ld/children", outsider, outsider);
++    chk(read_path(path, buf, sizeof buf) == -ENOENT, "children must reject an unregistered peer");
++
++    snprintf(path, sizeof path, "/proc/%ld/task/2147483647/children", child);
++    chk(read_path(path, buf, sizeof buf) == -ENOENT, "children must reject a missing thread");
++    (void)printf("ROSTER-PROC-CHILDREN filtered read-only\n");
++}
++
+ /* ---- other-pid 逐进程目录面----
+  * 目录流快照：只收 ≤63B 的名字（本面条目名都短），记录 d_type。 */
+ struct roster_dir_snapshot {
+@@ -2623,6 +2755,8 @@ int main(void)
 
      case_kill_scan();
      case_parent_child(parent_pid, (long)child);
@@ -137,6 +206,14 @@ index c766d6df274639d543bcea863ac64834e9624deb..15334ec0cfb3b761cc8831f53b0a0300
      roster_case_readonly((long)child);
      roster_case_readonly_failure();
      roster_case_other_statm_fallback();
+@@ -2654,6 +2788,7 @@ int main(void)
+         snprintf(name, sizeof name, "%ld", outsider);
+         chk(root_has(name) == 0, "根枚举列出未登记同 app 进程 %ld", outsider);
+         case_fail_closed(outsider, (long)child);
++        case_task_children(parent_pid, (long)child, outsider);
+     }
+
+     /* 放父子进程退场并等子侧自检结果。 */
 diff --git a/entry/src/main/cpp/sandbox/vfs_dirents.c b/entry/src/main/cpp/sandbox/vfs_dirents.c
 index 645aff5297ee0605bfd97328d7d37ff19afccf1f..c61e1dc944c3a8d80673d8504ff0120d6de4cddd 100644
 --- a/entry/src/main/cpp/sandbox/vfs_dirents.c
@@ -237,10 +314,46 @@ index 8fa3735ecb4b125e8771dbb5482535422ade300c..f2f9d7a5fa1d3635a72f1c2b26b00e38
 
  /* guest 规范路径查询（死亡 + 记账身份复核）：fd 已关当场清槽返回 NULL；
 diff --git a/entry/src/main/cpp/sandbox/vfs_proc.c b/entry/src/main/cpp/sandbox/vfs_proc.c
-index c1940695aeef46e3a3f001d7be88e2a38bc3cd6b..006e75e692442726ca95027927409c24b88441df 100644
+index c1940695aeef46e3a3f001d7be88e2a38bc3cd6b..6f6c20f1af3eb2c1c6a39fdde526e6edfabb5ef7 100644
 --- a/entry/src/main/cpp/sandbox/vfs_proc.c
 +++ b/entry/src/main/cpp/sandbox/vfs_proc.c
-@@ -578,6 +578,57 @@ unsigned char vfs_proc_other_pid_resolve(
+@@ -376,8 +376,8 @@ static unsigned char proc_other_lookup_provider(unsigned char provider, long pid
+ static int proc_other_owner_fallback(unsigned char provider)
+ {
+     return proc_other_identity_file(provider) || provider == SANDBOX_SYNTH_OTHER_DIR
+-        || provider == SANDBOX_SYNTH_OTHER_STATM || provider == SANDBOX_SYNTH_OTHER_COMM
+-        || provider == SANDBOX_SYNTH_OTHER_CMDLINE;
++        || provider == SANDBOX_SYNTH_OTHER_TASK_CHILDREN || provider == SANDBOX_SYNTH_OTHER_STATM
++        || provider == SANDBOX_SYNTH_OTHER_COMM || provider == SANDBOX_SYNTH_OTHER_CMDLINE;
+ }
+
+ static int proc_other_card_load(
+@@ -488,6 +488,8 @@ static unsigned char proc_other_path_resolve(const struct sandbox_profile *pf, c
+                 provider = SANDBOX_SYNTH_OTHER_TASK_STAT;
+             else if (proc_comp_eq(comp, n, "status"))
+                 provider = SANDBOX_SYNTH_OTHER_TASK_STATUS;
++            else if (proc_comp_eq(comp, n, "children"))
++                provider = SANDBOX_SYNTH_OTHER_TASK_CHILDREN;
+             else if (proc_comp_eq(comp, n, "comm"))
+                 provider = SANDBOX_SYNTH_OTHER_COMM;
+             else if (proc_comp_eq(comp, n, "cmdline"))
+@@ -510,12 +512,13 @@ static unsigned char proc_other_path_resolve(const struct sandbox_profile *pf, c
+         provider = SANDBOX_SYNTH_OTHER_TASK_TID_DIR;
+     else if (leaf_trailing != 0)
+         return 0u;
+-    if (provider == SANDBOX_SYNTH_OTHER_TASK_STAT
++    if ((provider == SANDBOX_SYNTH_OTHER_TASK_STAT || provider == SANDBOX_SYNTH_OTHER_TASK_CHILDREN)
+         && (pid == sandbox_diag_pid() || (observe && pid == vfs_pts_identity_guest_pid()))) {
+         if (sandbox_profile_synthesis_resolve(pf, "/proc/self/task", pid, NULL)
+             != SANDBOX_SYNTH_SELF_TASK_DIR)
+             return 0u;
+-        provider = SANDBOX_SYNTH_SELF_TASK_STAT;
++        provider = provider == SANDBOX_SYNTH_OTHER_TASK_STAT ? SANDBOX_SYNTH_SELF_TASK_STAT
++                                                             : SANDBOX_SYNTH_SELF_TASK_CHILDREN;
+         goto done;
+     }
+     if (self_name)
+@@ -578,6 +581,57 @@ unsigned char vfs_proc_other_pid_resolve(
      return proc_other_pid_parse(pf, gpath, pid_out);
  }
 
@@ -298,8 +411,185 @@ index c1940695aeef46e3a3f001d7be88e2a38bc3cd6b..006e75e692442726ca95027927409c24
  /* 合成 fd 底座：宿主私有未链接临时文件（树根父目录，guest 路径模型不可
   * 达，见 vfs_host_private_tmp_open），填 len 字节内容后回卷到头。
   * 返回 fd；失败 -errno。 */
+@@ -1479,6 +1533,13 @@ static long synth_self_task_tid_dir_open(const char *gpath)
+         rc = vfs_dents_emit((int)sfd, 2u, "..", DT_DIR, &off);
+     if (rc == 0)
+         rc = vfs_dents_emit((int)sfd, SANDBOX_SYNTH_SELF_TASK_STAT, "stat", DT_REG, &off);
++    if (rc == 0) {
++        struct stat st;
++
++        if (tid == sandbox_diag_pid() || fstatat(dfd, "children", &st, 0) == 0)
++            rc = vfs_dents_emit(
++                (int)sfd, SANDBOX_SYNTH_SELF_TASK_CHILDREN, "children", DT_REG, &off);
++    }
+     if (rc == 0 && lseek((int)sfd, 0, SEEK_SET) < 0)
+         rc = -errno;
+     if (rc != 0) {
+@@ -2185,6 +2246,128 @@ static long proc_other_host_tid(const struct vfs_pts_roster_card *card, long tid
+     return host_tid;
+ }
+
++#define PROC_CHILDREN_TEXT_CAP (VFS_PTS_ROSTER_CAP * 12u + 1u)
++
++static long proc_children_append(char *body, size_t cap, size_t *used, long pid)
++{
++    int written = snprintf(body + *used, cap - *used, "%ld ", pid);
++
++    if (written < 0 || (size_t)written >= cap - *used)
++        return -EOVERFLOW;
++    *used += (size_t)written;
++    return 0;
++}
++
++/* Hosts without task/children can supply a process-wide snapshot through the
++ * main thread entry. The roster records guest parentage, so the parent's
++ * birthday must precede the child's to rule out a reused guest PID. */
++static long proc_children_from_roster(
++    const struct vfs_pts_roster_card *parent, int observe, char *body, size_t cap)
++{
++    unsigned long pids[VFS_PTS_ROSTER_CAP];
++    unsigned int count;
++    size_t used = 0u;
++    long rc;
++
++    if (parent->birthday == 0u)
++        return -ENOENT;
++    rc = vfs_pts_roster_guest_snapshot(pids, VFS_PTS_ROSTER_CAP, &count);
++    if (rc != 0)
++        return rc;
++    for (unsigned int i = 0u; i < count; i++) {
++        struct vfs_pts_roster_card child;
++
++        if (proc_other_card_load((long)pids[i], 1, SANDBOX_SYNTH_OTHER_TASK_CHILDREN, &child) != 0
++            || child.guest_ppid != parent->guest_pid || child.birthday <= parent->birthday)
++            continue;
++        rc = proc_children_append(body, cap, &used, observe ? child.guest_pid : child.host_pid);
++        if (rc != 0)
++            return rc;
++    }
++    return (long)used;
++}
++
++/* Preserve the host's per-thread relationship and expose registered guest
++ * children only. */
++static long proc_children_from_host(const char *source, const struct vfs_pts_roster_card *parent,
++    int observe, char *body, size_t cap)
++{
++    size_t used = 0u;
++
++    for (const char *p = source; *p != '\0';) {
++        struct vfs_pts_roster_card child;
++        long host_child;
++        size_t n;
++        long rc;
++
++        p += strspn(p, " \t\n");
++        if (*p == '\0')
++            break;
++        n = strcspn(p, " \t\n");
++        if (!proc_pid_parse(p, n, &host_child))
++            return -EIO;
++        p += n;
++        if (proc_other_card_load(host_child, 0, SANDBOX_SYNTH_OTHER_TASK_CHILDREN, &child) != 0
++            || (observe && child.guest_ppid != parent->guest_pid))
++            continue;
++        rc = proc_children_append(body, cap, &used, observe ? child.guest_pid : child.host_pid);
++        if (rc != 0)
++            return rc;
++    }
++    return (long)used;
++}
++
++static long proc_task_children(const char *gpath, unsigned char provider, char *body, size_t cap)
++{
++    struct proc_other_path path;
++    struct vfs_pts_roster_card parent;
++    int self = provider == SANDBOX_SYNTH_SELF_TASK_CHILDREN;
++    int observe = vfs_pts_exec_identity_mode() >= SANDBOX_EXEC_IDENTITY_OBSERVE;
++    char source[PROC_CHILDREN_TEXT_CAP];
++    int main_thread;
++    long host_tid;
++    long length;
++
++    if (proc_other_path_resolve(vfs_norm_profile(), gpath, &path, &parent, NULL) != provider)
++        return -ENOENT;
++    if (self) {
++        struct vfs_pts_process_identity id;
++
++        vfs_pts_identity_get(&id);
++        parent.host_pid = id.host_pid;
++        parent.guest_pid = id.guest_pid;
++        parent.birthday = id.birthday;
++    }
++    main_thread = path.tid == (observe ? parent.guest_pid : parent.host_pid);
++    host_tid = main_thread ? parent.host_pid : proc_other_host_tid(&parent, path.tid);
++    if (host_tid < 0 || (!observe && !main_thread && path.tid == parent.guest_pid))
++        return -ENOENT;
++    length = proc_other_read_pid_file(parent.host_pid, host_tid, "children", source, sizeof source);
++    if (length >= 0) {
++        source[length] = '\0';
++        length = proc_children_from_host(source, &parent, observe, body, cap);
++    } else if (main_thread && (length == -ENOENT || length == -EACCES || length == -EPERM)) {
++        length = proc_children_from_roster(&parent, observe, body, cap);
++    }
++    if (length >= 0 && !self) {
++        struct vfs_pts_roster_card current;
++
++        if (proc_other_card_load(path.pid, observe, provider, &current) != 0
++            || current.birthday != parent.birthday || current.host_pid != parent.host_pid
++            || current.start != parent.start)
++            return -ENOENT;
++    }
++    return length;
++}
++
++long vfs_proc_task_children_exists(const char *gpath, unsigned char provider)
++{
++    char body[PROC_CHILDREN_TEXT_CAP];
++    long rc = proc_task_children(gpath, provider, body, sizeof body);
++
++    return rc < 0 ? rc : 0;
++}
++
+ /* 名册行凭据装入合成上下文（M3-core）：status 的 Uid/Gid 四列与 Umask 以
+  * 目标行已发布凭据为准；未发布（VALID 缺位/cred_seq 0）按 -ENOENT 拒绝，
+  * 不回落配置身份。 */
+@@ -2404,6 +2587,7 @@ static long synth_other_task_tid_dir_open(const char *guest_dir, long host_pid,
+     } entries[] = {
+         { "stat", SANDBOX_SYNTH_OTHER_TASK_STAT },
+         { "status", SANDBOX_SYNTH_OTHER_TASK_STATUS },
++        { "children", SANDBOX_SYNTH_OTHER_TASK_CHILDREN },
+         { "statm", SANDBOX_SYNTH_OTHER_STATM },
+         { "comm", SANDBOX_SYNTH_OTHER_COMM },
+         { "cmdline", SANDBOX_SYNTH_OTHER_CMDLINE },
+@@ -2419,6 +2603,11 @@ static long synth_other_task_tid_dir_open(const char *guest_dir, long host_pid,
+     if (rc != 0)
+         return rc;
+     for (i = 0u; i < sizeof entries / sizeof entries[0]; i++) {
++        struct stat st;
++
++        if (entries[i].provider == SANDBOX_SYNTH_OTHER_TASK_CHILDREN && host_tid != host_pid
++            && fstatat(d.dfd, "children", &st, 0) != 0)
++            continue;
+         rc = proc_synth_dir_emit(&d, entries[i].name, entries[i].provider, DT_REG);
+         if (rc != 0) {
+             proc_synth_dir_abort(&d);
+@@ -2963,6 +3152,13 @@ static long proc_open_synth(const char *gpath, unsigned char provider)
+     long tn;
+
+     switch (provider) {
++        case SANDBOX_SYNTH_SELF_TASK_CHILDREN:
++        case SANDBOX_SYNTH_OTHER_TASK_CHILDREN: {
++            char children[PROC_CHILDREN_TEXT_CAP];
++
++            tn = proc_task_children(gpath, provider, children, sizeof children);
++            return tn < 0 ? tn : synth_text_fill(children, (size_t)tn);
++        }
+         case SANDBOX_SYNTH_MAPS:
+             return synth_maps();
+         case SANDBOX_SYNTH_SELF_STATM:
 diff --git a/entry/src/main/cpp/sandbox/vfs_proc.h b/entry/src/main/cpp/sandbox/vfs_proc.h
-index 33d4f6d371b79bdd803501ff4e78b35a5a615221..4af32e4d7056d90d83ac03e01e60058f82988b68 100644
+index 33d4f6d371b79bdd803501ff4e78b35a5a615221..9b87ae382a8bd2d48605ab7315241a0386e7b667 100644
 --- a/entry/src/main/cpp/sandbox/vfs_proc.h
 +++ b/entry/src/main/cpp/sandbox/vfs_proc.h
 @@ -58,6 +58,10 @@ extern "C" {
@@ -313,11 +603,40 @@ index 33d4f6d371b79bdd803501ff4e78b35a5a615221..4af32e4d7056d90d83ac03e01e60058f
  static inline int vfs_proc_cpu_provider(unsigned char provider)
  {
      return provider >= SANDBOX_SYNTH_CPU_SYSFS && provider <= SANDBOX_SYNTH_CPU_ONLINE_LIST;
+@@ -90,9 +94,12 @@ long vfs_proc_other_pid_node_exists(unsigned char provider, const char *gpath);
+ static inline int vfs_proc_other_provider(unsigned char provider)
+ {
+     return provider == SANDBOX_SYNTH_OTHER_STAT || provider == SANDBOX_SYNTH_OTHER_STATUS
+-        || (provider >= SANDBOX_SYNTH_OTHER_DIR && provider <= SANDBOX_SYNTH_OTHER_TASK_STATUS);
++        || (provider >= SANDBOX_SYNTH_OTHER_DIR && provider <= SANDBOX_SYNTH_OTHER_TASK_STATUS)
++        || provider == SANDBOX_SYNTH_OTHER_TASK_CHILDREN;
+ }
+
++long vfs_proc_task_children_exists(const char *gpath, unsigned char provider);
++
+ /* do_readlinkat 的合成域分支（provider 同由调用方查 profile 传入）：软链面
+  * = SANDBOX_SYNTH_EXE（内容即链接 target 串）与 SANDBOX_SYNTH_SELF_FD_LINK
+  * （fd 反查）；目录面（SELF_FD_DIR / DOMAIN_ROOT_DIR）回 -EINVAL（真内核
 diff --git a/entry/src/main/cpp/sandbox/vfs_stat.c b/entry/src/main/cpp/sandbox/vfs_stat.c
-index e88cda6a6e3cfc021da1cf71eeee038a685f8f64..7a88804749daa5a4fd0aa11d46cadc2ec45fcc95 100644
+index e88cda6a6e3cfc021da1cf71eeee038a685f8f64..621c59e06ab23a0f54428399e4682dbecf117c84 100644
 --- a/entry/src/main/cpp/sandbox/vfs_stat.c
 +++ b/entry/src/main/cpp/sandbox/vfs_stat.c
-@@ -478,7 +478,8 @@ static long synth_stat_fill(unsigned char provider, const char *full, unsigned n
+@@ -268,6 +268,14 @@ static long synth_stat_fill(unsigned char provider, const char *full, unsigned n
+     if (provider == SANDBOX_SYNTH_SELF_TASK_TID_DIR && vfs_proc_self_task_tid_exists(full) != 0)
+         return -ENOENT;
+     switch (provider) {
++        case SANDBOX_SYNTH_SELF_TASK_CHILDREN:
++        case SANDBOX_SYNTH_OTHER_TASK_CHILDREN:
++            rc = vfs_proc_task_children_exists(full, provider);
++            if (rc != 0)
++                return rc;
++            sb->st_mode = S_IFREG | 0444u;
++            sb->st_nlink = 1;
++            return 0;
+         case SANDBOX_SYNTH_SELF_TASK_STAT:
+             if (vfs_proc_self_task_stat_exists(full) != 0)
+                 return -ENOENT;
+@@ -478,7 +486,8 @@ static long synth_stat_fill(unsigned char provider, const char *full, unsigned n
   *     复核；其余真实设备路径 fstatat 宿主真身。
   *   - 域内 uid/gid = 配置身份（同 do_fstat 未记账档）；mode/dev/ino/rdev 保真。 */
  static long stat_domain_probe(const char *gpath, const char *cwd, unsigned nofollow,
@@ -327,7 +646,7 @@ index e88cda6a6e3cfc021da1cf71eeee038a685f8f64..7a88804749daa5a4fd0aa11d46cadc2e
  {
      struct vfs_domain_path dpath;
      const struct sandbox_profile *pf
-@@ -505,6 +506,12 @@ static long stat_domain_probe(const char *gpath, const char *cwd, unsigned nofol
+@@ -505,6 +514,12 @@ static long stat_domain_probe(const char *gpath, const char *cwd, unsigned nofol
      if (cls == VFS_DOMAIN_PROC) {
          unsigned char prov = dpath.provider;
 
@@ -340,7 +659,7 @@ index e88cda6a6e3cfc021da1cf71eeee038a685f8f64..7a88804749daa5a4fd0aa11d46cadc2e
          /* 白名单未命中时再查同 app 进程名册：/proc/<pid>/{stat,status} 对
           * 名册内 pid 可见；名册外仍与 open 同口 -ENOENT。 */
          if (prov == 0u)
-@@ -819,7 +826,7 @@ long do_newfstatat(const long *regs)
+@@ -819,7 +834,7 @@ long do_newfstatat(const long *regs)
      /* F1b 域判定（pts/合成/透传）：命中即交付（0），域内失败直回（负 errno），
       * 非域路径（1）落 A 段 norm 语义。域内合成/别名面读共享表，仍在 D 段
       * （持 L0）原样处理。 */
@@ -349,7 +668,7 @@ index e88cda6a6e3cfc021da1cf71eeee038a685f8f64..7a88804749daa5a4fd0aa11d46cadc2e
      if (rc == 0) {
          rc = stat_copy_out(&sb, (void *)regs[2]);
          goto out;
-@@ -1276,7 +1283,7 @@ long do_statx(const long *regs)
+@@ -1276,7 +1291,7 @@ long do_statx(const long *regs)
      if (rc != 0)
          goto out;
      /* F1b 域判定（同 do_newfstatat；域内属性经 stat_to_statx 转换后交付）。 */
@@ -358,7 +677,7 @@ index e88cda6a6e3cfc021da1cf71eeee038a685f8f64..7a88804749daa5a4fd0aa11d46cadc2e
      if (rc == 0) {
          stat_to_statx(&sb, &sx);
          rc = statx_copy_out(&sx, (void *)regs[4]);
-@@ -1581,7 +1588,7 @@ static long faccess_at_path(struct stat_path_ctx *ctx, int mode, int nofollow, i
+@@ -1581,7 +1596,7 @@ static long faccess_at_path(struct stat_path_ctx *ctx, int mode, int nofollow, i
      /* F1b 域判定（同 do_newfstatat）：命中走身份判定、域内失败直回、非域
       * 路径落 A 段的 norm/宿主 stat 语义。 */
      rc = stat_domain_probe(
@@ -368,7 +687,7 @@ index e88cda6a6e3cfc021da1cf71eeee038a685f8f64..7a88804749daa5a4fd0aa11d46cadc2e
          return faccess_identity_model(&sb, mode, use_effective, &perm);
      if (rc != 1)
 diff --git a/scripts/unit_test_proc_roster.sh b/scripts/unit_test_proc_roster.sh
-index 3eb91dabe01bd74932a85cbc3b9f2e2599ca2f04..de01827da00cd0bb68a82f1c87ef31632a157ec7 100755
+index 3eb91dabe01bd74932a85cbc3b9f2e2599ca2f04..3a0cf8c4f02546f83854370280d03ce04c4188f1 100755
 --- a/scripts/unit_test_proc_roster.sh
 +++ b/scripts/unit_test_proc_roster.sh
 @@ -37,7 +37,8 @@ set -eo pipefail
@@ -381,12 +700,13 @@ index 3eb91dabe01bd74932a85cbc3b9f2e2599ca2f04..de01827da00cd0bb68a82f1c87ef3163
  trap 'rm -rf "$TMP"' EXIT
 
  CFLAGS="-std=c11 -O2 -Wall -Wextra -Wconversion -Wsign-conversion -Werror"
-@@ -106,7 +107,8 @@ echo "== [3/4] 绿色驱动（父子/自视图/根过滤/满/陈旧/收尸/身
+@@ -106,7 +107,9 @@ echo "== [3/4] 绿色驱动（父子/自视图/根过滤/满/陈旧/收尸/身
  PROC_ROSTER_TMP_ROOT="$TMP" "$TMP/tests_proc_roster" | tee "$TMP/roster.log" \
      || fail "驱动有红（见上）"
  grep -q "unit_proc_roster: PASS " "$TMP/roster.log" || fail "驱动无 PASS 收尾行"
 -for label in ROSTER-STAT ROSTER-STATUS ROSTER-SELF ROSTER-ROOT ROSTER-FULL ROSTER-FULL-PRODUCT \
 +for label in ROSTER-STAT ROSTER-STATUS ROSTER-SELF ROSTER-ROOT ROSTER-PROC-DUP ROSTER-PROC-NS \
++    ROSTER-PROC-CHILDREN \
 +    ROSTER-FULL ROSTER-FULL-PRODUCT \
      ROSTER-STALE ROSTER-MARK-EXIT ROSTER-HOST-PARENT ROSTER-CRED-OFF \
      ROSTER-OTHER-STATM ROSTER-OTHER-COMM ROSTER-OTHER-DIR ROSTER-OTHER-DIRFD \

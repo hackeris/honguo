@@ -4,7 +4,7 @@ set -euo pipefail
 app=$(cd -- "$(dirname -- "$0")/.." && pwd -P)
 reference=${1:-$app/../.temp/sandbox}
 revision=62bf1aec2d58622ef53a5a16853484f864fe4465
-patch_file=$app/ports/sandbox/darling-proc-compat.patch
+patches=("$app/ports/sandbox/darling-proc-compat.patch" "$app/ports/sandbox/darling-socket-compat.patch")
 output=$app/.local/darling-sandbox
 mkdir -p "$output"
 staging=$(mktemp -d "$output/prepare.XXXXXX")
@@ -15,7 +15,7 @@ git -C "$reference" archive "$revision" LICENSE entry/src/main/cpp \
 (
     cd -- "$staging"
     GIT_CEILING_DIRECTORIES="$output" git apply --no-index \
-        --include='entry/src/main/cpp/*' "$patch_file"
+        --include='entry/src/main/cpp/*' "${patches[@]}"
 )
 
 cpp=$staging/entry/src/main/cpp
@@ -31,7 +31,7 @@ if source.count(engine_end) != 1:
 file.write_text(source[:source.index(engine_end) + len(engine_end)] + '\n')
 PY
 printf '%s\n' "$revision" > "$staging/revision"
-sha256sum "$patch_file" > "$staging/patch.sha256"
+sha256sum "${patches[@]}" > "$staging/patch.sha256"
 
 mkdir -p "$output/engine"
 cp -a "$staging/." "$output/engine/"
