@@ -81,4 +81,4 @@ export interface DarlingBootResult {
 }
 
 export const isDarlingBootEnabled: () => boolean;
-export const runDarlingBoot: (filesDir: string, requestId: string) => Promise<DarlingBootResult>;
+export const runDarlingBoot: (filesDir: string, requestId: string, trace: boolean) => Promise<DarlingBootResult>;

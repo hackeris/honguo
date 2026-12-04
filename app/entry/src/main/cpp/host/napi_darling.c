@@ -6,6 +6,7 @@
 #include <stdbool.h>
 
 #ifdef HONGUO_DARLING_SANDBOX
+#include <fcntl.h>
 #include <ftw.h>
 #include <limits.h>
 #include <stdatomic.h>
@@ -13,7 +14,9 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/stat.h>
+#include <unistd.h>
 
+#include "sandbox/dispatcher.h"
 #include "sandbox/guest_external_entry.h"
 #include "sandbox/rootfs_setup.h"
 #include "sandbox/vfs_normalize.h"
@@ -29,7 +32,15 @@ struct boot_work {
     int status;
     int cleanup;
     unsigned killed;
+    bool trace;
 };
+
+struct boot_trace {
+    FILE *file;
+    size_t remaining;
+};
+
+static const char trace_limit_message[] = "[trace limit reached]\n";
 
 static atomic_flag boot_in_progress = ATOMIC_FLAG_INIT;
 
@@ -86,6 +97,43 @@ static int prepare_rootfs(const char *files_dir, const char *rootfs)
     return result;
 }
 
+static int open_trace(const struct boot_work *job, struct boot_trace *trace)
+{
+    char path[PATH_MAX];
+    int length = snprintf(path, sizeof(path), "%s/darling-trace-%s.log", job->files_dir, job->request_id);
+    if (length < 0 || (size_t)length >= sizeof(path)) {
+        return -ENAMETOOLONG;
+    }
+    int fd = open(path, O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    if (fd < 0) {
+        return -errno;
+    }
+    trace->file = fdopen(fd, "w");
+    if (trace->file == NULL) {
+        int error = errno;
+        close(fd);
+        return -error;
+    }
+    trace->remaining = 8u * 1024u * 1024u - (sizeof(trace_limit_message) - 1u);
+    return 0;
+}
+
+static void write_trace(void *context, const char *line)
+{
+    struct boot_trace *trace = context;
+    size_t length = strlen(line) + 1;
+    if (trace->remaining == 0) {
+        return;
+    }
+    if (length < trace->remaining) {
+        trace->remaining -= length;
+        fprintf(trace->file, "%s\n", line);
+    } else {
+        trace->remaining = 0;
+        fputs(trace_limit_message, trace->file);
+    }
+}
+
 static int run_guest(struct boot_work *job)
 {
     job->stage = "sandbox-lease";
@@ -123,6 +171,15 @@ static int run_guest(struct boot_work *job)
     size_t request_size = strlen(job->request_id) + 1;
     memcpy(argv + sizeof(argv_prefix) - 1, job->request_id, request_size);
 
+    struct boot_trace trace = {0};
+    if (job->trace) {
+        job->stage = "trace-open";
+        status = open_trace(job, &trace);
+        if (status != 0) {
+            return status;
+        }
+    }
+
     const struct guest_external_opts options = {
         .guest_path = "/usr/bin/bash",
         .argv_bytes = argv,
@@ -132,11 +189,22 @@ static int run_guest(struct boot_work *job)
         .timeout_ms = 110000,
         .own_process_group = 1,
         .startup_mmap_diagnostics = 1,
+        .out_line = job->trace ? write_trace : NULL,
+        .out_ctx = &trace,
     };
     struct guest_external_handle handle;
     job->stage = "guest-start";
+    if (job->trace) {
+        sandbox_trace_set(1);
+    }
     status = guest_external_start(&options, &handle);
+    if (job->trace) {
+        sandbox_trace_set(0);
+    }
     if (status != 0) {
+        if (trace.file != NULL) {
+            fclose(trace.file);
+        }
         if (handle.start_failure_stage != NULL) {
             job->stage = handle.start_failure_stage;
         }
@@ -145,6 +213,9 @@ static int run_guest(struct boot_work *job)
 
     job->stage = "darling-boot";
     status = guest_external_wait(&options, &handle, &job->guest);
+    if (trace.file != NULL) {
+        fclose(trace.file);
+    }
     job->cleanup = (int)vfs_pts_runtime_quiesce(2000, &job->killed);
     if (status != 0) {
         return status;
@@ -251,15 +322,16 @@ static napi_value run_boot(napi_env env, napi_callback_info info)
         return NULL;
     }
 
-    napi_value args[2];
-    size_t count = 2;
-    if (napi_get_cb_info(env, info, &count, args, NULL, NULL) != napi_ok || count != 2 ||
+    napi_value args[3];
+    size_t count = 3;
+    if (napi_get_cb_info(env, info, &count, args, NULL, NULL) != napi_ok || count != 3 ||
         !get_string(env, args[0], job->files_dir, sizeof(job->files_dir)) ||
         !get_string(env, args[1], job->request_id, sizeof(job->request_id)) ||
+        napi_get_value_bool(env, args[2], &job->trace) != napi_ok ||
         strspn(job->request_id, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") !=
             strlen(job->request_id)) {
         free(job);
-        napi_throw_type_error(env, NULL, "Expected a files directory and request ID");
+        napi_throw_type_error(env, NULL, "Expected a files directory, request ID and trace flag");
         return NULL;
     }
 

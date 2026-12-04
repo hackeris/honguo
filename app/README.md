@@ -66,7 +66,8 @@ tools/run-debug-command.sh "$target" darling --cold
 [华为 aa 工具文档](https://developer.huawei.com/consumer/cn/doc/harmonyOS-guides/aa-tool/)
 
 `darling` 需要准备 Sandbox 引擎源码、重新构建调试 HAP，并向应用数据推入 ARM64
-客体镜像。 [Darling 真机复验](ports/darling/README.md#在-honguo-中运行)
+客体镜像。附加 `--trace` 可采集 Sandbox 分发日志，日志写入应用私有目录，
+单次请求最多 8 MiB。 [Darling 真机复验](ports/darling/README.md#在-honguo-中运行)
 
 ## 代码组织
 

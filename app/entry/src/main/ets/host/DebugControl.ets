@@ -12,6 +12,7 @@ interface DebugRequest {
   id: string;
   command: DebugCommand;
   launch: DebugLaunch;
+  trace: boolean;
 }
 
 export class DebugControl {
@@ -41,7 +42,12 @@ export class DebugControl {
       return;
     }
 
-    const request: DebugRequest = { id: id, command: rawCommand as DebugCommand, launch: launch };
+    const request: DebugRequest = {
+      id: id,
+      command: rawCommand as DebugCommand,
+      launch: launch,
+      trace: want.parameters?.honguoDarlingTrace === true
+    };
     if (this.pending !== undefined || this.running) {
       this.log(request, 'result', -16, 'busy', '');
       return;
@@ -106,7 +112,7 @@ export class DebugControl {
             this.log(request, 'result', -38, 'sandbox-engine-unavailable', '');
             break;
           }
-          const result = await fixture.runDarlingBoot(this.filesDir, request.id);
+          const result = await fixture.runDarlingBoot(this.filesDir, request.id, request.trace);
           this.log(request, 'result', result.status, result.stage,
             `exit=${result.exitCode} signal=${result.signal} cleanup=${result.cleanup} killed=${result.killed}` +
             ` output=${result.output}`);

@@ -1,13 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# -lt 2 || $# -gt 3 || (${3:-} != '' && ${3:-} != '--cold') ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory|darling> [--cold]\n' "$0" >&2
+if [[ $# -lt 2 || $# -gt 4 ]]; then
+    printf 'Usage: %s <hdc-target> <status|cli|memory|darling> [--cold] [--trace]\n' "$0" >&2
     exit 2
 fi
 target=$1
 command=$2
-cold=${3:-}
+shift 2
+cold=false
+trace=''
+for option in "$@"; do
+    case "$option" in
+        --cold) cold=true ;;
+        --trace) trace=' --pb honguoDarlingTrace true' ;;
+        *) printf 'Unknown option %s\n' "$option" >&2; exit 2 ;;
+    esac
+done
+if [[ -n "$trace" && "$command" != darling ]]; then
+    printf '%s\n' '--trace applies to the darling command' >&2
+    exit 2
+fi
 
 case "$command" in
     status|cli|memory|darling) ;;
@@ -18,12 +31,12 @@ hdc=${HDC:-${DEVECO_SDK_HOME:-/apps/harmony/sdk}/default/openharmony/toolchains/
 bundle=app.hackeris.honguo
 request="honguo-$(date +%s)-$$"
 
-if [[ "$cold" == --cold ]]; then
+if "$cold"; then
     timeout 8 "$hdc" -t "$target" shell "aa force-stop $bundle" >/dev/null
 fi
 
 launch=$(timeout 8 "$hdc" -t "$target" shell \
-    "aa start -a EntryAbility -b $bundle --ps honguoCommand $command --ps honguoRequestId $request")
+    "aa start -a EntryAbility -b $bundle --ps honguoCommand $command --ps honguoRequestId $request$trace")
 if [[ "$launch" != *'start ability successfully'* ]]; then
     printf '%s\n' "$launch" >&2
     exit 1
@@ -40,7 +53,7 @@ while ((SECONDS < deadline)); do
     result=$(awk '/ phase=result / { result = $0 } END { print result }' <<< "$request_log")
     if [[ -n "$result" ]]; then
         printf '%s\n' "$request_log"
-        if [[ "$cold" == --cold && "$result" != *' launch=cold '* ]]; then
+        if "$cold" && [[ "$result" != *' launch=cold '* ]]; then
             printf 'Expected a cold launch for %s\n' "$request" >&2
             exit 1
         fi
