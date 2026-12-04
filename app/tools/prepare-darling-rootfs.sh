@@ -1,13 +1,26 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 3 ]]; then
-    echo "Usage: $0 <ARM64 Debian rootfs directory> <Darling CI payload directory> <new-output-directory>" >&2
+if [[ $# != 3 && $# != 5 ]]; then
+    echo "Usage: $0 <ARM64 Debian rootfs directory> <Darling CI payload directory> <new-output-directory> [<ELF bin directory> <Darling Mach-O build directory>]" >&2
     exit 2
 fi
 
 debian=$(realpath -- "$1")
 payload=$(realpath -- "$2")
+if [[ $# == 5 ]]; then
+    elf=$(realpath -- "$4")
+    mach_build=$(realpath -- "$5")
+    dyld=$mach_build/src/external/dyld/dyld
+    kernel=$mach_build/src/external/xnu/darling/src/libsystem_kernel/libsystem_kernel.dylib
+    for binary in "$elf/darling" "$elf/darlingserver" "$elf/mldr" "$dyld" "$kernel"; do
+        if [[ ! -f $binary || ! -r $binary || ! -s $binary ]]; then
+            printf 'Missing or empty runtime binary: %s\n' "$binary" >&2
+            exit 1
+        fi
+    done
+fi
+
 mkdir -- "$3"
 output=$(realpath -- "$3")
 root=$output/rootfs
@@ -36,6 +49,17 @@ cp -L -- "$payload/host-libs/libxml2.so.16" "$libs/libxml2.so.16"
 
 cp -a -- "$payload/runtime" "$payload/fixtures" "$payload/run-arm64-boot.sh" "$root/opt/honguo/"
 mkdir "$root/opt/honguo/host-libs"
+if [[ $# == 5 ]]; then
+    bundle=$root/opt/honguo
+    runtime=$bundle/runtime/usr
+    guest=$runtime/libexec/darling
+    install -m 0755 -- "$elf/darling" "$elf/darlingserver" "$runtime/bin/"
+    install -m 0755 -- "$elf/mldr" "$guest/bin/mldr"
+    install -m 0755 -- "$elf/mldr" "$guest/usr/libexec/darling/mldr"
+    install -m 0755 -- "$dyld" "$guest/usr/lib/dyld"
+    install -m 0755 -- "$kernel" "$guest/usr/lib/system/libsystem_kernel.dylib"
+    install -m 0755 -- "$(dirname -- "$0")/../ports/darling/run-arm64-boot.sh" "$bundle/run-arm64-boot.sh"
+fi
 tar --format=ustar --hard-dereference --owner=0 --group=0 --numeric-owner --mode=u-s,g-s \
     -C "$root" -cf "$output/darling-rootfs-v1.tar" .
 sha256sum "$output/darling-rootfs-v1.tar" "$root/opt/honguo/fixtures/boot-main"
