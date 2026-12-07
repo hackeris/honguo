@@ -12,9 +12,10 @@
 | 协作式跨进程拷贝 | `e5d95e8` 的签名 HAP 在 API 26 Pad 连续通过两轮双进程探针，覆盖路径回填、Mach 消息结构往返、跨页读写、坏地址、部分写入和目标退出。 |
 | Darling 启动路径回复 | `e5d95e8` 的 `vchroot_path_inline` 补丁通过 Linux RPC 专项测试，覆盖五种路径与进程状态，原有 RPC 编号保持兼容。 [移植记录与复验](../ports/darling/README.md) |
 | 完整 Darling 命令行启动 | `a671e25` 收录的配套运行时在 API 26 Pad 三次以全新前缀冷启动 `boot-main`，均进入 `main`，收到预期参数，返回 `23` 并干净关闭。 [制品与真机验收](compatibility-validation.md#darling-命令行启动) |
+| 独立客体 Mach IPC 往返 | API 26 Pad 两轮通过服务注册、`mach_msg` 请求回包、移除后查找失败和服务重启。 [真机验收](compatibility-validation.md#独立客体-mach-ipc) |
 
-已完成的 Darling 命令行启动提供阶段 B 的真机基线。后续依次在这套运行时中验收
-独立客体 Mach IPC 和 AppKit 交互。内置样例继续提供装载、进程通信和显示三条回归路径。
+已完成的 Darling 命令行启动提供阶段 B 的真机基线。阶段 C 已验收独立客体的正常往返与
+服务重启。内置样例继续提供装载、进程通信和显示三条回归路径。
 
 ## 运行时选择
 
@@ -43,8 +44,8 @@
 
 1. 用 [Darling 构建与真机复验](../ports/darling/README.md) 维护阶段 B，调试 HAP 和 rootfs
    成对回归。阶段 A 的 Linux 对照可用于区分上游与 Sandbox 的行为差异。
-2. 阶段 C 用两个独立客体验证 Mach 端口与消息生命周期，包括错误路径和重启。当前
-   `boot-main` 已经过真实启动 IPC，专用样例继续覆盖启动完成后的进程间调用。
+2. 在已通过正常往返和服务重启的 `darling-ipc` 探针上，阶段 C 继续核对坏缓冲区、
+   部分写入和请求进行中服务端退出时的错误码与端口回收。
 3. 继续使用 Darling 上游。若阶段 C 实测需要大范围改动进程或信号语义，用 VibeDarling
    跑同一输入并比较补丁范围。两套都需要大范围改造时，再评估组件级复用。
 

@@ -33,6 +33,7 @@ struct boot_work {
     int cleanup;
     unsigned killed;
     bool trace;
+    bool ipc;
 };
 
 struct boot_trace {
@@ -164,12 +165,19 @@ static int run_guest(struct boot_work *job)
     }
 
     static const char argv_prefix[] = "/usr/bin/bash\0/opt/honguo/run-arm64-boot.sh\0/tmp/";
+    static const char ipc_arg[] = "ipc";
     static const char environment[] = "PATH=/usr/bin:/bin\0HOME=/home/user\0USER=user\0LOGNAME=user\0"
         "LC_ALL=C\0DSERVER_LOG_STDERR=1";
-    char argv[sizeof(argv_prefix) + sizeof(job->request_id)];
+    char argv[sizeof(argv_prefix) + sizeof(job->request_id) + sizeof(ipc_arg)];
     memcpy(argv, argv_prefix, sizeof(argv_prefix) - 1);
+    size_t argv_len = sizeof(argv_prefix) - 1;
     size_t request_size = strlen(job->request_id) + 1;
-    memcpy(argv + sizeof(argv_prefix) - 1, job->request_id, request_size);
+    memcpy(argv + argv_len, job->request_id, request_size);
+    argv_len += request_size;
+    if (job->ipc) {
+        memcpy(argv + argv_len, ipc_arg, sizeof(ipc_arg));
+        argv_len += sizeof(ipc_arg);
+    }
 
     struct boot_trace trace = {0};
     if (job->trace) {
@@ -183,7 +191,7 @@ static int run_guest(struct boot_work *job)
     const struct guest_external_opts options = {
         .guest_path = "/usr/bin/bash",
         .argv_bytes = argv,
-        .argv_len = sizeof(argv_prefix) - 1 + request_size,
+        .argv_len = argv_len,
         .envp_bytes = environment,
         .envp_len = sizeof(environment),
         .timeout_ms = 110000,
@@ -211,7 +219,7 @@ static int run_guest(struct boot_work *job)
         return status;
     }
 
-    job->stage = "darling-boot";
+    job->stage = job->ipc ? "darling-ipc" : "darling-boot";
     status = guest_external_wait(&options, &handle, &job->guest);
     if (trace.file != NULL) {
         fclose(trace.file);
@@ -313,7 +321,7 @@ static napi_value boot_available(napi_env env, napi_callback_info info)
     return napi_get_boolean(env, available, &value) == napi_ok ? value : NULL;
 }
 
-static napi_value run_boot(napi_env env, napi_callback_info info)
+static napi_value run_probe(napi_env env, napi_callback_info info, bool ipc)
 {
 #ifdef HONGUO_DARLING_SANDBOX
     struct boot_work *job = calloc(1, sizeof(*job));
@@ -321,6 +329,7 @@ static napi_value run_boot(napi_env env, napi_callback_info info)
         napi_throw_error(env, NULL, "Could not allocate Darling boot work");
         return NULL;
     }
+    job->ipc = ipc;
 
     napi_value args[3];
     size_t count = 3;
@@ -350,9 +359,20 @@ static napi_value run_boot(napi_env env, napi_callback_info info)
     napi_throw_error(env, NULL, "Could not schedule Darling boot");
 #else
     (void)info;
+    (void)ipc;
     napi_throw_error(env, NULL, "Darling boot requires a debug HAP with the Sandbox engine");
 #endif
     return NULL;
+}
+
+static napi_value run_boot(napi_env env, napi_callback_info info)
+{
+    return run_probe(env, info, false);
+}
+
+static napi_value run_ipc(napi_env env, napi_callback_info info)
+{
+    return run_probe(env, info, true);
 }
 
 napi_value register_darling_boot(napi_env env, napi_value exports)
@@ -360,6 +380,7 @@ napi_value register_darling_boot(napi_env env, napi_value exports)
     const napi_property_descriptor properties[] = {
         {.utf8name = "isDarlingBootEnabled", .method = boot_available, .attributes = napi_default},
         {.utf8name = "runDarlingBoot", .method = run_boot, .attributes = napi_default},
+        {.utf8name = "runDarlingIpc", .method = run_ipc, .attributes = napi_default},
     };
     return napi_define_properties(env, exports, sizeof(properties) / sizeof(properties[0]), properties) == napi_ok
         ? exports : NULL;

@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 set -euo pipefail
 
-if [[ $# != 3 ]]; then
-    echo "Usage: $0 <debs-arm64.zip> <libxml2-16_arm64.deb> <new-output-directory>" >&2
+if [[ $# != 3 && $# != 4 ]]; then
+    echo "Usage: $0 <debs-arm64.zip> <libxml2-16_arm64.deb> <new-output-directory> [Darling macOS SDK directory]" >&2
     exit 2
 fi
 
@@ -38,5 +38,15 @@ cp -L "$out/xml/usr/lib/aarch64-linux-gnu/libxml2.so.16" "$out/payload/host-libs
 "${CC_AARCH64:-aarch64-linux-gnu-gcc}" -O2 -Wall -Wextra -Werror \
     "$here/check-launcher-proc.c" -o "$out/payload/fixtures/check-launcher-proc"
 cp -- "$here/run-arm64-boot.sh" "$out/payload/"
+if [[ $# == 4 ]]; then
+    sdk=$(realpath -- "$4")
+    for fixture in mach-ipc-client mach-ipc-server; do
+        "${CLANG:-clang-18}" --target=arm64-apple-macos12 -isysroot "$sdk" -O2 -Wall -Wextra -Werror \
+            -c "$here/$fixture.c" -o "$out/$fixture.o"
+        "${LD64_LLD:-ld64.lld-18}" -arch arm64 -platform_version macos 12.0 12.0 \
+            -syslibroot "$out/payload/runtime/usr/libexec/darling" \
+            -e _main -o "$out/payload/fixtures/$fixture" "$out/$fixture.o" -lSystem
+    done
+fi
 tar -C "$out/payload" -czf "$out/darling-arm64-boot.tar.gz" .
 sha256sum "$out/darling-arm64-boot.tar.gz"

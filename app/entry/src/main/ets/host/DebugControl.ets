@@ -5,7 +5,7 @@ import fixture from 'libdarwin_fixture.so';
 
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
-type DebugCommand = 'status' | 'cli' | 'memory' | 'darling';
+type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc';
 type DebugLaunch = 'cold' | 'hot';
 
 interface DebugRequest {
@@ -36,7 +36,7 @@ export class DebugControl {
       return;
     }
     if (typeof rawCommand !== 'string' || (rawCommand !== 'status' && rawCommand !== 'cli' &&
-      rawCommand !== 'memory' && rawCommand !== 'darling')) {
+      rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc')) {
       hilog.warn(0x0, 'HonguoDebug',
         'id=%{public}s command=- launch=%{public}s phase=result status=-22 stage=unknown-command', id, launch);
       return;
@@ -107,12 +107,15 @@ export class DebugControl {
             `checks=${result.checks} server=${result.serverPid} target=${result.targetPid}`);
           break;
         }
-        case 'darling': {
+        case 'darling':
+        case 'darling-ipc': {
           if (!fixture.isDarlingBootEnabled()) {
             this.log(request, 'result', -38, 'sandbox-engine-unavailable', '');
             break;
           }
-          const result = await fixture.runDarlingBoot(this.filesDir, request.id, request.trace);
+          const result = request.command === 'darling-ipc' ?
+            await fixture.runDarlingIpc(this.filesDir, request.id, request.trace) :
+            await fixture.runDarlingBoot(this.filesDir, request.id, request.trace);
           this.log(request, 'result', result.status, result.stage,
             `exit=${result.exitCode} signal=${result.signal} cleanup=${result.cleanup} killed=${result.killed}` +
             ` output=${result.output}`);

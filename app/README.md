@@ -51,8 +51,9 @@ Darling 的启动补丁和本机复验命令见 [Darling 移植记录](ports/dar
 ## Ability 调试入口
 
 调试 HAP 接收 `honguoCommand` 和 `honguoRequestId` 两个 Want 参数。运行
-`status` 查询调试能力，`cli` 执行内置动态 CLI，`memory` 执行内存探针，`darling`
-在嵌入的 Sandbox 引擎内运行 Darling 启动探针。
+`status` 查询调试能力，`cli` 执行内置动态 CLI，`memory` 执行内存探针。
+`darling` 在嵌入的 Sandbox 引擎内运行 Darling 启动探针，`darling-ipc` 在同一
+Darling 前缀内验证两个 Mach-O 进程的端口查找、请求回包和服务重启。
 `memory` 使用上节说明的 Sandbox 源码准备步骤。每个请求在 `HonguoDebug` 日志中
 记录请求 ID、冷启动或热启动、执行阶段和结果码。
 
@@ -62,6 +63,7 @@ tools/run-debug-command.sh "$target" status --cold
 tools/run-debug-command.sh "$target" cli
 tools/run-debug-command.sh "$target" memory
 tools/run-debug-command.sh "$target" darling --cold
+tools/run-debug-command.sh "$target" darling-ipc
 ```
 
 脚本用 `hdc shell` 启动 Ability，等待相同请求 ID 的终态并按结果退出。
@@ -72,6 +74,9 @@ tools/run-debug-command.sh "$target" darling --cold
 `darling` 需要准备 Sandbox 引擎源码、重新构建调试 HAP，并向应用数据推入配套的
 ARM64 rootfs。附加 `--trace` 可采集 Sandbox 分发日志，日志写入应用私有目录，
 单次请求最多 8 MiB。 [Darling 真机复验](ports/darling/README.md#在-honguo-中运行)
+
+`darling-ipc` 使用额外构建了 Mach IPC 样例的 rootfs。
+[Mach IPC 构建与验收](ports/darling/README.md#mach-ipc-复验)
 
 ## 代码组织
 

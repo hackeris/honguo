@@ -60,5 +60,33 @@ arg2=<two words>
 `arm64-main/pad-installed.sC8mi2/`，配套制品与校验清单位于 `arm64-main/`。
 
 本次启动覆盖了 `libpthread` 初始化和 Darling 系统服务之间的真实 Mach IPC。
-后续独立的两客体端口往返、AppKit 触控交互及原版日常应用按各自的通过条件验收。
-[后续阶段](roadmap.md#阶段与验收)
+
+## 独立客体 Mach IPC
+
+2026-12-07 在 HarmonyOS `7.0.0.130`（API 26）ARM64 Pad 上，使用 `darling-ipc`
+连续运行两轮。每轮在新的 Darling 前缀启动客户端，由 `launchd` 启动独立的 Mach-O
+服务端。客户端通过 `bootstrap_look_up` 取得端口，用 `mach_msg` 发送 `41` 并收到
+`42`。移除服务后查找返回 `BOOTSTRAP_UNKNOWN_SERVICE`，重新注册后由新的服务端 PID
+再次回复 `42`。 [构建与复验](../ports/darling/README.md#mach-ipc-复验)
+
+| 请求 ID | 客户端 PID | 首次服务端 PID | 重启后服务端 PID |
+| --- | ---: | ---: | ---: |
+| `honguo-1796654909-3756470` | 20507 | 20513 | 20520 |
+| `honguo-1796654934-3757492` | 20904 | 20914 | 20921 |
+
+两轮 `ipc.exit=0`、`shutdown.exit=0`，前缀残留列表为空，Ability 报告
+`status=0 stage=darling-ipc exit=0 signal=0 cleanup=0 killed=0`。既有 `darling` 调试
+命令在同一设备上也回归通过，`boot-main` 返回 `23`。本次使用已启动的 Ability
+接收调试命令。该系统版本上，冷启动 Ability 时的 `status` 请求未产生调试结果。
+
+Debian 13 ARM64 系统虚拟机使用相同的 Mach-O 和 Darling 运行时完成了对照。客户端 PID
+为 755，两次服务端 PID 分别为 763 和 773。首次回包、端口注销、重新回包及关机清理均通过。
+
+| 制品 | SHA-256 |
+| --- | --- |
+| `honguo-ipc-debug.hap` | `7148732404f4ad1d4e20dcb82c99ff7243af94179d04b2109dc26263df3eee16` |
+| `darling-rootfs-v1.tar` | `cd402dbd171610eeb243e4a3f9587534b497fb155b28034b70efe7e52d9242f1` |
+
+本地原始材料位于 `.local/darling-ipc/`。Ability 日志为 `pad-final-one.log` 和
+`pad-final-two.log`，客体结果在 `pad-final-evidence-one/` 和
+`pad-final-evidence-two/`，Linux 对照在 `vm-accepted/serial.log`，rootfs 在 `fixture3/`。

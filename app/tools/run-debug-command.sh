@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 4 ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory|darling> [--cold] [--trace]\n' "$0" >&2
+    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc> [--cold] [--trace]\n' "$0" >&2
     exit 2
 fi
 target=$1
@@ -17,13 +17,13 @@ for option in "$@"; do
         *) printf 'Unknown option %s\n' "$option" >&2; exit 2 ;;
     esac
 done
-if [[ -n "$trace" && "$command" != darling ]]; then
-    printf '%s\n' '--trace applies to the darling command' >&2
+if [[ -n "$trace" && "$command" != darling && "$command" != darling-ipc ]]; then
+    printf '%s\n' '--trace applies to darling and darling-ipc' >&2
     exit 2
 fi
 
 case "$command" in
-    status|cli|memory|darling) ;;
+    status|cli|memory|darling|darling-ipc) ;;
     *) printf 'Unknown command %s\n' "$command" >&2; exit 2 ;;
 esac
 
@@ -43,7 +43,7 @@ if [[ "$launch" != *'start ability successfully'* ]]; then
 fi
 
 wait_seconds=20
-if [[ "$command" == darling ]]; then
+if [[ "$command" == darling || "$command" == darling-ipc ]]; then
     wait_seconds=150
 fi
 deadline=$((SECONDS + wait_seconds))

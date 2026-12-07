@@ -2,15 +2,17 @@
 set -eu
 
 bundle=$(CDPATH='' cd -- "$(dirname -- "$0")" && pwd -P)
-if [ "$#" -ne 1 ]; then
-    echo "Usage: $0 <new-results-directory>" >&2
-    exit 2
-fi
+mode=${2:-boot}
+case "$#:$mode" in
+    1:boot|2:ipc) ;;
+    *) echo "Usage: $0 <new-results-directory> [ipc]" >&2; exit 2 ;;
+esac
 mkdir -- "$1"
 results=$(CDPATH='' cd -- "$1" && pwd -P)
 
 runtime=$bundle/runtime/usr
-loader=$runtime/libexec/darling/bin/mldr
+darwin=$runtime/libexec/darling
+loader=$darwin/bin/mldr
 launcher=$runtime/bin/darling
 fixture=$bundle/fixtures/boot-main
 export LD_LIBRARY_PATH="$bundle/host-libs${LD_LIBRARY_PATH:+:$LD_LIBRARY_PATH}"
@@ -32,14 +34,22 @@ run() {
     id
     getconf GNU_LIBC_VERSION
     sha256sum "$launcher" "$runtime/bin/darlingserver" "$loader" \
-        "$runtime/libexec/darling/usr/lib/dyld" \
-        "$runtime/libexec/darling/usr/lib/libSystem.B.dylib" "$fixture"
+        "$darwin/usr/lib/dyld" "$darwin/usr/lib/libSystem.B.dylib" "$fixture"
+    if [ "$mode" = ipc ]; then
+        sha256sum "$bundle/fixtures/mach-ipc-client" "$bundle/fixtures/mach-ipc-server"
+    fi
 } >"$results/environment.log" 2>&1
 
 run mldr-missing-socket "$loader" "$fixture"
 run mldr-missing-image env "__mldr_sockpath=$results/unused.sock" "$loader" "$results/missing.macho"
 run launcher-proc "$bundle/fixtures/check-launcher-proc" "$runtime/bin/darlingserver"
-run launch "$launcher" exec "$fixture" honguo 'two words'
+if [ "$mode" = ipc ]; then
+    run ipc "$launcher" exec "$bundle/fixtures/mach-ipc-client" \
+        "/Volumes/SystemRoot$bundle/fixtures/mach-ipc-server" "/Volumes/SystemRoot$results/ipc-server.stderr"
+    cat "$results/ipc.stdout"
+else
+    run launch "$launcher" exec "$fixture" honguo 'two words'
+fi
 run shutdown "$launcher" shutdown
 
 # This run owns a fresh prefix. Darwin services are already stopped before
@@ -61,6 +71,18 @@ if [ -d "$DPREFIX" ]; then
     find "$DPREFIX" -maxdepth 1 \( -type s -o -name '.*.pid' \) -print >"$results/prefix-residuals.log"
 else
     : >"$results/prefix-residuals.log"
+fi
+
+if [ "$mode" = ipc ]; then
+    if [ "$(cat "$results/ipc.exit")" = 0 ] &&
+        grep -qx 'mach-ipc-roundtrip=pass' "$results/ipc.stdout" &&
+        [ "$(cat "$results/shutdown.exit")" = 0 ] &&
+        [ ! -s "$results/prefix-residuals.log" ]; then
+        echo 'darling-arm64-ipc=pass'
+        exit 0
+    fi
+    echo 'darling-arm64-ipc=fail'
+    exit 1
 fi
 
 if [ "$(cat "$results/launch.exit")" = 23 ] &&
