@@ -29,6 +29,21 @@ run() {
     printf '%s=%s\n' "$label" "$rc"
 }
 
+probe_passed() {
+    case "$mode" in
+        ipc)
+            [ "$(cat "$results/ipc.exit")" = 0 ] &&
+                grep -qx 'mach-ipc-roundtrip=pass' "$results/ipc.stdout"
+            ;;
+        boot)
+            [ "$(cat "$results/launch.exit")" = 23 ] &&
+                grep -qx 'honguo-darling-main argc=3' "$results/launch.stdout" &&
+                grep -qx 'arg1=<honguo>' "$results/launch.stdout" &&
+                grep -qx 'arg2=<two words>' "$results/launch.stdout"
+            ;;
+    esac
+}
+
 {
     uname -m
     id
@@ -51,10 +66,11 @@ else
     run launch "$launcher" exec "$fixture" honguo 'two words'
 fi
 run shutdown "$launcher" shutdown
+shutdown_exit=$(cat "$results/shutdown.exit")
 
 # This run owns a fresh prefix. Darwin services are already stopped before
 # removing the two files left by the launcher's shutdown path.
-if [ "$(cat "$results/shutdown.exit")" = 0 ] && [ -f "$DPREFIX/.init.pid" ]; then
+if [ "$shutdown_exit" = 0 ] && [ -f "$DPREFIX/.init.pid" ]; then
     server_pid=$(cat "$DPREFIX/.init.pid")
     case "$server_pid" in
         ''|0|1|*[!0-9]*) ;;
@@ -73,26 +89,11 @@ else
     : >"$results/prefix-residuals.log"
 fi
 
-if [ "$mode" = ipc ]; then
-    if [ "$(cat "$results/ipc.exit")" = 0 ] &&
-        grep -qx 'mach-ipc-roundtrip=pass' "$results/ipc.stdout" &&
-        [ "$(cat "$results/shutdown.exit")" = 0 ] &&
-        [ ! -s "$results/prefix-residuals.log" ]; then
-        echo 'darling-arm64-ipc=pass'
-        exit 0
-    fi
-    echo 'darling-arm64-ipc=fail'
-    exit 1
-fi
-
-if [ "$(cat "$results/launch.exit")" = 23 ] &&
-    grep -qx 'honguo-darling-main argc=3' "$results/launch.stdout" &&
-    grep -qx 'arg1=<honguo>' "$results/launch.stdout" &&
-    grep -qx 'arg2=<two words>' "$results/launch.stdout" &&
-    [ "$(cat "$results/shutdown.exit")" = 0 ] &&
+if probe_passed &&
+    [ "$shutdown_exit" = 0 ] &&
     [ ! -s "$results/prefix-residuals.log" ]; then
-    echo 'darling-arm64-boot=pass'
+    printf 'darling-arm64-%s=pass\n' "$mode"
     exit 0
 fi
-echo 'darling-arm64-boot=fail'
+printf 'darling-arm64-%s=fail\n' "$mode"
 exit 1

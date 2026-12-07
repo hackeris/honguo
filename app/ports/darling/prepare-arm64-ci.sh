@@ -30,22 +30,24 @@ chmod u-s "$out/payload/runtime/usr/bin/darling"
 dpkg-deb -x "$xml_deb" "$out/xml"
 cp -L "$out/xml/usr/lib/aarch64-linux-gnu/libxml2.so.16" "$out/payload/host-libs/"
 
-"${CLANG:-clang-18}" --target=arm64-apple-macos12 -nostdinc -O2 -c \
-    "$here/boot-main.c" -o "$out/boot-main.o"
-"${LD64_LLD:-ld64.lld-18}" -arch arm64 -platform_version macos 12.0 12.0 \
-    -syslibroot "$out/payload/runtime/usr/libexec/darling" \
-    -e _main -o "$out/payload/fixtures/boot-main" "$out/boot-main.o" -lSystem
+build_macho_fixture() {
+    local fixture=$1
+    shift
+    "${CLANG:-clang-18}" --target=arm64-apple-macos12 -O2 "$@" \
+        -c "$here/fixtures/$fixture.c" -o "$out/$fixture.o"
+    "${LD64_LLD:-ld64.lld-18}" -arch arm64 -platform_version macos 12.0 12.0 \
+        -syslibroot "$out/payload/runtime/usr/libexec/darling" \
+        -e _main -o "$out/payload/fixtures/$fixture" "$out/$fixture.o" -lSystem
+}
+
+build_macho_fixture boot-main -nostdinc
 "${CC_AARCH64:-aarch64-linux-gnu-gcc}" -O2 -Wall -Wextra -Werror \
-    "$here/check-launcher-proc.c" -o "$out/payload/fixtures/check-launcher-proc"
+    "$here/fixtures/check-launcher-proc.c" -o "$out/payload/fixtures/check-launcher-proc"
 cp -- "$here/run-arm64-boot.sh" "$out/payload/"
 if [[ $# == 4 ]]; then
     sdk=$(realpath -- "$4")
     for fixture in mach-ipc-client mach-ipc-server; do
-        "${CLANG:-clang-18}" --target=arm64-apple-macos12 -isysroot "$sdk" -O2 -Wall -Wextra -Werror \
-            -c "$here/$fixture.c" -o "$out/$fixture.o"
-        "${LD64_LLD:-ld64.lld-18}" -arch arm64 -platform_version macos 12.0 12.0 \
-            -syslibroot "$out/payload/runtime/usr/libexec/darling" \
-            -e _main -o "$out/payload/fixtures/$fixture" "$out/$fixture.o" -lSystem
+        build_macho_fixture "$fixture" -isysroot "$sdk" -Wall -Wextra -Werror
     done
 fi
 tar -C "$out/payload" -czf "$out/darling-arm64-boot.tar.gz" .

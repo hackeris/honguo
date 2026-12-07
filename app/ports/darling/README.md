@@ -5,6 +5,10 @@ Darling 的 `mldr` 装载 macOS `dyld`，由 `libSystem` 和 `darlingserver` 完
 初始化，`launchd` 启动服务后，launcher 经 `shellspawn` 运行 `boot-main`。
 [阶段验收与制品哈希](../../docs/compatibility-validation.md#darling-命令行启动)
 
+`fixtures/` 存放本项目的 Darling 验收样例，覆盖 CLI 启动、launcher 所需的 procfs
+语义和 Mach IPC。`arm64-bootstrap/` 构建 Linux 侧运行时。上游适配补丁由对应的
+构建步骤应用，生成的载荷和日志存放于仓库的 `.local/`。
+
 ## 固定来源与补丁顺序
 
 | 上游 | 固定提交 | 应用顺序 |
@@ -40,7 +44,7 @@ LLD 18、AArch64 GNU C 编译器、`dpkg-deb` 和 `unzip`。
 ### 准备 CI 基础载荷
 
 脚本校验 ARM64 `darling-core`、`darling-system`、`darling-cli` 所在 CI ZIP 和补充的
-`libxml2-16` 软件包，并从 [boot-main.c](boot-main.c) 构建动态 Mach-O。
+`libxml2-16` 软件包，并从 [boot-main.c](fixtures/boot-main.c) 构建动态 Mach-O。
 已有相同 ZIP 可直接复用，输入哈希由脚本检查。
 [Darling ARM64 CI 制品](https://github.com/darlinghq/darling/actions/runs/44890770706/artifacts/14702695239) ·
 [libxml2-16 软件包](https://ports.ubuntu.com/ubuntu-ports/pool/main/libx/libxml2/libxml2-16_2.15.2+dfsg-0.1_arm64.deb)
@@ -137,8 +141,8 @@ hdc -t "$target" file recv -b app.hackeris.honguo \
 
 构建 CI 基础载荷时，第四个参数传入固定 Darling 源码树中的
 `Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk`。该 SDK 的头文件由
-Darling 源码、子模块及其 CMake 配置生成。两份自有样例通过正常的 Mach API 编译并链接
-载荷的 libSystem。随后按上文的配套命令继续打包 rootfs。
+Darling 源码、子模块及其 CMake 配置生成。客户端和服务端用同一个 SDK 编译，并链接到
+载荷的 libSystem。 [客户端](fixtures/mach-ipc-client.c) · [服务端](fixtures/mach-ipc-server.c)
 
 ```bash
 sdk="$darling_src/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
@@ -146,12 +150,18 @@ sdk="$darling_src/Developer/Platforms/MacOSX.platform/Developer/SDKs/MacOSX.sdk"
     "$work/downloads/$xml" "$work/ci-ipc" "$sdk"
 app/tools/prepare-darling-rootfs.sh "$debian_root" "$work/ci-ipc/payload" \
     "$work/device-ipc" "$work/elf/bin" "$work/mach-build"
+```
+
+安装支持 `darling-ipc` 的调试 HAP 后，将 `device-ipc/darling-rootfs-v1.tar` 上传到
+应用的 `files/`。已解包过镜像的设备按上文的升级说明更新，再打开 Honguo。
+[真机部署](#在-honguo-中运行)
+
+```bash
 app/tools/run-debug-command.sh "$target" darling-ipc
 ```
 
-运行前将 `device-ipc/darling-rootfs-v1.tar` 和支持 `darling-ipc` 的调试 HAP 成套部署。
-在设备上打开 Honguo 后发送调试命令，每个请求都会创建新的 Darling 前缀。
-在 ARM64 Debian 对照环境也可直接用 `sh run-arm64-boot.sh <新结果目录> ipc`。
+在 ARM64 Debian 对照环境，可用 `sh run-arm64-boot.sh <新结果目录> ipc` 运行同一探针。
+启动和 IPC 探针共用 Darling 前缀的关闭和残留回收。
 每轮记录 `ipc.stdout`、`ipc.stderr`、`ipc.exit`、关闭结果和前缀残留。客户端查找
 `launchd` 注册的服务端口并发送 `41`，接收 `42` 和实际服务 PID。移除服务请求由
 `launchd` 异步完成，客户端等待端口解除注册后应报告
