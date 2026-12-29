@@ -239,7 +239,15 @@ bool desktopOptions(napi_env env, napi_value object, Request &request)
             strspn(request.traceGuest, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-,") != size)
             return false;
     }
-    return readLimits(env, object, request.limits, request.traceGuest[0] != 0);
+    napi_value lean;
+    if (napi_get_named_property(env, object, "leanServices", &lean) != napi_ok ||
+        napi_typeof(env, lean, &type) != napi_ok) return false;
+    if (type != napi_undefined) {
+        bool enabled = false;
+        if (napi_get_value_bool(env, lean, &enabled) != napi_ok) return false;
+        request.leanServices = enabled ? 1 : 0;
+    }
+    return readLimits(env, object, request.limits, type != napi_undefined || request.traceGuest[0] != 0);
 }
 
 // iDroid's kDumpSignal requests guest thread backtraces on its own log.

@@ -84,6 +84,15 @@ export class DebugControl {
       request.limits = { minFreeMiB: free, minAvailableMiB: available,
         maxPageTablesMiB: tables, maxPageTableGrowthMiB: growth };
     }
+    const services = want.parameters?.honguoServices;
+    if (services !== undefined) {
+      if (request.command !== 'macos-desktop' || (services !== 'standard' && services !== 'lean')) {
+        this.log(request, 'result', -22, 'services', '');
+        return;
+      }
+      if (!request.limits) request.limits = {};
+      request.limits.leanServices = services === 'lean';
+    }
     const traceGuest = want.parameters?.honguoTraceGuest;
     if (traceGuest !== undefined) {
       if (request.command !== 'macos-desktop' || typeof traceGuest !== 'string' || traceGuest.length > 127 ||
@@ -278,7 +287,7 @@ export class DebugControl {
             `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim().replace(/[\r\n]+/g, ' / ')}` +
             ` frames=${report.frames} firstVariedFrame=${report.firstVariedFrame} displayError=${report.displayError}` +
             ` installed=${mac.installed(this.filesDir)} peakRssKiB=${report.peakRssKiB} step=${report.phase} ` +
-            (desktop ? describeLimits(report) + ' ' : '') + `bytes=${report.bytes} files=${report.files} ${diagnostic}`);
+            (desktop ? describeLimits(report) + ' services=' + (request.limits?.leanServices ? 'lean' : 'standard') + ' ' : '') + `bytes=${report.bytes} files=${report.files} ${diagnostic}`);
           break;
         }
         case 'darling':

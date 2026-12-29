@@ -51,7 +51,7 @@ if(active)
             bash "${port}/build-installer.sh" "${ikernel_source}" "${fwprep}"
     DEPENDS "${active}" "${port}/build-installer.sh" "${port}/ohos/installer/adapter.go"
             "${port}/ohos/installer/links.go" "${port}/ohos/installer/tls_arm64.s"
-            "${port}/ohos/installer/guest.go" "${port}/guest.py" "${port}/guest.lock" ${guest_archive}
+            "${port}/ohos/installer/guest.go" "${port}/ohos/installer/services.go" "${port}/guest.py" "${port}/guest.lock" ${guest_archive}
             "${port}/macos.json" "${port}/upstream.lock" "${port}/patches/series" ${patches}
     VERBATIM)
   add_custom_target(build_fwprep DEPENDS "${fwprep}")

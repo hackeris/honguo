@@ -61,8 +61,18 @@ esac
         self.assertTrue(desktop.endswith(" --ps honguoTraceGuest WindowServer,loginwindow"))
         self.assertTrue(stacks.endswith(" --ps honguoGuestHostPid 12345"))
 
+    def test_services(self):
+        for services in ("lean", "standard"):
+            proc = self.invoke(["macos-desktop", "--services=" + services, "--trace-guest", "Finder"])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(self.log.read_text().splitlines()[-2].endswith(
+                " --ps honguoTraceGuest Finder --ps honguoServices " + services))
+
     def test_invalid_before_device_access(self):
-        bad = [["macos-stacks"], ["macos-stacks", "--guest-host-pid", "1"],
+        bad = [["macos-desktop", "--services"], ["macos-desktop", "--services", "unrecognized"],
+               ["macos-limits", "--services", "lean"], ["macos-metal", "--services", "standard"],
+               ["macos-desktop", "--services=lean", "--services=standard"],
+               ["macos-stacks"], ["macos-stacks", "--guest-host-pid", "1"],
                ["macos-stacks", "--guest-host-pid", "2", "--cold"],
                ["macos-desktop", "--trace-guest", "bad flag"], ["macos-desktop", "--trace-guest", "a,,b"],
                ["macos-limits"], ["macos-limits", "--cold", "--min-free-mib", "1"],

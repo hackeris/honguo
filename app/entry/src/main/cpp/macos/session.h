@@ -38,6 +38,7 @@ struct Request {
     uint32_t height;
     MemoryLimits limits{};
     char traceGuest[128]{};
+    int32_t leanServices = 0;
 };
 
 struct GraphicsRequest {

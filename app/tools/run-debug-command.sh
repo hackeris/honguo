@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop> [--cold] [--trace] [--trace-guest NAME[,NAME]] [--guest-host-pid N] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
+    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop> [--cold] [--trace] [--trace-guest NAME[,NAME]] [--services standard|lean] [--guest-host-pid N] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
     exit 2
 fi
 target=$1
@@ -13,13 +13,14 @@ trace=''
 limits=''
 stacks=''
 guesttrace=''
+services=''
 while (( $# )); do
     option=${1%%=*}
     value=''
     if [[ $1 == *=* ]]; then
         value=${1#*=}
         if [[ $option == --cold || $option == --trace ]]; then exit 2; fi
-    elif [[ ( $option == *-mib || $option == --guest-host-pid || $option == --trace-guest ) && $# -ge 2 ]]; then
+    elif [[ ( $option == *-mib || $option == --guest-host-pid || $option == --trace-guest || $option == --services ) && $# -ge 2 ]]; then
         shift
         value=$1
     fi
@@ -27,6 +28,12 @@ while (( $# )); do
     case "$option" in
         --cold) cold=true ;;
         --trace) trace=' --pb honguoDarlingTrace true' ;;
+        --services)
+            if [[ $command != macos-desktop || -n $services || ( $value != standard && $value != lean ) ]]; then
+                printf '%s\n' '--services requires standard or lean for macos-desktop' >&2
+                exit 2
+            fi
+            services=" --ps honguoServices $value" ;;
         --trace-guest)
             if [[ $command != macos-desktop || -n $guesttrace || ${#value} -gt 127 ||
                   ! $value =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]]; then
@@ -91,7 +98,7 @@ if "$cold"; then
 fi
 
 launch=$(timeout 8 "$hdc" -t "$target" shell \
-    "aa start -a EntryAbility -b $bundle --ps honguoCommand $command --ps honguoRequestId $request$trace$limits$stacks$guesttrace")
+    "aa start -a EntryAbility -b $bundle --ps honguoCommand $command --ps honguoRequestId $request$trace$limits$stacks$guesttrace$services")
 if [[ "$launch" != *'start ability successfully'* ]]; then
     printf '%s\n' "$launch" >&2
     exit 1

@@ -37,3 +37,4 @@ ohos-cache-data-usage.patch
 ohos-cache-pager.patch
 ohos-fileport-relay.patch
 ohos-session-ui.patch
+ohos-service-profile.patch

@@ -16,6 +16,8 @@ import (
 	"syscall"
 	"testing"
 	"testing/fstest"
+
+	"github.com/blacktop/go-plist"
 )
 
 func TestHonguoNativeIndex(t *testing.T) {
@@ -262,5 +264,77 @@ func TestGuestLinks(t *testing.T) {
 	}
 	if err := putLink("a\x00b", p); !errors.Is(err, syscall.EINVAL) {
 		t.Fatal("embedded NUL", err)
+	}
+}
+
+func TestHonguoServiceProfileRoundTrip(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"System/Library/xpc", "System/Library/LaunchDaemons", "System/Library/LaunchAgents", "usr/libexec"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(filepath.Join(root, "usr/libexec/job"), nil, 0755); err != nil {
+		t.Fatal(err)
+	}
+	jobs := map[string]any{}
+	selected := map[string]bool{}
+	for label, agent := range map[string]bool{
+		"com.apple.audio.coreaudiod": false, "com.apple.chronod": true,
+		"com.apple.WindowServer": false, "com.apple.securityd": false, "com.apple.Finder": true,
+		"com.apple.tccd": true, "com.apple.imklaunchagent": true,
+	} {
+		dir := "LaunchDaemons"
+		if agent {
+			dir = "LaunchAgents"
+		}
+		path := "/System/Library/" + dir + "/" + label + ".plist"
+		job := map[string]any{"Label": label, "Program": "/usr/libexec/job", "RunAtLoad": true}
+		jobs[path] = job
+		selected[path] = label == "com.apple.audio.coreaudiod" || label == "com.apple.chronod"
+		b, err := plist.Marshal(job, plist.XMLFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(root, path), b, 0444); err != nil {
+			t.Fatal(err)
+		}
+	}
+	raw, err := plist.Marshal(map[string]any{"LaunchDaemons": jobs}, plist.BinaryFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cache := filepath.Join(root, "System/Library/xpc/launchd.plist")
+	if err = os.WriteFile(cache, raw, 0444); err != nil {
+		t.Fatal(err)
+	}
+	version := macLaunchdPruneVersion
+	if err := withServiceProfile(true, func() error { return syscall.EIO }); err != syscall.EIO ||
+		macLaunchdPruneVersion != version || macDisabledDaemons["com.apple.audio.coreaudiod"] {
+		t.Fatal("service rules leaked after error")
+	}
+	for _, lean := range []bool{false, true, true, false} {
+		if err := withServiceProfile(lean, func() error { return refreshMacLaunchd(root) }); err != nil {
+			t.Fatal(err)
+		}
+		if b, err := os.ReadFile(cache + ".orig"); err != nil || !bytes.Equal(raw, b) {
+			t.Fatal("changed original job cache")
+		}
+		got, err := os.ReadFile(cache)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var doc map[string]any
+		if _, err = plist.Unmarshal(got, &doc); err != nil {
+			t.Fatal(err)
+		}
+		active := doc["LaunchDaemons"].(map[string]any)
+		for path, cut := range selected {
+			_, err := os.Stat(filepath.Join(root, path))
+			missing := lean && cut
+			if (err != nil && !os.IsNotExist(err)) || os.IsNotExist(err) != missing || (active[path] == nil) != missing {
+				t.Fatalf("profile lean=%t job=%s cache=%t file err=%v", lean, path, active[path] != nil, err)
+			}
+		}
 	}
 }

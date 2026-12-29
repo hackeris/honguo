@@ -307,7 +307,10 @@ func installDiagnostic(err error) string {
 }
 
 //export HonguoInstall
-func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int, width, height C.uint32_t) C.int {
+func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int, width, height C.uint32_t, lean C.int) C.int {
+	if lean != 0 && (lean != 1 || imageFD >= 0) {
+		return C.int(syscall.EINVAL)
+	}
 	if workers > 4 {
 		workers = 4
 	}
@@ -327,7 +330,9 @@ func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C
 	if !filepath.IsAbs(dir) {
 		return C.int(syscall.EINVAL)
 	}
-	if err := prepareMac(image, dir, control, uint32(width), uint32(height)); err != nil {
+	if err := withServiceProfile(lean == 1, func() error {
+		return prepareMac(image, dir, control, uint32(width), uint32(height))
+	}); err != nil {
 		if diagnostic != nil && capacity > 0 {
 			target := unsafe.Slice((*byte)(unsafe.Pointer(diagnostic)), int(capacity))
 			n := copy(target[:len(target)-1], installDiagnostic(err))

@@ -19,6 +19,7 @@ trap 'rm -rf -- "$work"' EXIT
 cp -R "$1/tools/fwprep" "$work/module"
 cp "$port/ohos/installer/adapter.go" "$work/module/honguo.go"
 cp "$port/ohos/installer/links.go" "$work/module/honguo_links.go"
+cp "$port/ohos/installer/services.go" "$work/module/honguo_services.go"
 cp "$port/ohos/installer/guest.go" "$work/module/honguo_guest.go"
 if [[ -e "$port/../../.generated/idroid/guest.zip" ]]; then
     python3 "$port/guest.py" --extract "$work/module/honguo-guest"

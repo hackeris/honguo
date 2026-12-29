@@ -1,0 +1,14 @@
+diff --git a/tools/fwprep/macos.go b/tools/fwprep/macos.go
+index 4c3c76dbb0681c4423b39ec6e6cb892a1e89d6ad..49f8b50133aee3e2b2eb86952db6d7ee169853e8 100644
+--- a/tools/fwprep/macos.go
++++ b/tools/fwprep/macos.go
+@@ -945,7 +945,8 @@ func macJobProgram(job map[string]any) string {
+ 	return ""
+ }
+
+-const macLaunchdPruneVersion = "mac-19\n"
++// A host may extend this stamp when it extends the offline job selection.
++var macLaunchdPruneVersion = "mac-19\n"
+
+ func hasMacAppCryptex(root string) bool {
+ 	_, err := os.Stat(filepath.Join(root, "System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/Info.plist"))
