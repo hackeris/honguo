@@ -172,7 +172,8 @@ tools/run-debug-command.sh "$target" macos-stop
 tools/run-debug-command.sh "$target" macos-desktop --services standard
 ```
 
-调试 Ability 接受 `--ps honguoServices lean` 或 `--ps honguoServices standard`。
+调试版安装 macOS 后，启动页可以打开“精简后台服务”。开关默认关闭，只影响从当前页面手动启动的桌面。
+它不影响系统自检、镜像安装或调试命令。调试 Ability 接受 `--ps honguoServices lean` 或 `--ps honguoServices standard`。
 未指定时使用 iDroid 标准配置。切换前先关闭桌面，等待会话结束。
 服务配置在启动 `launchd` 之前生效，不能通过 `macos-limits` 在运行中改变。
 

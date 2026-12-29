@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { picker } from '@kit.CoreFileKit';
-import mac, { SessionReport } from 'libhonguo.so';
+import mac, { DesktopOptions, SessionReport } from 'libhonguo.so';
 import { DEBUG_CONTROL_ENABLED } from '../host/DebugControl';
 import { failureText, installMac, installPhase, isActive, MacOperation } from '../host/MacSession';
 import { Diagnostics } from './Diagnostics';
@@ -20,6 +20,7 @@ struct Index {
   @State private picking: boolean = false;
   @State private error: string = '';
   @State private diagnostics: boolean = false;
+  @State private leanServices: boolean = false;
   private timer: number = -1;
   private filesDir: string = '';
 
@@ -81,7 +82,10 @@ struct Index {
   private run(mode: MacOperation): void {
     this.error = '';
     const panel = DesktopWindow.size();
-    const id = mac.start(this.filesDir, mode, panel.width, panel.height);
+    const options: DesktopOptions = { leanServices: this.leanServices };
+    const id = DEBUG_CONTROL_ENABLED && mode === MacOperation.Desktop ?
+      mac.start(this.filesDir, mode, panel.width, panel.height, options) :
+      mac.start(this.filesDir, mode, panel.width, panel.height);
     if (id < 0) this.error = failureText(id);
     else this.refresh();
   }
@@ -150,6 +154,21 @@ struct Index {
   }
 
   @Builder
+  private DesktopProfile() {
+    Row({ space: 14 }) {
+      Column({ space: 4 }) {
+        Text('精简后台服务').fontColor(INK).fontSize(17).fontWeight(FontWeight.Medium)
+        Text(this.leanServices ? '适合本地桌面测试。部分音频、定位和系统下载服务将关闭。' :
+          '使用标准服务。安装软件或测试系统设置时建议保持关闭。')
+          .fontSize(14).lineHeight(21).fontColor(SECONDARY)
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      Toggle({ type: ToggleType.Switch, isOn: this.leanServices })
+        .id('macos-lean-services').selectedColor(PINE).accessibilityText('精简后台服务')
+        .onChange((value: boolean) => { this.leanServices = value; })
+    }.width('100%')
+  }
+
+  @Builder
   private SystemCard() {
     Column() {
       Column({ space: 8 }) {
@@ -182,6 +201,9 @@ struct Index {
             .backgroundColor(PINE).fontColor(Color.White)
             .enabled(!this.picking).onClick(() => this.selectImage())
         } else {
+          if (DEBUG_CONTROL_ENABLED) {
+            this.DesktopProfile()
+          }
           Button('启动 macOS 桌面').id('start-macos').height(48).width('100%')
             .fontSize(17).backgroundColor(PINE)
             .onClick(() => this.run(MacOperation.Desktop))
