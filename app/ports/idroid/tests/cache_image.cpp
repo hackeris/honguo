@@ -76,6 +76,16 @@ static void testAccess()
 
 int main()
 {
+    namespace data = honguo::cache_data;
+    constexpr size_t page = data::page;
+    Mapping outOfOrder[] = {{8 * page, 2 * page, PROT_READ}, {page, 5 * page, PROT_READ}};
+    assert(data::begin(outOfOrder, 2));
+    assert(!data::find(0) && !data::find(7 * page) && !data::find(10 * page));
+    assert(data::find(9 * page)->start == 0 && data::find(9 * page)->block == 0);
+    assert(data::find(page)->start == 2 && data::find(page)->block == 1);
+    data::reset();
+    outOfOrder[0].addr = 5 * page;
+    assert(!data::begin(outOfOrder, 2) && !data::seen && !data::find(page));
     testAccess();
     constexpr size_t size = 4 * 1024 * 1024 + 16384;
     const int rw = PROT_READ | PROT_WRITE;

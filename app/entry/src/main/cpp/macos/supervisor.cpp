@@ -1,7 +1,6 @@
 #include "session.h"
 #include "fixtures/ikernel_root.h"
 #include "pressure.h"
-#include "cache_trim.h"
 #include "ohos/cache_history.h"
 
 #include <algorithm>
@@ -293,7 +292,6 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     if (int error = output.openPipe()) return error;
     if (int error = log.openPipe()) return error;
     pressure::Monitor monitor{request.limits};
-    CacheTrim trim;
     if (request.mode == Mode::Desktop) {
         if (!request.limits.valid()) return EINVAL;
         report.memory.limits = monitor.limits;
@@ -366,7 +364,6 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         if (!error && request.mode == Mode::Desktop && Clock::now() >= nextSample) {
             const auto now = Clock::now();
             error = desktopMemory(monitor, report, &log, now >= nextTrace);
-            if (!error && cache_text::history) trim.tick(dir, cache_text::history->copies.load(), now);
             if (now >= nextTrace) nextTrace = now + std::chrono::seconds(1);
             nextSample = now + std::chrono::milliseconds(50);
         }

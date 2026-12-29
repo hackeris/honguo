@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "cache_gate.h"
 #include "code_pages.h"
 #include "cache_history.h"
 #include <algorithm>
@@ -22,7 +23,7 @@ namespace honguo::cache_text {
 
 enum State : uint8_t { Absent, Cold, Live };
 inline State pages[extent / page]{};
-inline std::atomic_flag gate = ATOMIC_FLAG_INIT;
+inline cache::Gate gate;
 
 // Hold only validated TPIDRRO_EL0 sites from the cache index. Keep the
 // fault path independent of the vector and its allocator. The loader
@@ -68,11 +69,8 @@ inline bool translateThreadReads(uintptr_t start, void *copy)
 
 // The fault path takes no allocator, libc++ or guest VM locks. The fork
 // hooks also take this gate, so the child always sees a completed move.
-inline void lock()
-{
-    while (gate.test_and_set(std::memory_order_acquire)) asm volatile("yield");
-}
-inline void unlock() { gate.clear(std::memory_order_release); }
+inline void lock() { gate.lock(); }
+inline void unlock() { gate.unlock(); }
 
 struct Guard {
     Guard() { lock(); }
@@ -176,10 +174,7 @@ inline void warm()
     if (prior >= maxPages) return;
     unsigned budget = maxPages - prior;
     if (budget > 96) budget = 96;
-    for (size_t slot = 0; slot < extent / page / 64 && budget; ++slot) {
-        auto &record = history->requested[slot];
-        if (!record.load(order)) continue;
-        auto pending = record.exchange(0, order);
+    history->requested.drain([&](size_t slot, uint64_t &pending) {
         while (pending && budget) {
             const unsigned first = __builtin_ctzll(pending);
             const size_t index = slot * 64 + first;
@@ -191,12 +186,12 @@ inline void warm()
                 pending &= pending - 1;
                 ++count;
             }
-            if (!materialize(index, count)) return;
+            if (!materialize(index, count)) return false;
             history->warmed.fetch_add(count, order);
             budget -= count;
         }
-        if (pending) record.fetch_or(pending, order);
-    }
+        return budget != 0;
+    });
 }
 
 inline bool fault(int code, uintptr_t pc, uintptr_t address)

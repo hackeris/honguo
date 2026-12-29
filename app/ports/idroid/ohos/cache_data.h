@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "cache_gate.h"
 #include "cache_pager.h"
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <csignal>
@@ -39,9 +41,9 @@ inline Region regions[256]{};
 inline int count = 0;
 enum Status : uint8_t { Off, Cold, Live };
 inline Status state[limit]{};
-inline std::atomic_flag gate = ATOMIC_FLAG_INIT;
-inline void lock() { while (gate.test_and_set(std::memory_order_acquire)) asm volatile("yield"); }
-inline void unlock() { gate.clear(std::memory_order_release); }
+inline cache::Gate gate;
+inline void lock() { gate.lock(); }
+inline void unlock() { gate.unlock(); }
 struct Guard {
     Guard() { lock(); }
     ~Guard() { unlock(); }
@@ -68,6 +70,11 @@ template<class Mapping> bool begin(const Mapping *maps, int n)
         first += m.size / page;
         block += (m.size / page + group - 1) / group;
     }
+    // Keep the original page and block offsets even if subcaches arrived
+    // out of order. The fault handler only needs a binary search by VA.
+    std::sort(regions, regions + n, [](const Region &a, const Region &b) { return a.base < b.base; });
+    for (int i = 1; i < n; ++i)
+        if (regions[i].base - regions[i - 1].base < regions[i - 1].length) return false;
     void *p = mmap(nullptr, sizeof(Seen), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) return false;
     seen = new (p) Seen{};
@@ -77,9 +84,15 @@ template<class Mapping> bool begin(const Mapping *maps, int n)
 
 inline Region *find(uintptr_t address)
 {
-    for (int i = 0; i < count; ++i)
-        if (address - regions[i].base < regions[i].length) return &regions[i];
-    return nullptr;
+    int lo = 0, hi = count;
+    while (lo < hi) {
+        const int mid = lo + (hi - lo) / 2;
+        if (address < regions[mid].base) hi = mid;
+        else lo = mid + 1;
+    }
+    if (!lo) return nullptr;
+    auto *r = &regions[lo - 1];
+    return address - r->base < r->length ? r : nullptr;
 }
 
 // A new exec discards every process-private protection and dirty page.
@@ -99,7 +112,8 @@ inline void account(const Region &r, size_t index, bool change)
 {
     constexpr auto order = std::memory_order_relaxed;
     const uint64_t mask = UINT64_C(1) << (index & 63);
-    if (!(seen->bits[index / 64].fetch_or(mask, order) & mask)) {
+    auto &word = seen->bits[index / 64];
+    if (!(word.load(order) & mask) && !(word.fetch_or(mask, order) & mask)) {
         seen->pages[(r.protection & PROT_WRITE) != 0].fetch_add(1, order);
         if (change) seen->changes.fetch_add(1, order);
     }
@@ -136,7 +150,8 @@ inline void forget(uintptr_t base, size_t length)
     const auto end = length > UINTPTR_MAX - base ? UINTPTR_MAX : base + length;
     for (int i = 0; i < count; ++i) {
         const auto &r = regions[i];
-        if (base >= r.base + r.length || end <= r.base) continue;
+        if (end <= r.base) break;
+        if (base >= r.base + r.length) continue;
         const auto lo = base <= r.base ? 0 : (base - r.base) / page;
         const auto hi = end >= r.base + r.length ? r.length / page : (end - r.base + page - 1) / page;
         Guard guard;

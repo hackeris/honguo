@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "cache_pending.h"
 #include "cache_rebase.h"
 #include <atomic>
 #include <climits>
@@ -20,7 +21,6 @@ constexpr size_t block = page * group;
 constexpr size_t limit = (1u << 30) / page;
 constexpr size_t maxRanges = 256;
 constexpr size_t slots = limit / group + maxRanges;
-constexpr size_t words = slots / 64;
 static_assert(slots % 64 == 0);
 
 // All requests are block numbers. No task can supply a pointer, an offset
@@ -28,7 +28,7 @@ static_assert(slots % 64 == 0);
 enum Result : uint32_t { Empty, Ready, Failed };
 struct Queue {
     std::atomic<uint32_t> bell{}, result[slots]{};
-    std::atomic<uint64_t> pending[words]{};
+    cache::Pending<slots> pending;
     std::atomic<unsigned> published{}, failed{};
 };
 static_assert(sizeof(std::atomic<uint32_t>) == 4 && std::atomic<uint32_t>::is_always_lock_free);
@@ -50,8 +50,7 @@ inline bool request(size_t index)
     auto &result = client->result[index];
     auto value = result.load(std::memory_order_acquire);
     if (value != Empty) return value == Ready;
-    const auto bit = UINT64_C(1) << (index % 64);
-    client->pending[index / 64].fetch_or(bit, std::memory_order_release);
+    client->pending.post(index);
     client->bell.fetch_add(1, std::memory_order_release);
     wake(client->bell, 1);
     // The session owner can exit before a descendant. A dead producer
@@ -180,9 +179,7 @@ struct Producer {
         for (;;) {
             const auto seq = q.bell.load(std::memory_order_acquire);
             if (self.stopping.load(std::memory_order_acquire)) break;
-            for (size_t w = 0; w < words; ++w) {
-                if (!q.pending[w].load(std::memory_order_acquire)) continue;
-                auto bits = q.pending[w].exchange(0, std::memory_order_acquire);
+            q.pending.drain([&](size_t w, uint64_t &bits) {
                 while (bits) {
                     const size_t index = w * 64 + __builtin_ctzll(bits);
                     bits &= bits - 1;
@@ -194,7 +191,8 @@ struct Producer {
                     q.result[index].store(done, std::memory_order_release);
                     wake(q.result[index], INT_MAX);
                 }
-            }
+                return true;
+            });
             syscall(SYS_futex, &q.bell, FUTEX_WAIT, seq, nullptr, nullptr, 0);
         }
         return nullptr;

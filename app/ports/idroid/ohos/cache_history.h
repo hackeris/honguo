@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "cache_pending.h"
 #include <atomic>
 #include <cstdint>
 #include <new>
@@ -22,7 +23,7 @@ constexpr unsigned shareAfter = 3;
 // instructions or change the protections of the parent's mappings.
 struct History {
     std::atomic<uint8_t> hits[extent / page]{};
-    std::atomic<uint64_t> requested[extent / page / 64]{};
+    cache::Pending<extent / page> requested;
     std::atomic<unsigned> copies{}, repeats{}, warmed{}, forks{};
 
     void touch(size_t index)
@@ -32,8 +33,7 @@ struct History {
         if (hits[index].load(order) < shareAfter) {
             const unsigned previous = hits[index].fetch_add(1, order);
             if (!previous) return;
-            if (previous + 1 == shareAfter)
-                requested[index / 64].fetch_or(UINT64_C(1) << (index % 64), order);
+            if (previous + 1 == shareAfter) requested.post(index);
         }
         repeats.fetch_add(1, order);
     }
