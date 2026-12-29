@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "cache_pager.h"
 #include <atomic>
 #include <cerrno>
 #include <csignal>
@@ -14,14 +15,21 @@ namespace honguo::cache_data {
 // Keep guest data permissions independent of executable cache pages.
 // The shared bitmap records first access only, while protections and
 // mapping lifetimes are per-process. All offsets use Darwin's 16 KiB pages.
-constexpr size_t page = 16384;
-constexpr size_t limit = (1u << 30) / page;
-constexpr size_t group = 4;
+using cache_pager::page;
+using cache_pager::limit;
+using cache_pager::group;
 struct Region {
     uintptr_t base, length;
-    size_t start;
+    size_t start, block;
     int protection, current;
 };
+struct Retry {
+    pid_t tid;
+    uintptr_t pc, address;
+    unsigned generation;
+};
+inline unsigned generation{};
+inline Retry retries[256]{};
 struct Seen {
     std::atomic<unsigned> faults{}, changes{}, pages[2]{};
     std::atomic<uint64_t> bits[limit / 64]{};
@@ -50,14 +58,15 @@ inline void reset()
 template<class Mapping> bool begin(const Mapping *maps, int n)
 {
     if (seen || n < 1 || n > 256) return false;
-    size_t first = 0;
+    size_t first = 0, block = 0;
     for (int i = 0; i < n; ++i) {
         const auto &m = maps[i];
         if (!m.size || m.size > UINTPTR_MAX - m.addr || (m.addr | m.size) % page ||
             (m.init_prot != PROT_READ && m.init_prot != (PROT_READ | PROT_WRITE)) ||
             m.size / page > limit - first) return false;
-        regions[i] = {m.addr, m.size, first, static_cast<int>(m.init_prot), static_cast<int>(m.init_prot)};
+        regions[i] = {m.addr, m.size, first, block, static_cast<int>(m.init_prot), static_cast<int>(m.init_prot)};
         first += m.size / page;
+        block += (m.size / page + group - 1) / group;
     }
     void *p = mmap(nullptr, sizeof(Seen), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
     if (p == MAP_FAILED) return false;
@@ -74,14 +83,16 @@ inline Region *find(uintptr_t address)
 }
 
 // A new exec discards every process-private protection and dirty page.
-inline void track(uintptr_t base, size_t length, int protection)
+inline bool track(uintptr_t base, size_t length, int protection, bool inaccessible = false)
 {
     auto *r = find(base);
-    if (!r || r->base != base || r->length != length || r->protection != protection) return;
+    if (!r || r->base != base || r->length != length || r->protection != protection) return false;
     r->current = protection;
     memset(state + r->start, Off, length / page);
-    if (mprotect(reinterpret_cast<void *>(base), length, PROT_NONE)) return;
+    if (!inaccessible && mprotect(reinterpret_cast<void *>(base), length, PROT_NONE)) return false;
     memset(state + r->start, Cold, length / page);
+    ++generation;
+    return true;
 }
 
 inline void account(const Region &r, size_t index, bool change)
@@ -113,6 +124,7 @@ inline bool protect(uintptr_t base, size_t length, int prot)
         if (mprotect(reinterpret_cast<void *>(base + first * page), (j - first) * page, prot)) return false;
     }
     r->current = prot;
+    ++generation;
     return true;
 }
 
@@ -132,7 +144,12 @@ inline void forget(uintptr_t base, size_t length)
             if (state[r.start + j] != Cold) { ++j; continue; }
             const size_t first = j++;
             while (j < hi && state[r.start + j] == Cold) ++j;
-            mprotect(reinterpret_cast<void *>(r.base + first * page), (j - first) * page, r.current);
+            // Never expose an unfilled template hole, even on a failed
+            // remap. A malformed fixup is fatal to the requesting task.
+            for (size_t k = first / group; k <= (j - 1) / group; ++k)
+                if (!cache_pager::request(r.block + k)) _exit(126);
+            if (mprotect(reinterpret_cast<void *>(r.base + first * page), (j - first) * page, r.current))
+                _exit(126);
         }
         for (size_t j = lo; j < hi; ++j) {
             auto &s = state[r.start + j];
@@ -151,7 +168,19 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address, uint32_t esr)
     Guard guard;
     if ((esr & (1u << 6)) && !(r->current & PROT_WRITE)) return false;
     auto &s = state[r->start + offset];
-    if (s != Cold) return s == Live && esr;
+    if (s == Off) return false;
+    if (s == Live) {
+        // A simultaneous fault may have been resolved by another thread.
+        // Retry it once, including on kernels which supply no ESR. Never
+        // loop on a real fault in an already populated mapping.
+        const auto tid = static_cast<pid_t>(syscall(SYS_gettid));
+        auto &last = retries[static_cast<unsigned>(tid) % 256];
+        if (last.tid == tid && last.pc == pc && last.address == address && last.generation == generation)
+            return false;
+        last = {tid, pc, address, generation};
+        return true;
+    }
+    if (!cache_pager::request(r->block + offset / group)) return false;
     size_t lo = offset, hi = offset + 1;
     while (lo % group && state[r->start + lo - 1] == Cold) --lo;
     while (hi % group && hi < r->length / page && state[r->start + hi] == Cold) ++hi;
@@ -161,6 +190,7 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address, uint32_t esr)
         account(*r, r->start + j, false);
     }
     seen->faults.fetch_add(1, std::memory_order_relaxed);
+    ++generation;
     return true;
 }
 

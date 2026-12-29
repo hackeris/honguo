@@ -10,9 +10,7 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
-#ifdef HONGUO_DEBUG_FAULTS
 #include "cache_data.h"
-#endif
 
 namespace honguo::cache_image {
 
@@ -21,18 +19,84 @@ namespace honguo::cache_image {
 // live relocations to storage or reuse them in another session.
 inline bool enabled = false;
 inline std::atomic<int> descriptor{-1};
+inline cache_pager::Producer *collecting = nullptr;
+inline bool attempted = false;
+inline pid_t producerPid = -1;
 
 inline void reset()
 {
-#ifdef HONGUO_DEBUG_FAULTS
     cache_data::reset();
-#endif
+    if (cache_pager::client && producerPid != getpid())
+        munmap(cache_pager::client, sizeof(cache_pager::Queue));
+    cache_pager::client = nullptr;
     const int old = descriptor.exchange(-1);
     if (old >= 0) close(old);
 }
 
 inline bool owns(int fd) { return fd >= 0 && descriptor.load() == fd; }
 inline bool ready() { return descriptor.load() >= 0; }
+
+// Collect only the first session's unmodified, file-backed data mappings.
+// Exec after a guest changes the cache layout uses the regular loader.
+inline int stage(int fd, void *at, size_t length, uint64_t offset, int prot,
+                 uint64_t base, uint64_t extent)
+{
+    if (enabled && !attempted && !collecting) collecting = new (std::nothrow) cache_pager::Producer;
+    if (collecting) return collecting->collect(fd, at, length, offset, prot, base, extent);
+    return cache::rebase(fd, at, length, offset, prot, base, extent);
+}
+
+template<class Mapping> int start(cache_pager::Producer &worker, const Mapping *maps, int count,
+                                  int firstPrivate, cache_pager::Producer::Start spawn)
+{
+    if (worker.unavailable) return worker.unavailable;
+    if (ready() || count < 1 || unsigned(count) != worker.count) return EINVAL;
+    uint64_t end = 0;
+    for (int i = 0; i < count; ++i) {
+        const auto &m = maps[i];
+        const auto &r = worker.ranges[i];
+        if (m.addr != r.address || m.size != r.length || int(m.init_prot) != r.protection ||
+            m.addr > INT64_MAX || m.size > INT64_MAX - m.addr) return EINVAL;
+        for (int j = 0; j < i; ++j)
+            if (m.addr < maps[j].addr + maps[j].size && maps[j].addr < m.addr + m.size) return EINVAL;
+        if (end < m.addr + m.size) end = m.addr + m.size;
+    }
+    int temp = static_cast<int>(syscall(SYS_memfd_create, "honguo-data", MFD_CLOEXEC | MFD_ALLOW_SEALING));
+    if (temp < 0) return errno;
+    const int fd = fcntl(temp, F_DUPFD_CLOEXEC, firstPrivate);
+    int error = fd < 0 ? errno : 0;
+    close(temp);
+    if (error) return error;
+    if (ftruncate(fd, static_cast<off_t>(end))) error = errno;
+    if (!error && !cache_data::begin(maps, count)) error = ENOMEM;
+    if (!error) error = worker.start(fd, spawn);
+    if (error) {
+        cache_data::reset();
+        close(fd);
+        return error;
+    }
+    producerPid = getpid();
+    cache_pager::client = worker.queue;
+    descriptor.store(fd);
+    return 0;
+}
+
+// On unsupported hosts complete every deferred relocation before entering
+// the normal sealed-image path. Guest mappings are still the original files.
+template<class Mapping> int finish(const Mapping *maps, int count, int firstPrivate,
+                                   cache_pager::Producer::Start spawn, int &reason)
+{
+    attempted = true;
+    auto *worker = collecting;
+    collecting = nullptr;
+    reason = 0;
+    if (!worker) return 0;
+    reason = start(*worker, maps, count, firstPrivate, spawn);
+    if (!reason) return 0;
+    const int result = worker->fallback();
+    delete worker;
+    return result;
+}
 
 inline int save(int fd, const void *bytes, uint64_t length, off_t offset)
 {
@@ -84,6 +148,7 @@ inline int transfer(int fd, uint64_t addr, uint64_t length, int protection)
 // translation table or new fields in upstream WrMap are needed.
 template<class Mapping> int prepare(const Mapping *maps, int count, int firstPrivate)
 {
+    if (cache_pager::client && ready()) return 0;
     if (count <= 0 || ready()) return EINVAL;
     uint64_t end = 0;
     for (int i = 0; i < count; ++i) {
@@ -110,9 +175,6 @@ template<class Mapping> int prepare(const Mapping *maps, int count, int firstPri
         else descriptor.store(fd);
     }
     close(temp);
-#ifdef HONGUO_DEBUG_FAULTS
-    if (!error && enabled) cache_data::begin(maps, count);
-#endif
     return error;
 }
 
@@ -122,11 +184,13 @@ inline void *restore(uint64_t addr, size_t length, int protection)
         errno = EINVAL;
         return MAP_FAILED;
     }
-    void *mapped = mmap(reinterpret_cast<void *>(addr), length, protection, MAP_PRIVATE | MAP_FIXED,
+    const bool deferred = cache_pager::client != nullptr;
+    void *mapped = mmap(reinterpret_cast<void *>(addr), length, deferred ? PROT_NONE : protection, MAP_PRIVATE | MAP_FIXED,
                          descriptor.load(), static_cast<off_t>(addr));
-#ifdef HONGUO_DEBUG_FAULTS
-    if (mapped != MAP_FAILED) cache_data::track(addr, length, protection);
-#endif
+    if (mapped != MAP_FAILED && deferred && !cache_data::track(addr, length, protection, true)) {
+        errno = EINVAL;
+        return MAP_FAILED;
+    }
     return mapped;
 }
 
