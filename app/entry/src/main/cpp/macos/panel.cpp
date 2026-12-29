@@ -2,10 +2,12 @@
 #include "panel.h"
 #include "panel_window.h"
 #include "panel_socket.h"
+#include "panel_wake.h"
 #include <atomic>
 #include <charconv>
-#include <chrono>
+#include <functional>
 #include <mutex>
+#include <optional>
 #include <thread>
 
 namespace honguo::panel {
@@ -23,7 +25,16 @@ std::mutex channel;
 int socketFd = -1;
 HeldKeys held;
 
-void receive(int fd)
+struct Worker {
+    // Owned for the entire thread lifetime. Guard allocation, destruction
+    // and notifications from the surface callback with channel.
+    std::optional<PanelWake> wake;
+    std::thread thread;
+    ~Worker() { stop(); }
+};
+Worker worker;
+
+void receive(int fd, const PanelWake &wake)
 {
     Decoder decoder;
     Window window;
@@ -54,10 +65,10 @@ void receive(int fd)
                 decoder.dirty = false;
             }
         }
-        pollfd wait{fd, POLLIN, 0};
-        const int ready = poll(&wait, 1, decoder.dirty && id ? 16 : 48);
-        if (!ready || (ready < 0 && errno == EINTR)) continue;
-        if (ready < 0 || !(wait.revents & POLLIN)) break;
+        const bool retry = id && decoder.dirty && decoder.frames;
+        const auto event = wake.wait(fd, retry ? 16 : -1);
+        if (!running.load() || event == PanelWake::Event::Closed) break;
+        if (event != PanelWake::Event::Input) continue;
         const int rc = readPanel(fd, decoder);
         if (rc) {
             if (rc != -EPIPE) lastError.store(rc);
@@ -66,7 +77,7 @@ void receive(int fd)
     }
 }
 
-void listenPanel(std::string path)
+void listenPanel(std::string path, const PanelWake &wake)
 {
     while (running.load()) {
         int fd = connectPanel(path);
@@ -81,23 +92,19 @@ void listenPanel(std::string path)
                 firstVariedFrame.store(0);
                 lastError.store(0);
             }
-            receive(fd);
+            receive(fd, wake);
             std::lock_guard guard(channel);
             socketFd = -1;
             close(fd);
         } else if (fd != -ENOENT && fd != -ECONNREFUSED && fd != -EAGAIN) {
             lastError.store(fd);
         }
-        for (int i = 0; i < 5 && running.load(); ++i)
-            std::this_thread::sleep_for(std::chrono::milliseconds(32));
+        const int step = wake.available() ? 160 : 32;
+        for (int elapsed = 0; elapsed < 160 && running.load(); elapsed += step) {
+            if (wake.wait(-1, step) != PanelWake::Event::Timeout) break;
+        }
     }
 }
-
-struct Worker {
-    std::thread thread;
-    ~Worker() { stop(); }
-};
-Worker worker;
 
 napi_value result(napi_env env, int code)
 {
@@ -114,14 +121,20 @@ void start(const std::string &path)
     lastError.store(0);
     presented.store(0);
     firstVariedFrame.store(0);
+    std::lock_guard guard(channel);
+    worker.wake.emplace();
     running.store(true);
-    worker.thread = std::thread(listenPanel, path);
+    worker.thread = std::thread(listenPanel, path, std::cref(*worker.wake));
 }
 
 void stop()
 {
     running.store(false);
-    if (worker.thread.joinable()) worker.thread.join();
+    if (!worker.thread.joinable()) return;
+    worker.wake->notify();
+    worker.thread.join();
+    std::lock_guard guard(channel);
+    worker.wake.reset();
 }
 
 void status(napi_env env, napi_value target)
@@ -157,6 +170,8 @@ napi_value surface(napi_env env, napi_callback_info info)
     if (attached) surfaceId.store(id);
     else if (!surfaceId.compare_exchange_strong(id, 0)) return result(env, 0);
     revision.fetch_add(1);
+    std::lock_guard guard(channel);
+    if (worker.wake) worker.wake->notify();
     return result(env, 0);
 }
 

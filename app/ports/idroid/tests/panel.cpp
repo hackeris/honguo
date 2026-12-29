@@ -1,15 +1,47 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "panel_socket.h"
+#include "panel_wake.h"
 #include "panel_reader.h"
 #include <cassert>
 #include <cstdio>
 #include <limits>
+#include <thread>
 
 using namespace honguo::panel;
 using namespace idroid::hostlink;
 
 static_assert(tag("IDTC") == magic_of("IDTC") && tag("IDFB") == magic_of("IDFB"));
 static_assert(sizeof(Packet) == record_size(tag("IDPT")) && sizeof(Packet) == record_size(tag("IDKY")));
+
+static void checkWake()
+{
+    using Event = PanelWake::Event;
+    PanelWake wake;
+    assert(wake.available());
+    assert(wake.wait(-1, 0) == Event::Timeout);
+    for (int i = 0; i < 64; ++i) wake.notify();
+    assert(wake.wait(-1, 0) == Event::Change);
+    assert(wake.wait(-1, 0) == Event::Timeout);
+
+    int fd[2];
+    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, fd));
+    assert(write(fd[0], "x", 1) == 1);
+    wake.notify();
+    assert(wake.wait(fd[1], 0) == Event::Input);
+    char value;
+    assert(read(fd[1], &value, 1) == 1 && value == 'x');
+    assert(wake.wait(fd[1], 0) == Event::Timeout);
+    for (int socket : {-1, fd[1]}) {
+        std::thread worker([&] { assert(wake.wait(socket, 3000) == Event::Change); });
+        wake.notify();
+        worker.join();
+    }
+    close(fd[0]);
+    assert(wake.wait(fd[1], 0) == Event::Input);
+    assert(read(fd[1], &value, 1) == 0);
+    close(fd[1]);
+    assert(wake.wait(fd[1], 0) == Event::Closed);
+}
 
 static void checkReceive()
 {
@@ -87,6 +119,7 @@ static void checkReuse()
 
 int main()
 {
+    checkWake();
     checkReceive();
     checkReuse();
     const uint32_t inputStream[] = {
