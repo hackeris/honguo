@@ -9,14 +9,18 @@
 
 namespace honguo::cache_text {
 
+inline bool sameSource(int fd, dev_t device, ino_t inode, uint64_t offset, size_t length)
+{
+    struct stat st{};
+    return !fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_dev == device && st.st_ino == inode &&
+        st.st_size >= 0 && offset <= uint64_t(st.st_size) && length <= uint64_t(st.st_size) - offset;
+}
+
 inline int openSource(const char *path, dev_t device, ino_t inode, uint64_t offset, size_t length)
 {
     const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
     if (fd < 0) return -1;
-    struct stat st{};
-    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_dev == device && st.st_ino == inode &&
-        st.st_size >= 0 && offset <= uint64_t(st.st_size) && length <= uint64_t(st.st_size) - offset)
-        return fd;
+    if (sameSource(fd, device, inode, offset, length)) return fd;
     close(fd);
     return -1;
 }

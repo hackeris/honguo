@@ -26,12 +26,14 @@ public:
 };
 inline Startup startup;
 
-// Called only while single-threaded, with a clean, reusable cache.
+// While the guest is running only inherited, pinned sources may be used.
+// All callers hold the cache gate and verify the cache is clean.
 // The parent's reads can leave a sparse page table in the child even
 // after MADV_DONTNEED. Remap only verified immutable file-backed runs,
 // keeping translated text, loader patches and guest changes intact.
 inline int refreshCold(const char *path, dev_t device, ino_t inode, uint64_t offset,
-                       uintptr_t start, size_t length, bool random, size_t minimum = minColdRun)
+                       uintptr_t start, size_t length, bool random, size_t minimum = minColdRun,
+                       int pinned = -1)
 {
     if (!eligible(start, length) || offset % page) return 0;
     const auto first = (start - base) / page;
@@ -46,18 +48,23 @@ inline int refreshCold(const char *path, dev_t device, ino_t inode, uint64_t off
         const size_t bytes = (i - lo) * page;
         if (bytes < minimum) continue;
         if (fd < 0) {
-            fd = openSource(path, device, inode, offset, length);
-            if (fd < 0) return 0; // the existing view may still be valid after unlink
+            if (pinned >= 0) {
+                if (!sameSource(pinned, device, inode, offset, length)) return 0;
+                fd = pinned;
+            } else {
+                fd = openSource(path, device, inode, offset, length);
+                if (fd < 0) return 0; // the existing view may still be valid after unlink
+            }
         }
         if (mmap(at, bytes, PROT_READ, MAP_PRIVATE | MAP_FIXED,
                  fd, static_cast<off_t>(offset + (lo - first) * page)) == MAP_FAILED) {
             int error = errno;
-            close(fd);
+            if (pinned < 0) close(fd);
             return error;
         }
         if (random) (void)madvise(at, bytes, MADV_RANDOM);
     }
-    if (fd >= 0) close(fd);
+    if (pinned < 0 && fd >= 0) close(fd);
     return 0;
 }
 

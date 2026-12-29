@@ -1,5 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ohos/cache_exec.h"
+#include "ohos/cache_pins.h"
+#include "ohos/cache_late.h"
+#include <thread>
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -151,6 +154,79 @@ static void checkLargeRun()
     reset();
 }
 
+static void checkLater()
+{
+    Later trigger;
+    constexpr uint64_t target = Later::delay + 32;
+    trigger.arm(41, 32);
+    assert(!trigger.claim(41, target - 1));
+    assert(!trigger.claim(42, target));
+    assert(!trigger.claim(41, target)); // A fork discarded its copy of the deadline.
+    trigger.arm(41, 32);
+    assert(trigger.claim(41, target));
+    assert(!trigger.claim(41, target));
+    trigger.arm(61, 0);
+    trigger.reset();
+    assert(!trigger.claim(61, target));
+
+    trigger.arm(41, 32);
+    std::atomic<unsigned> winners{0};
+    std::thread work[12];
+    for (auto &thread : work) thread = std::thread([&] {
+        if (trigger.claim(41, target)) ++winners;
+    });
+    for (auto &thread : work) thread.join();
+    assert(winners == 1);
+    assert(!trigger.claim(41, 31 + Later::finalDelay));
+    assert(trigger.claim(41, 32 + Later::finalDelay) == 2);
+    assert(!trigger.claim(41, 32 + Later::finalDelay));
+    trigger.arm(41, 0);
+    assert(trigger.claim(41, Later::finalDelay) == 1);
+    assert(!trigger.claim(41, Later::finalDelay * 2));
+
+    constexpr auto size = minColdRun;
+    auto &files = honguo::cache_pins::files;
+    char path[] = "/tmp/honguo-pinned-XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0 && !ftruncate(fd, size));
+    assert(files.keep(fd, 32) < 0); // No writable aliases.
+    const uint8_t value = 94;
+    for (size_t i = 0; i < size; i += page)
+        assert(pwrite(fd, &value, 1, i) == 1);
+    struct stat st{};
+    assert(!fstat(fd, &st));
+    close(fd);
+    fd = open(path, O_RDONLY | O_CLOEXEC);
+    assert(fd >= 0 && !unlink(path));
+    int pinned = files.keep(fd, 32);
+    assert(files.any() && pinned >= 32 && files.owns(pinned) && !files.owns(fd) && !files.owns(-1));
+    close(fd);
+    auto *memory = static_cast<const volatile uint8_t *>(mmap(reinterpret_cast<void *>(base), size,
+        PROT_READ, MAP_PRIVATE | MAP_FIXED_NOREPLACE, pinned, 0));
+    assert(memory != MAP_FAILED && track(base, size));
+    std::atomic<int> reads{0};
+    std::atomic<bool> running{true};
+    std::thread reader([&] {
+        while (running.load()) {
+            for (size_t i = 0; i < size; i += page) assert(memory[i] == value);
+            ++reads;
+        }
+    });
+    while (!reads.load()) sched_yield();
+    for (int pass = 0; pass < 15; ++pass) {
+        Guard guard;
+        assert(!refreshCold(path, st.st_dev, st.st_ino, 0, base, size, true, minColdRun, pinned));
+    }
+    running.store(false);
+    reader.join();
+    assert(fcntl(pinned, F_GETFD) == FD_CLOEXEC);
+    files.reset();
+    assert(!files.any() && !files.owns(pinned));
+    assert(fcntl(pinned, F_GETFD) == -1 && errno == EBADF);
+    reset();
+    assert(!munmap(reinterpret_cast<void *>(base), size));
+}
+
 static void checkRuns()
 {
     constexpr auto begin = base + 60 * page;
@@ -191,6 +267,7 @@ int main()
     checkExec();
     checkLargeRun();
     checkLinkEdit();
+    checkLater();
     assert(!eligible(base - page, page) && !eligible(base + extent, page));
     assert(!eligible(base, UINT64_MAX) && !eligible(base + 1, page));
     assert(!track(base, page - 1) && !track(base, 0));

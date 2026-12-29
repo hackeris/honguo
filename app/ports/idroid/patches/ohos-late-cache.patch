@@ -1,0 +1,237 @@
+diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
+index 0c428122a668c34dd941e6c703d487defe793b3e..3ac59a7ae7a325900fdfea62469a2a2d1e7877a2 100644
+--- a/kernel/bsd.cpp
++++ b/kernel/bsd.cpp
+@@ -8,6 +8,8 @@
+ #include <linux/fs.h>
+ #include "ohos/code_pages.h"
+ #include "ohos/runtime_fd.h"
++#include "ohos/cache_pins.h"
++#include "ohos/cache_late.h"
+ #include "ohos/cache_data.h"
+ #endif
+ #include <linux/futex.h>
+@@ -3266,7 +3268,7 @@ void reset_fd_slots_after_fork() {
+
+ int close_guest_slot(int fd) {
+ #ifdef __OHOS__
+-  if (honguo::runtime_fd::remember(fd)) { errno = EBADF; return -1; }
++  if (honguo::cache_pins::files.owns(fd) || honguo::runtime_fd::remember(fd)) { errno = EBADF; return -1; }
+ #endif
+   if (gpu::is_host_file(fd)) { errno = EBADF; return -1; }
+   Hold guard(fd_slot(fd));
+@@ -3279,7 +3281,8 @@ int close_guest_slot(int fd) {
+
+ int replace_guest_slot(int from, int to, int flags) {
+ #ifdef __OHOS__
+-  if (honguo::runtime_fd::remember(from) || honguo::runtime_fd::remember(to)) { errno = EBADF; return -1; }
++  if (honguo::cache_pins::files.owns(from) || honguo::cache_pins::files.owns(to) ||
++      honguo::runtime_fd::remember(from) || honguo::runtime_fd::remember(to)) { errno = EBADF; return -1; }
+ #endif
+   if (gpu::is_host_file(from) || gpu::is_host_file(to)) { errno = EBADF; return -1; }
+   Hold guard(fd_slot(to));
+@@ -3309,6 +3312,9 @@ int replace_guest_slot(int from, int to, int flags) {
+ }
+
+ int replace_matching_slot(int source, int target, dev_t old_dev, ino_t old_ino) {
++#ifdef __OHOS__
++  if (honguo::cache_pins::files.owns(source) || honguo::cache_pins::files.owns(target)) { errno = EBADF; return -1; }
++#endif
+   if (target < 0 || gpu::is_host_file(target)) { errno = EBADF; return -1; }
+   Hold guard(fd_slot(target));
+   Hold hold(g_pipe_exec_lock);
+@@ -4052,8 +4058,13 @@ __attribute__((noinline)) static Sys readv_watcher(uint64_t watcher, int fd, con
+
+ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+ #ifdef __OHOS__
++  if ((n == B_workq_kernreturn || n == B_kevent_id || n == B_kevent_qos || n == B_kevent64 || n == B_kevent) &&
++      honguo::cache_text::later.due())
++    loader::after_guest_launch();
+   honguo::runtime_fd::finishTransition();
+-  if (honguo::runtime_fd::owns(static_cast<int>(a[0])) && takes_fd(n)) return Sys::fail(d::EBADF_);
++  if ((honguo::runtime_fd::owns(static_cast<int>(a[0])) ||
++       (static_cast<int>(a[0]) >= fileport::kPrivate && honguo::cache_pins::files.owns(static_cast<int>(a[0])))) &&
++      takes_fd(n)) return Sys::fail(d::EBADF_);
+ #endif
+   if (static_cast<int>(a[0]) >= fileport::kPrivate && takes_fd(n) &&
+       (is_open_receiver(a[0]) || gpu::is_host_file(static_cast<int>(a[0]))))
+diff --git a/kernel/fileport.cpp b/kernel/fileport.cpp
+index 504ff3a5fe16ae22f810d64b86e05e5ac47acc11..50333d7be4028aec72f303c1d3fa76d62e440ffa 100644
+--- a/kernel/fileport.cpp
++++ b/kernel/fileport.cpp
+@@ -3,6 +3,7 @@
+ #include "fileport.h"
+ #ifdef __OHOS__
+ #include "ohos/cache_image.h"
++#include "ohos/cache_pins.h"
+ #include "ohos/runtime_fd.h"
+ #include "ohos/terminal.h"
+ #endif
+@@ -314,7 +315,7 @@ bool is_endpoint(int fd) {
+ #endif
+   if (fd < kPrivate) return false;
+ #ifdef __OHOS__
+-  if (honguo::terminal::reserved(fd)) return true;
++  if (honguo::cache_pins::files.owns(fd) || honguo::terminal::reserved(fd)) return true;
+ #endif
+   if (fd == client || fd == server || fd == added) return true;
+   for (unsigned i = 0; i < nshared; ++i)
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index 5704e9563dda3373931eac8578e04fc7410ca7ad..db09f249ed280523189a8b1cb03da87f39182d6d 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -11,6 +11,8 @@
+ #include "ohos/cache_read.h"
+ #include "ohos/footprint.h"
+ #include "ohos/cache_exec.h"
++#include "ohos/cache_pins.h"
++#include "ohos/cache_late.h"
+ #include "ohos/launch_clock.h"
+ #include "mac_allocator.h"
+ #include "fileport.h"
+@@ -93,6 +95,7 @@ struct ExecSource {
+ #ifdef __OHOS__
+   dev_t device;
+   ino_t inode;
++  int pinned = -1;
+ #endif
+ };
+ ExecSource g_exec_sources[kMaxExecMaps];
+@@ -397,8 +400,9 @@ void map_cache_file(const char* host_path, bool first) {
+     if (honguo::cache_image::enabled && cm.init_prot == 1 && !(cm.max_prot & 6))
+       honguo::cache_read::prepare(fd, r, cm.size, cm.file_off);
+     if (honguo::cache_image::enabled && cm.init_prot == 1 && cm.max_prot == 1 &&
+-        honguo::cache_text::eligible(cm.addr, cm.size))
+-      honguo::cache_read::linkEdit.remember(host_path, cache_st, cm.addr, cm.size, cm.file_off);
++        honguo::cache_text::eligible(cm.addr, cm.size) &&
++        honguo::cache_read::linkEdit.remember(host_path, cache_st, cm.addr, cm.size, cm.file_off))
++      honguo::cache_read::linkEdit.pinned = honguo::cache_pins::files.keep(fd, fileport::kPrivate);
+     if ((cm.max_prot & 2) && identity::mac()) {
+       if (int e = honguo::cache_image::stage(fd, r, cm.size, cm.file_off, to_host_prot(cm.init_prot),
+                                              g_cache.base, g_cache.size))
+@@ -415,6 +419,9 @@ void map_cache_file(const char* host_path, bool first) {
+ #ifdef __OHOS__
+       src.device = cache_st.st_dev;
+       src.inode = cache_st.st_ino;
++      src.pinned = honguo::cache_image::enabled && cm.init_prot == 5 && !(cm.max_prot & 2) &&
++                           cm.size >= honguo::cache_text::minColdRun
++                       ? honguo::cache_pins::files.keep(fd, fileport::kPrivate) : -1;
+ #endif
+       g_exec_maps[g_nexec_maps++] = {cm.addr, cm.addr + cm.size};
+     }
+@@ -1316,6 +1323,7 @@ const char* shared_cache_dir() {
+
+ void map_shared_cache(const char* guest_dir) {
+ #ifdef __OHOS__
++  honguo::cache_pins::files.reset();
+   honguo::cache_text::reset();
+   honguo::cache_image::reset();
+   honguo::traceFootprint("entry");
+@@ -1545,26 +1553,29 @@ bool is_pacga_branch(uint64_t site, uint32_t insn) {
+ }
+
+ #ifdef __OHOS__
+-static void refresh_cache_text(bool at_startup) {
++static void refresh_cache_text(bool at_startup, bool live = false) {
+   namespace text = honguo::cache_text;
+   if (!at_startup && text::publishedSinceRefresh < text::minNewPages) return;
+ #ifdef HONGUO_DEBUG_FAULTS
+-  const bool trace = log_on(Log::kFrames);
++  // pageTablesKiB opens /proc/self/status. Avoid even transient new
++  // descriptors in a live guest, including in diagnostic builds.
++  const bool trace = !live && log_on(Log::kFrames);
+   const int before = trace ? honguo::pageTablesKiB() : -1;
+   const auto then = trace ? honguo::monotonicUs() : 0;
+ #endif
+   for (int i = 0; i < g_nexec_maps; ++i) {
+     const auto& src = g_exec_sources[i];
+     const auto r = g_exec_maps[i];
++    if (live && src.pinned < 0) continue;
+     if (int e = text::refreshCold(src.host_path.c_str(), src.device, src.inode, src.file_off,
+-                                  r.lo, r.hi - r.lo, honguo::cache_image::enabled))
++                                  r.lo, r.hi - r.lo, honguo::cache_image::enabled, text::minColdRun, src.pinned))
+       fatal("refreshing immutable cache pages: %s", strerror(e));
+   }
+ #ifdef HONGUO_DEBUG_FAULTS
+   const int middle = trace ? honguo::pageTablesKiB() : -1;
+ #endif
+   if (at_startup) {
+-    if (int e = honguo::cache_read::linkEdit.refresh())
++    if (int e = honguo::cache_read::linkEdit.refresh(live))
+       fatal("refreshing immutable linkedit pages: %s", strerror(e));
+   }
+ #ifdef HONGUO_DEBUG_FAULTS
+@@ -1578,12 +1589,35 @@ static void refresh_cache_text(bool at_startup) {
+ void after_cache_initialization() {
+   if (!honguo::cache_text::startup.claim(::gettid()) || !g_cache_ready || !lone_guest_thread()) return;
+   honguo::cache_text::Guard guard;
+-  if (!vm::ro_cache_dirty()) refresh_cache_text(true);
++  if (!vm::ro_cache_dirty()) {
++    refresh_cache_text(true);
++    if (honguo::cache_pins::files.any())
++      honguo::cache_text::later.arm(::getpid(), honguo::monotonicUs());
++  }
++}
++
++void after_guest_launch() {
++  // No new file descriptors here. The gate serializes with instruction
++  // fetch, fork and every guest change to a read-only cache mapping.
++  const int saved = errno;
++#ifdef HONGUO_DEBUG_FAULTS
++  const auto then = honguo::monotonicUs();
++#endif
++  {
++    honguo::cache_text::Guard guard;
++    if (!g_cache_ready || vm::ro_cache_dirty()) return;
++    refresh_cache_text(true, true);
++  }
++#ifdef HONGUO_DEBUG_FAULTS
++  ILOG(kFrames, "host-refresh host=%d startup=2 us=%llu", ::getpid(), honguo::monotonicUs() - then);
++#endif
++  errno = saved;
+ }
+ #endif
+
+ void reset_and_map_shared_cache(const char* guest_dir) {
+ #ifdef __OHOS__
++  honguo::cache_text::later.reset();
+   honguo::cache_text::startup.arm(honguo::cache_text::history ? ::gettid() : 0);
+ #endif
+   // One thread now: a lock another thread held at fork is no one's.
+diff --git a/kernel/loader.h b/kernel/loader.h
+index 452430f1970a2fc4e7befb193d598df9de017fc4..e19672a16a40b7a9123ef7e35eb0eb59cbb9ef4f 100644
+--- a/kernel/loader.h
++++ b/kernel/loader.h
+@@ -45,6 +45,7 @@ void map_shared_cache(const char* guest_dir);
+ void reset_and_map_shared_cache(const char* guest_dir);
+ #ifdef __OHOS__
+ void after_cache_initialization();
++void after_guest_launch();
+ #endif
+ // A PACGA in the shared cache's code that trapped (a host without FEAT_PAuth, which
+ // ikernel then emulates): rewrites it to a branch into a stub that computes the same code
+diff --git a/kernel/mach.cpp b/kernel/mach.cpp
+index 47f5b25f639ea31028031445a45c2e4d5f4ab9fd..d9a2e0e26b21eaa35c8f854e424f305959f8ad85 100644
+--- a/kernel/mach.cpp
++++ b/kernel/mach.cpp
+@@ -11,6 +11,10 @@
+ #include <ctime>
+
+ #include "commpage.h"
++#ifdef __OHOS__
++#include "loader.h"
++#include "ohos/cache_late.h"
++#endif
+ #include "mig.h"
+ #include "iokit.h"
+ #include "ipc.h"
+@@ -65,6 +69,9 @@ uint64_t vm_allocate(uint64_t addr_ptr, uint64_t size, uint64_t flags, uint64_t
+ }
+
+ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
++#ifdef __OHOS__
++  if (honguo::cache_text::later.due()) loader::after_guest_launch();
++#endif
+   uint64_t options = a[1];
+   ipc::MsgArgs m{};
+   uint64_t aux_rcv = 0;

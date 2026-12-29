@@ -86,8 +86,8 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 包括同一会话内第二次打开 Terminal 与恢复多个窗口。
 
 合并 `ohos-cache-exec.patch` 时核对 `reset_and_map_shared_cache` 的缓存复用条件、
-`g_exec_sources` 保留的文件标识、`vm::reset_keeping` 和原生页权限。只有在单线程且
-缓存干净时才允许重建长度至少 2 MiB 的连续 `Cold` 不可变映射，必须复核文件身份与范围。
+`g_exec_sources` 保留的文件标识、`vm::reset_keeping` 和原生页权限。只有在缓存干净时才允许
+重建长度至少 2 MiB 的连续 `Cold` 不可变映射，必须复核文件身份与范围。
 对已改写的代码、已撤销的页面及启用写权限的范围禁止应用该优化。
 切换程序时新增翻译页不足 1 MiB 就沿用原映射。首次 `workq_open` 还可回收 dyld
 初始化读取留下的页表。核对调用位置早于工作线程创建，并保留镜像所属线程检查、
@@ -95,8 +95,19 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 附加的 `ohos-startup-linkedit.patch` 只重建 `.dyldlinkedit` 中最初和最高权限均为只读的
 大映射。任何覆盖该段的撤销、改写或保护变更都取消本次镜像的资格。合并时保留
 `cache_text::forget` 的通知与 `map_shared_cache` 的重置，切勿将元数据纳入代码发布。
-更新后运行 `tests/cache_text.cpp`，在 Pad 对比 `host-refresh` 的瞬时变化、
-`host-exec` 的 `ptKiB`、`loadUs`、稳定后的 VmPTE 和实际终端命令输出。
+合并 `ohos-late-cache.patch` 时还需核对以下行为。
+
+* 装载器在单线程下保留只读源的副本，按实际编号登记，重新映射整套缓存前清理。
+  检查 `fileport::is_endpoint`、关闭、复制、派生、切换程序和异常清理路径。
+  固定的描述符不足时只跳过对应映射的延后回收。单线程仍可按路径打开并验证源。
+* 工作线程可能在框架加载和窗口绘制中再次读取大量只读页。在首次 `workq_open`
+  后约 3 秒及 18 秒，借已有的 Mach、事件和工作队列调用最多各回收一次。
+  错过第一轮时合并为一次。没有唤醒、轮询或进程准入条件。普通派生不沿用父进程的时间表。
+* 运行中禁止按路径重新打开文件。持有与取指、撤销和派生共用的锁，只处理仍有资格
+  且预留了源的映射。启动前 `host-refresh startup=0/1` 包含页表变化，启动后
+  `startup=2` 只计耗时，避免为了采样打开临时描述符。更新后运行
+  `tests/cache_text.cpp`，在 Pad 对比同阶段的 `host-exec`、稳定后的 VmPTE、
+  同名进程数量、来宾退出情况及实际终端命令输出。
 
 鸿蒙的 macOS 路径沿用硬件的 arm64e C 函数指针认证。`macos-pthread.patch`
 和 `ohos-signal-actions.patch` 对应两个转为程序计数器的位置。遵循

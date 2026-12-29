@@ -23,17 +23,20 @@ struct LinkEdit {
     dev_t device{};
     ino_t inode{};
     std::string source;
+    int pinned = -1;
 
-    void remember(const char *path, const struct stat &st, uintptr_t start, size_t bytes, uint64_t pos)
+    bool remember(const char *path, const struct stat &st, uintptr_t start, size_t bytes, uint64_t pos)
     {
         if (!start || start > UINTPTR_MAX - bytes || bytes < (32u << 20) || ((start | bytes | pos) & 0x3fff) ||
-            !std::string_view(path).ends_with(".dyldlinkedit")) return;
+            !std::string_view(path).ends_with(".dyldlinkedit")) return false;
         address = start;
         length = bytes;
         offset = pos;
         device = st.st_dev;
         inode = st.st_ino;
         source = path;
+        pinned = -1;
+        return true;
     }
 
     void forget(uint64_t start, uint64_t bytes)
@@ -42,18 +45,18 @@ struct LinkEdit {
             length = 0;
     }
 
-    // As for refreshCold, only while the guest is single threaded and the
-    // read-only cache has no changes. Verify the same backing file first.
-    int refresh() const
+    // Only a verified pinned source may replace the mapping after startup.
+    int refresh(bool live = false) const
     {
-        if (!length) return 0;
-        const int fd = cache_text::openSource(source.c_str(), device, inode, offset, length);
+        if (!length || (live && pinned < 0)) return 0;
+        if (pinned >= 0 && !cache_text::sameSource(pinned, device, inode, offset, length)) return 0;
+        const int fd = pinned >= 0 ? pinned : cache_text::openSource(source.c_str(), device, inode, offset, length);
         if (fd < 0) return 0;
         void *at = mmap(reinterpret_cast<void *>(address), length, PROT_READ,
                         MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(offset));
         const int err = at == MAP_FAILED ? errno : 0;
         if (!err) (void)madvise(at, length, MADV_RANDOM);
-        close(fd);
+        if (pinned < 0) close(fd);
         return err;
     }
 };
