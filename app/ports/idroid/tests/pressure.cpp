@@ -10,6 +10,9 @@ static_assert(honguo::sessionUi("/System/Library/Frameworks/Security.framework/V
                                  "SecurityAgent.bundle/Contents/MacOS/SecurityAgent"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"));
 static_assert(honguo::sessionUi("/usr/libexec/storagekitd"));
+static_assert(honguo::sessionUi("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
+                                 "authorizationhost.bundle/Contents/MacOS/authorizationhost"));
+static_assert(!honguo::sessionUi("/usr/local/bin/authorizationhost"));
 static_assert(!honguo::sessionUi("/Applications/Other.app/Contents/MacOS/SecurityAgent"));
 static_assert(!honguo::sessionUi("/usr/libexec/storagekitd-helper"));
 static_assert(!honguo::sessionUi("/usr/libexec/other"));

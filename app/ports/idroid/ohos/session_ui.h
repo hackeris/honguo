@@ -15,6 +15,8 @@ constexpr bool sessionUi(std::string_view executable)
     constexpr std::string_view paths[] = {
         "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
         "SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
+        "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
+        "authorizationhost.bundle/Contents/MacOS/authorizationhost",
         "/System/Library/Frameworks/Security.framework/Versions/A/XPCServices/authd.xpc/Contents/MacOS/authd",
         "/usr/libexec/storagekitd",
         "/usr/libexec/fskitd",
