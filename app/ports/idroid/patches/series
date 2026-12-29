@@ -46,3 +46,4 @@ ohos-exec-tables.patch
 ohos-gpu-control-header.patch
 ohos-gpu-region-position.patch
 ohos-gpu-region-private.patch
+ohos-macos-terminal.patch

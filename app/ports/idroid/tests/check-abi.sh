@@ -17,6 +17,11 @@ qemu-aarch64 "$build/check-rusage"
     -I"$here/.." -I"$src/kernel" "$here/signal_frame.cpp" \
     -static -Wl,--gc-sections -o "$build/check-signal-frame"
 qemu-aarch64 -cpu max "$build/check-signal-frame"
+"$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
+    -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
+    -I"$here/.." "$here/terminal.cpp" "$here/../ohos/terminal.cpp" \
+    -static -o "$build/check-terminal"
+qemu-aarch64 -cpu max "$build/check-terminal"
 for test in aqua cache cache_sync cache_text cache_image cache_pager code_pages gpu_control link_socket panel panel_scan pressure stack_target thread_exit; do
     "$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
         -std=c++20 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
@@ -38,7 +43,7 @@ qemu-aarch64 -cpu max "$build/check-links"
 "$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
     -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread -ffunction-sections -fdata-sections \
     -Wl,--gc-sections -I"$here/.." -I"$src/kernel" -static "$src/tests/host/fileporttest.cpp" \
-    "$src"/kernel/{fileport,ipc,shm,counter,log}.cpp -o "$build/check-fileport"
+    "$src"/kernel/{fileport,ipc,shm,counter,log}.cpp "$here/../ohos/terminal.cpp" -o "$build/check-fileport"
 qemu-aarch64 -cpu max "$build/check-fileport"
 # Real SCM_RIGHTS with a mock peer. Tests descriptor lifetime and the
 # OHOS branch of the client, without any Vulkan or device assumptions.
