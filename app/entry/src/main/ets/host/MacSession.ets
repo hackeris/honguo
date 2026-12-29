@@ -49,10 +49,14 @@ export function installPhase(phase: string): string {
   }
 }
 
-export function failureText(code: number): string {
+export function failureText(code: number, phase: string = ''): string {
+  if (phase === 'memory-guard') return '设备空闲内存不足，已停止本次桌面会话。请释放内存后重试。';
+  if (phase === 'memory-sample') return '暂时无法读取设备内存状态，已停止本次桌面会话。';
+  if (phase === 'gpu-exit') return '图形服务已退出，请重新启动桌面。';
   switch (code) {
     case -2: return '未找到完整系统，请先安装 macOS。';
     case -9: return '无法读取恢复镜像，请确认文件已下载到本机且可以打开。';
+    case -12: return '内存不足，请释放内存后重试。';
     case -16: return '另一个任务正在运行。';
     case -17: return '已有安装的系统，未覆盖现有数据。';
     case -22: return '请选择 MacBook Air M1 的 macOS 27.2.1（26B131）完整 IPSW。';
