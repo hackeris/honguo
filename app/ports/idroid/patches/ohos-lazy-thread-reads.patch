@@ -1,0 +1,39 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index 6c0041607e199f39f5b1ab193e2b207db4fd1693..16c509ce78bd86a7bfe89f2fa7cc58937710dcff 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -976,7 +976,14 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
+       // Share a stub allocation across the images of each executable mapping.
+ #ifdef __OHOS__
+       if (identity::mac()) {
++        // Keep cold, file-backed text out of launchd's anonymous VMAs.
++        // Pages already changed by the loader still take the eager path.
++        sites.erase(std::remove_if(sites.begin(), sites.end(), [](const auto& site) {
++          return honguo::cache_text::deferThreadRead(site.first, site.second);
++        }), sites.end());
+         patch_tsd_sites(sites);
++        const auto r = g_exec_maps[i];
++        honguo::cache_text::release_reads(r.lo, r.hi - r.lo);
+         continue;
+       }
+ #endif
+@@ -1359,7 +1366,6 @@ void map_shared_cache(const char* guest_dir) {
+     }
+   }
+   patch_cpu_reads(cpu_reads);
+-  patch_tsd_reads(dirfd(d), tsd_text);
+ #ifdef __OHOS__
+   // Some NCP layouts already occupy the high range requested by xzone.
+   // Keep those host mappings untouched. Let libmalloc use its own alternate
+@@ -1376,6 +1382,11 @@ void map_shared_cache(const char* guest_dir) {
+     patch_pages_words(words);
+     ILOG(kLoad, "using alternate macOS allocator layout below %#llx", (unsigned long long)vm::guest_hi());
+   }
++#endif
++  patch_tsd_reads(dirfd(d), tsd_text);
++#ifdef __OHOS__
++  honguo::cache_text::finishThreadReads();
++  ILOG(kLoad, "deferred %zu indexed TSD reads", honguo::cache_text::readCount);
+ #endif
+   closedir(d);
+   if (!g_cache_overflow && g_nro_ranges > 0) {

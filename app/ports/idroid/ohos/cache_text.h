@@ -3,8 +3,10 @@
 
 #include "code_pages.h"
 #include "cache_history.h"
+#include <algorithm>
 #include <atomic>
 #include <csignal>
+#include <vector>
 #ifdef HONGUO_DEBUG_FAULTS
 #include "fetch_stats.h"
 #endif
@@ -19,6 +21,48 @@ namespace honguo::cache_text {
 enum State : uint8_t { Absent, Cold, Live };
 inline State pages[extent / page]{};
 inline std::atomic_flag gate = ATOMIC_FLAG_INIT;
+
+// Hold only validated TPIDRRO_EL0 sites from the cache index. Keep the
+// fault path independent of the vector and its allocator. The loader
+// freezes the sorted array before starting any guest thread.
+inline std::vector<uint64_t> threadSites;
+inline const uint64_t *threadReads = nullptr;
+inline size_t readCount = 0;
+
+inline bool deferThreadRead(uint64_t pc, uint32_t reg)
+{
+    if ((pc & 3) || reg >= 31 || pc - base >= extent || pages[(pc - base) / page] != Cold)
+        return false;
+    threadSites.push_back((pc << 5) | reg);
+    return true;
+}
+
+inline void finishThreadReads()
+{
+    std::sort(threadSites.begin(), threadSites.end());
+    threadSites.erase(std::unique(threadSites.begin(), threadSites.end()), threadSites.end());
+    threadReads = threadSites.data();
+    readCount = threadSites.size();
+}
+
+inline bool translateThreadReads(uintptr_t start, void *copy)
+{
+    size_t lo = 0, hi = readCount;
+    while (lo < hi) {
+        const auto middle = lo + (hi - lo) / 2;
+        if ((threadReads[middle] >> 5) < start) lo = middle + 1;
+        else hi = middle;
+    }
+    for (; lo < readCount; ++lo) {
+        const uint64_t pc = threadReads[lo] >> 5;
+        if (pc >= start + page) break;
+        const auto reg = static_cast<uint32_t>(threadReads[lo] & 31);
+        auto &word = static_cast<uint32_t *>(copy)[(pc - start) / 4];
+        if (word != (0xd53bd060u | reg)) return false;
+        word = 0xaa1203e0u | reg; // mov xN,x18, as in the main image
+    }
+    return true;
+}
 
 // The fault path takes no allocator, libc++ or guest VM locks. The fork
 // hooks also take this gate, so the child always sees a completed move.
@@ -40,7 +84,13 @@ inline bool eligible(uint64_t addr, uint64_t len)
 }
 
 // Called by the loader before guest threads are runnable.
-inline void reset() { memset(pages, 0, sizeof pages); }
+inline void reset()
+{
+    threadReads = nullptr;
+    readCount = 0;
+    threadSites.clear();
+    memset(pages, 0, sizeof pages);
+}
 inline bool track(uint64_t addr, uint64_t len)
 {
     if (!eligible(addr, len)) return false;
@@ -81,7 +131,8 @@ inline bool materialize(size_t index)
     void *copy = mmap(nullptr, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (copy == MAP_FAILED) return false;
     memcpy(copy, at, page);
-    if (publish_code(copy, page, PROT_READ | PROT_EXEC) ||
+    if (!translateThreadReads(base + index * page, copy) ||
+        publish_code(copy, page, PROT_READ | PROT_EXEC) ||
         mremap(copy, page, page, MREMAP_MAYMOVE | MREMAP_FIXED, at) == MAP_FAILED) {
         munmap(copy, page);
         return false;

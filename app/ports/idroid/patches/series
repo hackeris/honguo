@@ -25,3 +25,4 @@ ohos-gpu-host.patch
 fwprep-guest-assets.patch
 ohos-gpu-region-fd.patch
 ohos-share-hot-cache.patch
+ohos-lazy-thread-reads.patch

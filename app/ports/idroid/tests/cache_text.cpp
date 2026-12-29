@@ -23,8 +23,8 @@ int main()
     // Cold pages retain the file contents after MADV_DONTNEED.
     int fd = memfd_create("cache-text-test", MFD_CLOEXEC);
     assert(fd >= 0 && !ftruncate(fd, 2 * page));
-    const uint32_t first[] = {0x52800540, 0xd65f03c0}; // mov w0,#42; ret
-    const uint32_t next[] = {0x528009a0, 0xd65f03c0};  // mov w0,#77; ret
+    const uint32_t first[] = {0x52800540, 0xd65f03c0, 0xd53bd065, 0xd53bd065}; // mov w0,#42; ret; TSD; literal
+    const uint32_t next[] = {0x528009a0, 0xd65f03c0, 0xd53bd063}; // mov w0,#77; ret; TSD
     assert(pwrite(fd, first, sizeof first, 0) == sizeof first);
     assert(pwrite(fd, next, sizeof next, page) == sizeof next);
     auto *memory = static_cast<uint32_t *>(mmap(reinterpret_cast<void *>(base), 2 * page,
@@ -33,6 +33,14 @@ int main()
     assert(memory == reinterpret_cast<uint32_t *>(base));
     assert(!fault(SEGV_ACCERR, base, base));
     assert(track(base, 2 * page));
+    assert(!deferThreadRead(base - 4, 3) && !deferThreadRead(base + page * 2, 3));
+    assert(!deferThreadRead(base + 1, 3) && !deferThreadRead(base + 8, 31));
+    assert(deferThreadRead(base + page + 8, 3) && deferThreadRead(base + 8, 5));
+    assert(deferThreadRead(base + 8, 5));
+    finishThreadReads();
+    assert(readCount == 2);
+    uint32_t wrong[page / 4]{};
+    assert(!translateThreadReads(base, wrong));
     assert(!fault(SEGV_MAPERR, base, base) && !fault(SEGV_ACCERR, base, base + page));
     assert(!fault(SEGV_ACCERR, base + 1, base + 1));
     assert(!fault(SEGV_ACCERR, base + 2 * page, base + 2 * page));
@@ -40,6 +48,8 @@ int main()
     for (auto &thread : threads) assert(pthread_create(&thread, nullptr, fetch, nullptr) == 0);
     for (auto thread : threads) assert(pthread_join(thread, nullptr) == 0);
     assert(pages[0] == Live && pages[1] == Cold);
+    assert(memory[2] == 0xaa1203e5 && memory[3] == 0xd53bd065);
+    assert(memory[page / 4 + 2] == 0xd53bd063);
     release_reads(base, page * 2);
     auto call = reinterpret_cast<int (*)()>(memory);
     assert(call() == 42);
@@ -59,7 +69,7 @@ int main()
             } else {
                 assert(pages[1] == Live);
             }
-            assert(second() == 77);
+            assert(second() == 77 && memory[page / 4 + 2] == 0xaa1203e3);
             _exit(0);
         }
         int status;
@@ -77,6 +87,8 @@ int main()
         warm();
     }
     assert(pages[0] == Absent && history->warmed == 1);
+    reset();
+    assert(!readCount && !threadReads);
     assert(!fault(SEGV_ACCERR, base + page, base + page));
     assert(munmap(memory, page * 2) == 0);
     puts("cache text: concurrent publication, sibling reuse and revocation OK");
