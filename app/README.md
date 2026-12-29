@@ -249,12 +249,12 @@ PSS，不能再加一次。`appPageTablesKiB` 单独汇总第二次进程表中�
 
 ```bash
 tools/run-debug-command.sh "$target" macos-desktop --trace-guest systemkeychain
-# 在另一个终端，从本次 launchd 的直接子进程中选取需要检查的宿主 PID
+# 在另一个终端，从本次 launchd 的后代进程中选取需要检查的宿主 PID
 hdc -t "$target" shell "ps -e -o uid,pid,ppid,comm"
 tools/run-debug-command.sh "$target" macos-stacks --guest-host-pid "$pid"
 ```
 
-`macos-stacks` 请求 iDroid 内置的线程回溯。它只作用于同 UID 的本次 launchd 或其直接子进程，
+`macos-stacks` 请求 iDroid 内置的线程回溯。它只作用于同 UID 的本次 launchd 或其后代进程，
 要求目标已经安装回溯信号处理函数。返回成功表示请求已发出。回溯时目标线程短暂停顿，
 需在分析耗时时排除取样区间。调用不需要更改系统权限。
 

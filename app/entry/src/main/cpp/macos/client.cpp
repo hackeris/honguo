@@ -15,6 +15,7 @@
 #ifdef HONGUO_TEST_ROOT
 #include <hilog/log.h>
 #include <csignal>
+#include "stack_target.h"
 #ifdef HONGUO_VGPU
 #include "ohos/gpu_control.h"
 #endif
@@ -254,7 +255,7 @@ bool desktopOptions(napi_env env, napi_value object, Request &request)
 }
 
 // iDroid's kDumpSignal requests guest thread backtraces on its own log.
-// Accept only the current launchd or one of its live, same-UID children
+// Accept only the current launchd or one of its live, same-UID descendants
 // which has already installed that handler. Never accept a signal number.
 napi_value guestStacks(napi_env env, napi_callback_info info)
 {
@@ -269,22 +270,8 @@ napi_value guestStacks(napi_env env, napi_callback_info info)
     if (control < 0 || activeMode != Mode::Desktop || !pendingDir.empty() ||
         latest.stage != Stage::Running || latest.pid <= 1) return number(env, -ENOENT);
     const auto target = static_cast<pid_t>(pid);
-    const std::string path = "/proc/" + std::to_string(target) + "/status";
-    FILE *status = fopen(path.c_str(), "re");
-    if (!status) return number(env, -errno);
-    unsigned uid = UINT32_MAX;
-    int parent = -1, tgid = -1;
-    unsigned long long caught = 0;
-    char line[256];
-    while (fgets(line, sizeof line, status)) {
-        if (sscanf(line, "Tgid: %d", &tgid) == 1) continue;
-        if (sscanf(line, "PPid: %d", &parent) == 1) continue;
-        if (sscanf(line, "Uid: %u", &uid) == 1) continue;
-        (void)sscanf(line, "SigCgt: %llx", &caught);
-    }
-    fclose(status);
-    if (uid != getuid() || target != tgid || (target != latest.pid && parent != latest.pid) ||
-        !(caught & (1ull << (SIGPWR - 1)))) return number(env, -EPERM);
+    if (int e = stack_target::check(target, latest.pid, getuid(), stack_target::readStatus))
+        return number(env, -e);
     if (kill(target, SIGPWR)) return number(env, -errno);
 #ifdef HONGUO_VGPU
     // The stack request has succeeded. The matching host counters are best
