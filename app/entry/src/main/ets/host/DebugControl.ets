@@ -181,7 +181,8 @@ export class DebugControl {
           this.log(request, 'result', status, report.stage,
             `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim().replace(/[\r\n]+/g, ' / ')}` +
             ` frames=${report.frames} displayError=${report.displayError}` +
-            ` installed=${mac.installed(this.filesDir)} peakRssKiB=${report.peakRssKiB} step=${report.phase} ${diagnostic}`);
+            ` installed=${mac.installed(this.filesDir)} peakRssKiB=${report.peakRssKiB} step=${report.phase} ` +
+            `bytes=${report.bytes} files=${report.files} ${diagnostic}`);
           break;
         }
         case 'darling':

@@ -136,8 +136,10 @@ func TestHonguoDiagnostic(t *testing.T) {
 	}{
 		{&url.Error{Op: "GET", URL: "private", Err: &net.DNSError{Name: "private"}}, "installer=dns errno=0"},
 		{&url.Error{Op: "GET", URL: "private", Err: x509.UnknownAuthorityError{}}, "installer=tls-trust errno=0"},
-		{&os.PathError{Op: "open", Path: "private", Err: syscall.EPERM}, "installer=filesystem errno=1"},
+		{&os.PathError{Op: "open", Path: "private", Err: syscall.EPERM}, "installer=filesystem-open errno=1"},
 		{fmt.Errorf("system volume: %w", syscall.ENOSPC), "installer=system errno=28"},
+		{&os.LinkError{Op: "symlink", Old: "/private", New: "private", Err: syscall.EACCES}, "installer=absolute-symlink errno=13"},
+		{fmt.Errorf("set set-id owner xattr private: %w", syscall.EACCES), "installer=owner-xattr errno=13"},
 		{errors.New("untrusted text"), "installer=firmware errno=0"},
 	} {
 		if got := installDiagnostic(test.err); got != test.want {

@@ -215,6 +215,7 @@ func installDiagnostic(err error) string {
 	var network *net.OpError
 	var request *url.Error
 	var path *os.PathError
+	var link *os.LinkError
 	var errno syscall.Errno
 	var code int
 	if errors.As(err, &errno) {
@@ -234,8 +235,22 @@ func installDiagnostic(err error) string {
 		kind = "https"
 	case strings.Contains(err.Error(), "fcs-key URL"):
 		kind = "server"
+	case strings.Contains(err.Error(), "set set-id owner xattr"):
+		kind = "owner-xattr"
+	case errors.As(err, &link):
+		kind = "link"
+		if link.Op == "symlink" {
+			kind = "symlink"
+			if filepath.IsAbs(link.Old) {
+				kind = "absolute-symlink"
+			}
+		}
 	case errors.As(err, &path):
 		kind = "filesystem"
+		switch path.Op {
+		case "open", "openat", "stat", "lstat", "mkdir", "read", "write", "chmod", "unlink", "readdirent":
+			kind += "-" + path.Op
+		}
 	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
 		kind = "short-read"
 	case errors.Is(err, syscall.EBADMSG):
