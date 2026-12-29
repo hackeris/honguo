@@ -1,5 +1,34 @@
 # HarmonyOS ARM64 运行路径验收
 
+## iDroid 移植的调试包安装
+
+2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含
+`ikernel-host` 探针的 ARM64 调试包。SDK 验签通过，`hdc install -r` 返回
+`install bundle successfully`。用 `bm dump -n app.hackeris.honguo` 回读顶层包名、
+版本 `0.1.0 (1)` 和应用 ABI `arm64-v8a`。该包 SHA-256 为
+`ae78c699a5451fc6d8a3ae11e5222ae47fb6c138e9a282c8569dc2c3e735446d`。
+这条记录只验证安装。后续重构建的 HAP 应单独核对摘要和设备结果。
+
+## iDroid 宿主与自有 Mach-O
+
+2026-12-29 从 Honguo `93c7463` 建独立工作树，使用 iDroid `a749a5a` 及受控补丁，
+以空缓存分别构建模板未签名 HAP 和 Honguo 调试签名 HAP。后者 SHA-256 为
+`03e298e7346188ec87a8994d1bf06212ada1dee3cb143d2b88d0bc97201879dd`。
+SDK 验签通过，SLG-W10（HarmonyOS 7.0.0.130，API 26）安装和包信息回读成功。
+
+| 检查 | 实际结果 |
+| --- | --- |
+| `status --cold` | `memory=false darling=false ikernel=true`，本次检出没有准备旧 Sandbox 依赖。 |
+| `ikernel-host` | `status=0 stage=ok checks=6`，主进程与子进程不同。 |
+| `ikernel-cli --cold` 和 `ikernel-cli` | 两次均 `status=0 stage=exited exit=42 signal=0 stdout=Honguo ikernel`，执行进程不同。 |
+| 早期 `cli` | `status=0 stage=ok stdout=Honguo CLI`。 |
+
+调试样例只有自有代码与一页空缓存。实际系统的 `dyld`、共享库和桌面不在本次验收内。
+在此前的真机迭代中，原始文件映射装载代码段返回错误码 22，改用应用获准的匿名页，
+写完后发布为 RX。鸿蒙保留硬件指针认证状态。[构建与复验](../README.md#ikernel-命令行验收)
+
+## 早期自有运行时
+
 在 HarmonyOS API 26 的 ARM64 Pad 上，用同一个调试签名 HAP 验证了动态 CLI、
 跨进程 Mach 消息和触摸重绘。样例均由项目源码构建为 macOS ARM64 Mach-O，并在
 HarmonyOS 端装载执行。

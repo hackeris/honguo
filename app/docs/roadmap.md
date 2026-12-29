@@ -1,60 +1,72 @@
-# Honguo 推进路线
+# Honguo macOS 用户态移植路线
 
-目标是在 HarmonyOS ARM64 普通应用环境中运行 macOS ARM64 应用。首个产品验收选择
-一个原版 AppKit 应用，在 Pad 上完成一项可重复的日常操作。
+Honguo 将 iDroid 的 `ikernel` macOS 路径移植到 HarmonyOS ARM64。目标是从普通 HAP 启动
+macOS 用户态，进入原生登录界面和 Finder，运行 macOS ARM64 应用。macOS 来宾代码由 ARM64
+CPU 原生执行，Darwin 内核接口由 `ikernel` 实现，鸿蒙应用负责进程启动和宿主服务。
 
-## 已验收的基线
+## 对齐基线
 
-| 能力 | 证据与覆盖范围 |
+以本地 `.temp/iDroid` 的提交 `a749a5a11c5b209576969e65f9df2eae7563145c` 为准。
+该版本将 MacBook Air (M1) 的 macOS 27.2.1 标为实验支持。以下是鸿蒙侧的验收目标。
+
+| 能力 | 鸿蒙侧验收 |
 | --- | --- |
-| ARM64 Mach-O 执行 | `7cbea1f` 的 Pad 回归覆盖代码和数据段、动态绑定、CLI、固定端口 Mach 消息和 Canvas 重绘。 [运行路径验收](compatibility-validation.md) |
-| 首个 macOS 窗口 | `1731e93` 上，上游 Minimal App 的 ARM64 Mach-O 在 Pad 打开 HarmonyOS 子窗口，关闭事件进入客体回调，随后可重新打开。 [复验说明](../README.md#macos-窗口样例) |
-| 协作式跨进程拷贝 | `e5d95e8` 的签名 HAP 在 API 26 Pad 连续通过两轮双进程探针，覆盖路径回填、Mach 消息结构往返、跨页读写、坏地址、部分写入和目标退出。 |
-| Darling 启动路径回复 | `e5d95e8` 的 `vchroot_path_inline` 补丁通过 Linux RPC 专项测试，覆盖五种路径与进程状态，原有 RPC 编号保持兼容。 [移植记录与复验](../ports/darling/README.md) |
-| 完整 Darling 命令行启动 | `a671e25` 收录的配套运行时在 API 26 Pad 三次以全新前缀冷启动 `boot-main`，均进入 `main`，收到预期参数，返回 `23` 并干净关闭。 [制品与真机验收](compatibility-validation.md#darling-命令行启动) |
-| 独立客体 Mach IPC 往返 | API 26 Pad 两轮通过服务注册、`mach_msg` 请求回包、移除后查找失败和服务重启。 [真机验收](compatibility-validation.md#独立客体-mach-ipc) |
+| 安装与启动 | 选择有权使用的 macOS 运行材料，在应用私有目录准备 System、Data 和匹配的 dyld cache。冷启动进入登录界面，登录后进入 Finder，关机重开后 Data 持久化。 |
+| 桌面和应用 | WindowServer 输出桌面，Finder 能启动系统应用和一个原版 ARM64 AppKit 应用。覆盖打开、编辑、保存文件，并在重启后读回。 |
+| 显示与输入 | 本机显示支持缩放和分辨率变化。直触、触控板、外接键鼠和宿主键盘可用，支持 Command 等修饰键。按上游文档验收外屏及电脑端显示和输入。 |
+| 文件与应用导入 | 宿主文件选择器授权后，双方可读写 Finder 的 Downloads。文字剪贴板双向传递。Finder 支持从可用 DMG 拖装应用，并提供未加密、顶层含 `.app` 的 DMG 导入。 |
+| 宿主设备能力 | 在基线设备上验收 WindowServer 的 Metal 图形链路。网络和音频先记录同版本上游 macOS 行为，再验收其可用能力。上游已知 macOS 蓝牙桥接缺口单独登记。 |
 
-已完成的 Darling 命令行启动提供阶段 B 的真机基线。阶段 C 已验收独立客体的正常往返与
-服务重启。内置样例继续提供装载、进程通信和显示三条回归路径。
+上游依据见本地 `README.md`、`site/docs/macos/index.html` 和 `KNOWN-ISSUES.md`。对齐范围
+按 macOS 页面和实测记录核定，iOS 的独有功能按各自产品范围处理。
 
-## 运行时选择
+## 架构
 
-- 初始基线使用 Darling 上游，固定 `mldr`、`dyld`、`libSystem`、`darlingserver`
-  和 Cocotron 的配套版本。从标准 ARM64 Linux 到 Pad 复用同一运行时制品和验收输入。
-  VibeDarling 用同一探针复测已经定位的缺口。
-- Sandbox 承载 ARM64 Linux 用户态、进程和文件环境。显示先接 Sandbox 的 Weston，
-  让复用的 AppKit 处理控件和事件，鸿蒙侧处理上屏与输入传递。
-- 跨进程内存适配保留 `Process::readMemory/writeMemory`。启动期的数据随 RPC 请求或
-  回复传输。libSystem 阶段由已登记的目标客体执行本地拷贝，沿用 Sandbox 的
-  `guest_memory_read/write`。线程取消标志等高频状态单独核对持锁与唤醒顺序，
-  确有需求时使用显式共享内存。
-- Mine 提供 AppKit 行为用例和实现参考。xnulinux 用于核对 Darwin 行为与内核契约。
+| 层 | 移植方案 |
+| --- | --- |
+| 运行准备 | 沿用 iDroid `tools/fwprep/macos.go` 的系统布局契约。宿主工具先消费合法取得、可读且可以直接校验的材料，记录系统构建号、cache UUID 和文件摘要，预检空间后在暂存目录准备，再发布可启动的 System/Data。HAP 随包交付自有代码与测试材料，来宾材料保持在设备本地。 |
+| Darwin 语义 | 优先复用 iDroid 的 Mach-O 引导、BSD、Mach 端口与 MIG、VM、线程、信号、workqueue、`kqueue` 和 macOS 设备模型。以同一份状态模型处理 PID、端口权利、重复等待和退出回收。源码采用钉版本与小补丁的方式维护，逐组件核对上游许可和版权声明。 |
+| 鸿蒙宿主 | HAP 的 ARM64 原生服务库通过 NativeChildProcess 启动会话。兼容层与来宾代码在各客体进程内运行，共享进程和 Mach 状态。先验证 `fork`、共享映射和换像条件。由宿主适配层提供调用拦截、地址空间和 guest 内存、FD、进程线程、计时和信号，仍由 `ikernel` 决定 Darwin 返回语义。 |
+| 客体到宿主 | 沿用 iDroid 的设备链接边界。NativeChildProcess 启动时传读写端点，控制、显示和输入使用应用私有通道。以会话代次验证连接和 Surface 回调，关闭时收回输入、缓冲区、FD 与客体进程。 |
+| 图形与交互 | 复用 iDroid 的 Metal 客体设备链路，评估 `reims-vgpu → metal2vulkan → Vulkan` 在鸿蒙的能力。先用自有帧验证共享缓冲、色彩、stride 和尺寸变化，再接 WindowServer。呈现端使用 XComponent 和 OHNativeWindow，输入回送客体 HID。 |
 
-## 阶段与验收
+上游当前使用 Linux 进程内实现，许多调用直接依赖 Linux。iDroid 的
+`docs/contracts/platform.md` 将宿主接口标为计划项。鸿蒙移植从实际不兼容点逐步抽取
+边界。首选按来宾地址范围捕获系统调用，使用 HAP 自身权限实测 `seccomp` 过滤叠加、
+`SIGSYS`、寄存器回写和新线程继承。宿主也需实测匿名代码页发布、来宾所需的页对齐
+及地址区间、主机与来宾 TLS 和真实设备的 ARM64 指令能力。客体的签名、完整性检查和
+平台权限按各自机制验证。
 
-| 阶段 | 工作 | 通过条件 |
-| --- | --- | --- |
-| A · ARM64 Linux 基线 | 用原生 ARM64 Linux 或 ARM64 系统虚拟机构建 Darling 上游，先复跑原始版本，再应用成对的路径回复补丁。把运行时装入独立前缀。 | 用 `DARLING_NONROOT` 启动一个常规工具链构建的动态 ARM64 Mach-O。记录 `mldr → dyld → libSystem → main` 的到达顺序、参数、stdout 和退出码。记录可复用的产物及测试输入哈希。 |
-| B · Sandbox 启动 | 在 Pad 的 Honguo 调试 HAP 内，用嵌入的 Sandbox 引擎运行配套 Darling。检查启动期缓冲区访问、进程生命周期和页权限。 | 同一动态 Mach-O 至少两次冷启动均到达 `main`，参数、stdout 和退出码与 Linux 对照对齐。每次退出后核对服务进程和 socket 回收。 |
-| C · 真实 Mach IPC | 在复用的运行时中启动两个 Mach-O 进程，由 `darlingserver` 管理实际 Mach 端口。接入启动后确实用到的协作式拷贝。 | 真实 Mach API 完成申请端口、请求、回包和关闭。覆盖坏缓冲区、部分写入和目标退出，记录返回值与生命周期；重启后再次成功。 |
-| D · AppKit 交互 | 用标准 AppKit 编译一个含 `NSButton` 和 `NSTextField` 的 ARM64 程序，通过 Cocotron 和 Weston 渲染并传递触控。 | Pad 连续点击后，屏幕文字从 `0` 变为 `1`、`2`，客体日志记录对应的 target/action 回调，关闭后能够重新打开。 |
-| E · 日常应用 | 选择一个原版 ARM64 AppKit 小应用，优先选择可打开和保存本地文本的应用。按实际调用定位共用运行时和框架缺口。 | 在 Pad 完成打开文件、修改、保存、退出后重开的完整流程。记录应用版本、二进制哈希和已验证操作。 |
+## 实施顺序
 
-## 当前优先事项
+| 阶段 | 工作与通过条件 |
+| --- | --- |
+| H0 宿主能力 | 先用自有探针验证签名调试 HAP 中 NativeChildProcess 传 FD、共享映射、页权限、按地址捕获 `svc`、`x16` 入参和 `x0/NZCV` 回写。随后核对 `fork`、信号栈和多线程，以及客体地址预留。设备记录包括系统版本、构建摘要和每条实测结果。 |
+| H1 ikernel 进入客体 | 固定 iDroid 版本，整理 ARM64 鸿蒙构建配置与最小入口。先在 ARM64 Linux 跑同一自有测试，再通过签名 HAP 执行自有 Mach-O。核对输出、退出码、参数，以及调用失败时的寄存器与 errno。 |
+| H2 macOS 动态用户态 | 使用匹配系统的 dyld 与 cache 执行动态 CLI，核对 `libSystem`、commpage、TLS、线程和 `kqueue`。随后启动两个独立客体，验证进程创建、服务注册、Mach 请求回包和异常退出。参考 `tests/abi`，在真实 macOS 上记录同一程序的行为作为对照。 |
+| H3 系统会话与桌面 | 用同一 macOS 版本启动 `launchd`、`loginwindow`、WindowServer 和 Finder。验收冷启动、会话关闭、文件持久化，记录首个卡点及缺失的系统服务。 |
+| H4 macOS 功能对齐 | 逐项执行上表，分别记录桌面、AppKit、外屏、输入、文件和图形的结果。每个特性记录系统版本、设备和可复现操作。 |
 
-1. 用 [Darling 构建与真机复验](../ports/darling/README.md) 维护阶段 B，调试 HAP 和 rootfs
-   成对回归。阶段 A 的 Linux 对照可用于区分上游与 Sandbox 的行为差异。
-2. 在已通过正常往返和服务重启的 `darling-ipc` 探针上，阶段 C 继续核对坏缓冲区、
-   部分写入和请求进行中服务端退出时的错误码与端口回收。
-3. 继续使用 Darling 上游。若阶段 C 实测需要大范围改动进程或信号语义，用 VibeDarling
-   跑同一输入并比较补丁范围。两套都需要大范围改造时，再评估组件级复用。
+H0 的 `ikernel-host` 调试命令覆盖 NativeChildProcess、FD、匿名页、进程共享页、
+按地址捕获的 `SIGSYS` 和 Darwin 风格返回状态。[复验入口](../README.md#ikernel-宿主探针)
 
-阶段 D 通过后，根据目标应用实际依赖决定 Swift、WebKit、Metal 或鸿蒙逐应用原生窗口
-的优先级。
+H1 使用同一组补丁构建静态 ARM64 CLI 和 HAP 原生服务库。
+[上游版本、构建、合并与回退](../ports/idroid/README.md)
 
-## 记录与清理
+## 构建机验证
 
-验收记录包含 Honguo 与各上游完整提交号、构建参数、设备系统版本、产物 SHA-256、
-可重放命令和测试输出。Linux 基线与 Pad 结果各自标明。构建产物和原始日志放在
-`honguo` 下的 `.local/`，必要的临时工作树放在 `.worktrees/`。用完后先核对提交与
-本地文件，再移除临时工作树并清理 Git 登记。 [仓库管理规范](../../docs/git-workflow.md)
+2026-12-29 使用 DevEco SDK 构建了完整 `ikernel`。ARM64 Debian 13 虚拟机中六项
+宿主检查通过，静态 CLI 运行自有 Mach-O，输出 `Honguo ikernel` 并退出 `42`。
+独立 Git 检出的调试签名包在 HarmonyOS 平板通过同一测试。
+[真机记录与范围](compatibility-validation.md#idroid-宿主与自有-mach-o)
+
+## 鸿蒙代码参考
+
+| 项目 | 可复用的适配经验和代码入口 |
+| --- | --- |
+| Sandbox `05ce01ecd` | 用 `docs/design/compatibility.md` 的设备实测选取探针，对照 `entry/src/main/cpp/sandbox/elf_load.c` 的加载与指令缓存同步、`guest_memory.c` 的同进程读写与部分失败语义。 |
+| Hondows `a7711ff` | 对照 `native/host/application.cpp` 的 NativeChildProcess 启动、FD 传递与退出通知，`native/host/display.cpp` 的帧缓冲与显示大小协商，以及 `entry/src/main/ets/desktop/DesktopIme.ets` 的输入会话。 |
+| Game Punk `dbef3c8` | 对照 `entry/src/main/cpp/ohos/surface.c` 的帧提交与队列尺寸检查，`entry/src/main/ets/session/SessionDisplay.ts` 的画面坐标换算，及 `docs/design/product-architecture.md` 的输入归属与会话收尾。 |
+
+早期 Mach-O、Cocoa 及 Darling 样例继续提供设备和诊断对照。早期验收条件和制品记录见
+[兼容性验证记录](compatibility-validation.md)。

@@ -1,8 +1,15 @@
 # Honguo HarmonyOS 应用
 
-工程目录为 `app/`，应用包名为 `app.hackeris.honguo`。调试 HAP 可以内嵌
-Sandbox，引导 Darling 运行时启动动态 Mach-O 命令行程序。
-[Darling 构建与真机复验](ports/darling/README.md)
+工程目录为 `app/`，应用包名为 `app.hackeris.honguo`。新路线将 iDroid 的
+`ikernel` macOS 路径移植到 HarmonyOS。早期调试 HAP 及 Sandbox/Darling 样例提供回归基线。
+[macOS 用户态移植路线](docs/roadmap.md) · [iDroid 上游合并](ports/idroid/README.md) · [Darling 构建与真机复验](ports/darling/README.md)
+
+## 构建带 iDroid 的 HAP
+
+在仓库根目录准备锁定的 [iDroid 源码](ports/idroid/README.md)，运行
+`python3 app/ports/idroid/upstream.py prepare`，再按下方说明进入 `app/` 构建。
+确认 HAP 含 `libhonguo_ikernel.so`，安装签名包后用 `status` 核对 `ikernel=true`。
+升级版本锁或补丁后需要再次执行 `prepare`。
 
 ## 内置回归样例
 
@@ -78,12 +85,41 @@ ARM64 rootfs。附加 `--trace` 可采集 Sandbox 分发日志，日志写入应
 `darling-ipc` 使用额外构建了 Mach IPC 样例的 rootfs。
 [Mach IPC 构建与验收](ports/darling/README.md#mach-ipc-复验)
 
+### ikernel 宿主探针
+
+签名调试 HAP 的 `ikernel-host` 使用独立 NativeChildProcess 和通过 FD 传入的 Unix socket。
+子进程执行自有 ARM64 样例，依次验证匿名映射从 RW 切换到 RX、`fork` 后共享映射读写、
+`SIGSYS` 信号处理、`seccomp` 过滤器注册、客体 `x16` 入参和 `x0/NZCV.C` 回写，
+以及宿主地址上的系统调用。探针无需 macOS 镜像。
+
+```sh
+tools/run-debug-command.sh "$target" ikernel-host --cold
+tools/run-debug-command.sh "$target" ikernel-host
+```
+
+成功时日志包含 `status=0 stage=ok checks=6`，且 `server` 与 `target` PID 不同。
+失败时 `stage` 指向首次未完成的检查，`status` 记录错误码。
+
+### ikernel 命令行验收
+
+```sh
+tools/run-debug-command.sh "$target" ikernel-cli --cold
+tools/run-debug-command.sh "$target" ikernel-cli
+```
+
+此命令启动专用 NativeChildProcess。子进程为每次执行创建独立测试目录，
+用 iDroid 装载自有 Mach-O、最小引导程序和空映射，核对 `argv[1]`、Darwin
+`getpid`、`close(-1)` 的进位标志和错误码、`write` 与 `exit`。
+预期为 `stage=exited`、`exit=42 signal=0 stdout=Honguo ikernel`。
+`macos-echo` 另用已安装的 macOS 系统执行 `/bin/echo`，没有系统时返回 `-ENOENT`。
+
 ## 代码组织
 
 Native 代码位于 `entry/src/main/cpp/`。
 
 | 目录 | 职责 |
 | --- | --- |
+| `macos/` | 对接 iDroid 的 HAP 构建、会话控制和独立子进程。 |
 | `runtime/` | 解析 Mach-O、管理映像映射与页权限、绑定动态库符号。 |
 | `bridges/` | 实现样例使用的 CLI 输出、Mach 消息和 Core Graphics 绘制接口。 |
 | `fixtures/` | 构建和嵌入自有 Mach-O 样例，并组合装载器与桥接来执行验收用例。 |
