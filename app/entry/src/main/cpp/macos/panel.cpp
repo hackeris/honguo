@@ -215,35 +215,73 @@ napi_value event(napi_env env, napi_callback_info info)
     return result(env, 0);
 }
 
-napi_value menuHeight(napi_env env, napi_callback_info info)
+static napi_value aquaQuery(napi_env env, napi_callback_info info, bool menu)
 {
+    enum class Command { Menu, Get, Put };
     struct Query {
         napi_async_work work{};
         napi_deferred deferred{};
         uint32_t expected = 0;
-        int height = -1;
+        Command command = Command::Menu;
+        int reply = -1;
+        std::u16string text;
     };
     auto query = std::make_unique<Query>();
-    napi_value arg, promise, label;
-    size_t count = 1;
-    if (napi_get_cb_info(env, info, &count, &arg, nullptr, nullptr) != napi_ok || count != 1 ||
-        napi_get_value_uint32(env, arg, &query->expected) != napi_ok ||
-        napi_create_string_utf8(env, "HonguoMenu", NAPI_AUTO_LENGTH, &label) != napi_ok ||
+    napi_value args[3], promise, label;
+    size_t count = 3;
+    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok ||
+        !count || count > (menu ? 1u : 2u) ||
+        napi_get_value_uint32(env, args[0], &query->expected) != napi_ok) return nullptr;
+    if (!menu) {
+        query->command = count == 1 ? Command::Get : Command::Put;
+        query->reply = 0;
+        if (count == 2) {
+            size_t length;
+            if (napi_get_value_string_utf16(env, args[1], nullptr, 0, &length) != napi_ok) return nullptr;
+            if (length > Aqua::textLimit) {
+                query->reply = -1;
+            } else {
+                query->text.resize(length);
+                size_t read;
+                if (napi_get_value_string_utf16(env, args[1], query->text.data(), length + 1, &read) != napi_ok ||
+                    read != length) return nullptr;
+            }
+        }
+    }
+    if (napi_create_string_utf8(env, menu ? "HonguoMenu" : "HonguoClipboard", NAPI_AUTO_LENGTH, &label) != napi_ok ||
         napi_create_promise(env, &query->deferred, &promise) != napi_ok) return nullptr;
     auto execute = [](napi_env, void *data) {
         auto &q = *static_cast<Query *>(data);
-        std::string path;
+        if (q.command == Command::Put && q.text.empty()) return;
+        std::optional<Aqua> agent;
         {
+            // Pin the peer with a nonblocking connect before a session can
+            // reuse the path. Never hold the panel lock across a reply.
             std::lock_guard guard(channel);
             if (socketFd < 0 || connection != q.expected) return;
-            path = aquaPath;
+            agent.emplace(aquaPath, q.command == Command::Menu ? 250 : 3000);
         }
-        q.height = Aqua(path, 250).menuHeight();
+        switch (q.command) {
+            case Command::Menu: q.reply = agent->menuHeight(); break;
+            case Command::Get: q.reply = agent->getText(q.text); break;
+            case Command::Put: q.reply = agent->putText(q.text); break;
+        }
     };
     auto complete = [](napi_env env, napi_status status, void *data) {
         std::unique_ptr<Query> q(static_cast<Query *>(data));
         if (q->work) napi_delete_async_work(env, q->work);
-        napi_resolve_deferred(env, q->deferred, result(env, status == napi_ok ? q->height : -1));
+        {
+            std::lock_guard guard(channel);
+            if (status != napi_ok || socketFd < 0 || connection != q->expected)
+                q->reply = q->command == Command::Menu ? -1 : 0;
+        }
+        napi_value value = nullptr;
+        if (q->command == Command::Get && q->reply > 0 &&
+            napi_create_string_utf16(env, q->text.data(), q->text.size(), &value) != napi_ok) {
+            value = nullptr;
+            q->reply = 0;
+        }
+        napi_resolve_deferred(env, q->deferred, value ? value : result(env, q->reply));
     };
     if (napi_create_async_work(env, nullptr, label, execute, complete, query.get(), &query->work) != napi_ok ||
         napi_queue_async_work(env, query->work) != napi_ok) {
@@ -253,5 +291,8 @@ napi_value menuHeight(napi_env env, napi_callback_info info)
     }
     return promise;
 }
+
+napi_value menuHeight(napi_env env, napi_callback_info info) { return aquaQuery(env, info, true); }
+napi_value clipboard(napi_env env, napi_callback_info info) { return aquaQuery(env, info, false); }
 
 } // namespace honguo::panel

@@ -6,6 +6,7 @@ import { DesktopTouch, Input, Phase, Sample } from '../host/DesktopTouch';
 import { fitPanel, PanelSize } from '../host/DesktopGeometry';
 import { MacTools } from './MacTools';
 import { MacKeyboard } from './MacKeyboard';
+import { MacClipboard } from './MacClipboard';
 import mac from 'libhonguo.so';
 
 PersistentStorage.persistProp<number>('macos-touch-mode', Input.Touch);
@@ -44,6 +45,7 @@ export struct MacPanel {
   @State private heightVp: number = 1;
   @StorageLink('macos-touch-mode') private mode: Input = Input.Touch;
   @State private keyboard: boolean = false;
+  @State private clipboard: boolean = false;
   private readonly surface: MacSurface = new MacSurface();
   private readonly pressed: Set<number> = new Set<number>();
   private touchOffset: number = 0;
@@ -75,10 +77,16 @@ export struct MacPanel {
     this.buttons = 0;
     this.touchRouter.reset();
     this.keyboard = false;
+    this.clipboard = false;
   }
 
   private handleKey(event: KeyEvent): boolean {
     const usage = keyUsage(event.keyCode);
+    if (this.clipboard) {
+      if (usage !== 0x29) return false;
+      if (event.type === KeyType.Down) this.closeClipboard();
+      return true;
+    }
     if (!usage || !this.connected) return false;
     if (event.type === KeyType.Down) {
       if (!this.pressed.has(usage) && mac.input(Input.Keyboard, usage, 1, 0, 0, 0, this.connection) === 0) this.pressed.add(usage);
@@ -156,6 +164,11 @@ export struct MacPanel {
     }
   }
 
+  private closeClipboard(): void {
+    this.clipboard = false;
+    this.focusPanel();
+  }
+
   build() {
     Stack() {
       Stack() {
@@ -205,6 +218,11 @@ export struct MacPanel {
           this.keyboard = !this.keyboard;
           this.focusPanel();
         },
+        onClipboard: () => {
+          this.release();
+          this.keyboard = false;
+          this.clipboard = this.connected;
+        },
         onToggle: () => {
           this.release();
           DesktopWindow.toggle().then(() => this.focusPanel());
@@ -214,6 +232,10 @@ export struct MacPanel {
           mac.stop();
         }
       })
+      if (this.clipboard && this.connected) {
+        MacClipboard({ connection: this.connection, panelWidth: this.widthVp, panelHeight: this.heightVp,
+          onClose: () => this.closeClipboard() })
+      }
     }
     .width('100%').height('100%').backgroundColor('#080D0C')
     .onAreaChange((_old: Area, area: Area) => {

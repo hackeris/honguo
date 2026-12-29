@@ -428,6 +428,7 @@ napi_value init(napi_env env, napi_value exports)
         {"surface", nullptr, panel::surface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"input", nullptr, panel::event, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"menuHeight", nullptr, panel::menuHeight, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"clipboard", nullptr, panel::clipboard, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"install", nullptr, install, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"installed", nullptr, installed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, start, nullptr, nullptr, nullptr, napi_default, nullptr},

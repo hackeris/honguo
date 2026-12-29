@@ -182,4 +182,5 @@ async function checkWindow() {
   assert.deepEqual(next.log, ['status false', 'navigationIndicator false', 'navigationIndicator true', 'status true']);
   console.log('desktop: aspect, drag, tablet gestures and buttons, immersive toggle, split, system maximize, recovery and stage replacement OK');
 }
-Promise.all([checkWindow(), require('./check-touch.cjs')(load)]).catch(e => { console.error(e); process.exitCode = 1; });
+Promise.all([checkWindow(), require('./check-touch.cjs')(load), require('./check-clipboard.cjs')(load)])
+  .catch(e => { console.error(e); process.exitCode = 1; });

@@ -18,6 +18,7 @@ export struct MacTools {
   @Prop keyboard: boolean = false;
   onMode: (mode: Input) => void = () => {};
   onKeyboard: () => void = () => {};
+  onClipboard: () => void = () => {};
   onStop: () => void = () => {};
 
   @StorageProp('mac-fullscreen-available') private canToggle: boolean = false;
@@ -29,13 +30,16 @@ export struct MacTools {
   private startX: number = 0;
   private startY: number = 0;
 
+  private count(): number {
+    return this.canToggle ? 8 : 7;
+  }
+
   private diameter(): number {
-    const count = this.canToggle ? 7 : 6;
-    return Math.max(24, Math.min(40, (this.areaWidth - 28) / count - 4));
+    return Math.max(24, Math.min(40, (this.areaWidth - 28) / this.count() - 4));
   }
 
   private barWidth(): number {
-    return this.open ? (this.canToggle ? 7 : 6) * (this.diameter() + 4) + 8 : 44;
+    return this.open ? this.count() * (this.diameter() + 4) + 8 : 44;
   }
 
   private barHeight(): number {
@@ -85,6 +89,11 @@ export struct MacTools {
         label: this.keyboard ? '隐藏键盘' : '显示键盘', active: this.keyboard, tap: () => {
           this.open = false;
           this.onKeyboard();
+        } })
+      this.Tool({ id: 'mac-clipboard', icon: $r('sys.symbol.text_clipboard'), label: '共享剪贴板',
+        active: false, tap: () => {
+          this.open = false;
+          this.onClipboard();
         } })
       if (this.canToggle) {
         this.Tool({ id: 'mac-fullscreen-toggle',

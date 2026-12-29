@@ -11,4 +11,5 @@ void status(napi_env env, napi_value target);
 napi_value surface(napi_env env, napi_callback_info info);
 napi_value event(napi_env env, napi_callback_info info);
 napi_value menuHeight(napi_env env, napi_callback_info info);
+napi_value clipboard(napi_env env, napi_callback_info info);
 } // namespace honguo::panel

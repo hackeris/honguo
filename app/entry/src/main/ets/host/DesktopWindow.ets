@@ -35,6 +35,14 @@ export class DesktopWindow {
     this.target = target;
   }
 
+  static isFocused(): boolean {
+    try {
+      return DesktopWindow.main?.isFocused() ?? false;
+    } catch {
+      return false;
+    }
+  }
+
   static attach(stage: window.WindowStage): void {
     try {
       const main = stage.getMainWindowSync();
