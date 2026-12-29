@@ -25,9 +25,9 @@ struct Budget {
 };
 inline Budget *budget = nullptr;
 
-// Bound the concurrency of launchd's initial burst. A single service
-// after an idle period incurs no delay. This is only a pacing hint,
-// independent of admission and the supervisor's memory limits.
+// A launchd worker claims an interval only when it can proceed now.
+// Waiters must compete again after sleeping. Prebooking a capped delay
+// made all excess waiters wake and fork at the same instant.
 inline unsigned delayMicros(Budget &tasks, uint64_t now)
 {
     if (tasks.hold.load()) return 0;
@@ -36,19 +36,22 @@ inline unsigned delayMicros(Budget &tasks, uint64_t now)
     const unsigned interval = tasks.cautious.load() ? 360000 : (peak < 28 ? 95000 : 180000);
     uint64_t next = tasks.nextMicros.load();
     for (;;) {
-        const auto delay = next > now ? next - now : 0;
-        if (delay >= 2 * interval) return 2 * interval;
-        if (tasks.nextMicros.compare_exchange_weak(next, now + delay + interval)) return delay;
+        if (next > now) return static_cast<unsigned>(std::min<uint64_t>(next - now, interval));
+        if (tasks.nextMicros.compare_exchange_weak(next, now + interval)) return 0;
     }
 }
 
 inline void pace()
 {
     if (!budget) return;
-    timespec ts{};
-    if (clock_gettime(CLOCK_MONOTONIC, &ts)) return;
-    const unsigned us = delayMicros(*budget, uint64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000);
-    if (us) usleep(us);
+    for (;;) {
+        timespec ts{};
+        if (clock_gettime(CLOCK_MONOTONIC, &ts)) return;
+        const unsigned us = delayMicros(*budget, uint64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000);
+        if (!us) return;
+        // Notice a pressure hold before the next scheduling interval.
+        if (usleep(std::min(us, 50000u)) && errno != EINTR) return;
+    }
 }
 
 // Log a fixed system service identifier only, never arbitrary arguments,

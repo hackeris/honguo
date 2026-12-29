@@ -138,7 +138,10 @@ int main()
     burst.peak = 12;
     assert(delayMicros(burst, 100) == 0);
     assert(delayMicros(burst, 100) == 95000);
-    assert(delayMicros(burst, 100) == 190000);
+    for (int i = 0; i < 15; ++i) assert(delayMicros(burst, 100) == 95000);
+    assert(delayMicros(burst, 95100) == 0);
+    for (int i = 0; i < 14; ++i) assert(delayMicros(burst, 95100) == 95000);
+    assert(delayMicros(burst, 95101) == 94999);
     burst.peak = 31;
     assert(delayMicros(burst, 1000000) == 0);
     assert(delayMicros(burst, 1020000) == 160000);
