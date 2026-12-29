@@ -1,0 +1,25 @@
+diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
+index d0c5442daea6cf313354bbcdf8470e5b7eed1649..aae7b36341125fa708392097398983f3764926ca 100644
+--- a/crates/metal2vulkan-runtime/src/memory.rs
++++ b/crates/metal2vulkan-runtime/src/memory.rs
+@@ -51,5 +51,11 @@ pub(crate) const ALLOCATION_LEN: u64 = 16 << 20;
+ /// inside pre-allocated pool units instead of triggering synchronous `vkAllocateMemory` calls on
+ /// foreground threads.
+-pub(crate) const PRIVATE_ALLOCATION_LEN: u64 = 64 << 20;
++// The OHOS desktop shares a unified heap with all guest tasks. Suballocate
++// in smaller units there. Oversize requests still allocate their full length.
++pub(crate) const PRIVATE_ALLOCATION_LEN: u64 = if cfg!(target_env = "ohos") {
++    16 << 20
++} else {
++    64 << 20
++};
+
+ /// Number of wholly free `MemoryClass::Private` unit allocations kept warm ahead of need while
+@@ -129,4 +135,7 @@ impl PoolSizing {
+     /// defaults elsewhere.
+     pub(crate) fn for_current_host() -> Self {
++        if cfg!(target_env = "ohos") {
++            return Self::low_ram();
++        }
+         Self::for_host_ram(android_host_ram_bytes())
+     }
