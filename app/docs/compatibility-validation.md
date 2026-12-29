@@ -277,6 +277,27 @@ SHA-256 `baa138bbb6bb67051920131a29d9e7a7dd9fea0462260aa8a89678c8faf7b6ee`）
 通过签名检查并覆盖安装在 Pad，含同一份输入服务。构建器提示 `getData` 需读取权限。
 该调用只从系统 PasteButton 单次授权成功的回调发起，未在清单中申请全局剪贴板读取。
 
+### TextEdit 的 PrintCore 等待
+
+同一 Pad、第三版精简配置、同一份手工保存的 RTF。下面两包包含当时开发中的本机输入法，
+对照操作使用内置屏幕键盘。只打开预览并取消，没有选择打印机。
+
+* 调整前的调试包 SHA-256 为 `aa2dcec08a121b8a52732e77b10b14e478b17ab6bddce6b51d02aadb099eeec5`。
+  一次在新文稿编辑后失去响应，Finder 仍可点按。相隔 38 秒的两次
+  `macos-stacks` 显示 TextEdit 主线程在同一个 `psynch_cvwait` 等待，
+  另一个线程经 AppKit、PrintCore 和 libxpc 等待回复。
+  不开详细跟踪再次启动，在预览操作期间主线程直接等在
+  `PrintCore+0x1c34`。日志中 `printtool` 换像 8 次，8 次收到信号 9。
+  预览期间相邻三次启动的间隔约 10.4、10.9 秒，约 30 秒的截图已看到预览。
+* 调整后调试包 SHA-256 为 `9ef365bc3a59dc9ccca407abfb771b7a4c8e6a92adccd6887c06bb8f1dcce5be`。
+  只把未挂起的系统路径 `printtool` 加入桌面优先级名单。真机读取
+  `oom_score_adj=0`，同一进程在至少 252 秒的观察窗口中持续存活。
+  本轮约 12 秒的截图已有预览，取消后能继续输入和保存。仍观察到
+  `cupsd`、`revisiond` 和 `ScopedBookmarkAgent` 被信号 9 终止。
+
+截图时间是观测上界。现场不同，未据此估算长期加速比。
+macOS 关闭文档时仍提示卷不支持永久保存版本。需要单独验证历史版本。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含

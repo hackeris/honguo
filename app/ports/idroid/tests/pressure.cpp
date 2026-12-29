@@ -15,6 +15,9 @@ static_assert(!honguo::sessionUi("/Applications/CoreServicesUIAgent.app/Contents
 static_assert(honguo::sessionUi("/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/UIKitSystem"));
 static_assert(!honguo::sessionUi("/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/Helper"));
 static_assert(honguo::sessionUi("/usr/libexec/storagekitd"));
+static_assert(honguo::sessionUi("/System/Library/Frameworks/ApplicationServices.framework/Versions/A/"
+                                "Frameworks/PrintCore.framework/Versions/A/printtool"));
+static_assert(!honguo::sessionUi("/Users/darwin/printtool"));
 static_assert(honguo::sessionUi("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
                                  "authorizationhost.bundle/Contents/MacOS/authorizationhost"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/talagentd"));

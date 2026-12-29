@@ -58,6 +58,10 @@ constexpr bool sessionUi(std::string_view executable)
         "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/"
         "com.apple.appkit.xpc.openAndSavePanelService.xpc/Contents/MacOS/com.apple.appkit.xpc.openAndSavePanelService",
         "/usr/sbin/filecoordinationd",
+        // Even automatic document saves can wait for print settings.
+        // Losing printtool before it answers blocks TextEdit's main queue.
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/"
+        "Frameworks/PrintCore.framework/Versions/A/printtool",
         "/usr/libexec/wallpaperexportd",
         "/System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension",
         "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/"
