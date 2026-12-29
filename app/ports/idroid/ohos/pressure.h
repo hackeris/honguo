@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <algorithm>
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
@@ -17,7 +18,7 @@ namespace honguo::pressure {
 // Only the supervisor's memory samples can put all spawns on hold.
 struct Budget {
     std::atomic<unsigned> peak{}, denied{};
-    std::atomic<bool> hold{};
+    std::atomic<bool> hold{}, cautious{};
     std::atomic<bool> starting{true};
     std::atomic<unsigned> postponed{};
     std::atomic<uint64_t> nextMicros{};
@@ -32,7 +33,7 @@ inline unsigned delayMicros(Budget &tasks, uint64_t now)
     if (tasks.hold.load()) return 0;
     const unsigned peak = tasks.peak.load();
     if (peak < 10) return 0;
-    const unsigned interval = peak < 28 ? 95000 : 180000;
+    const unsigned interval = tasks.cautious.load() ? 360000 : (peak < 28 ? 95000 : 180000);
     uint64_t next = tasks.nextMicros.load();
     for (;;) {
         const auto delay = next > now ? next - now : 0;
@@ -142,12 +143,17 @@ struct Monitor {
     unsigned limitedSamples{};
     unsigned previousDenials{};
     unsigned quiet{};
-    bool holding{};
+    bool holding{}, cautious{};
 
     // Leave running services intact during short bursts. After two
     // seconds without a rejected reservation, start a fresh interval.
     bool exhausted(unsigned denied)
     {
+        if (!holding) {
+            previousDenials = denied;
+            quiet = limitedSamples = 0;
+            return false;
+        }
         if (previousDenials != denied) {
             if (denied - previousDenials > 256) return true;
             previousDenials = denied;
@@ -164,24 +170,29 @@ struct Monitor {
         if (mem.low()) return true;
         if (!initialTables) initialTables = mem.tables;
         const auto growth = mem.tables > initialTables ? mem.tables - initialTables : 0;
-        // A lower initial page-table footprint leaves room for additional
-        // guest services. Borrow only that headroom, with a separate cap
-        // covering slab growth (fork allocates mapping metadata as well).
         constexpr uint64_t mib = 1024;
         const bool accounted = mem.tables && mem.kernel;
-        const uint64_t extra = accounted && initialTables < 166 * mib
-            ? 166 * mib - (initialTables > 134 * mib ? initialTables : 134 * mib) : 0;
-        if (growth >= 112 * mib + extra || mem.tables >= 272 * mib) return true;
-        if (accounted && mem.kernel >= 536 * mib - mem.tables) return true;
-        // While services start, several outstanding execs can allocate at
-        // once. Leave more room than during the single-process cache build.
-        if (services && mem.free < mem.reserve() * 7 / 6) return true;
-        if (growth >= 96 * mib + extra || mem.tables >= 256 * mib ||
-            (accounted && mem.kernel >= 518 * mib - mem.tables) ||
-            (services && mem.free < mem.reserve() * 4 / 3)) holding = true;
-        if (growth < 90 * mib + extra && mem.tables < 250 * mib &&
-            (!accounted || mem.kernel < 510 * mib - mem.tables) &&
-            (!services || mem.free >= mem.reserve() * 3 / 2)) holding = false;
+        const auto reserve = mem.reserve();
+        // Hard free-memory floor during a service burst. Do not infer free
+        // kernel pages from MemAvailable, which can include reclaimable files.
+        if (services && mem.free < reserve * 7 / 6) return true;
+        // PageTables includes unrelated tasks. A high starting level on a
+        // busy tablet should first slow down launchd. Use both the change
+        // since launch and the kernel-wide pressure when both are reported.
+        // Use the conservative fallback if either measurement is missing.
+        const bool complete = accounted && mem.available >= reserve * 3;
+        const auto growthStop = (complete ? 144 : 112) * mib;
+        const auto tablesStop = (complete ? 304 : 272) * mib;
+        const auto kernelStop = (complete ? 552 : 536) * mib;
+        if (growth >= growthStop || mem.tables >= tablesStop ||
+            (accounted && mem.kernel >= kernelStop - mem.tables)) return true;
+        const auto margin = growthStop - growth;
+        const auto absolute = tablesStop - mem.tables;
+        const auto pool = accounted ? kernelStop - mem.tables - mem.kernel : UINT64_MAX;
+        const auto room = std::min(std::min(margin, absolute), pool);
+        cautious = room <= 48 * mib || (services && mem.free < reserve * 5 / 3);
+        if (room <= 16 * mib || (services && mem.free < reserve * 4 / 3)) holding = true;
+        if (room > 22 * mib && (!services || mem.free >= reserve * 7 / 5)) holding = false;
         // Only treat the upper band as pressure when available memory
         // is also falling short, or page tables take a large fraction.
         if (mem.free < mem.reserve() &&

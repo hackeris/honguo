@@ -240,21 +240,25 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
         return error;
     }
     auto *tasks = pressure::budget;
-    const bool stalled = tasks && monitor.exhausted(tasks->denied.load());
-    const bool stop = stalled || monitor.stop(mem, tasks && tasks->peak.load() >= 8);
-    if (tasks) tasks->hold.store(stop || monitor.holding);
+    const bool critical = monitor.stop(mem, tasks && tasks->peak.load() >= 8);
+    const bool stalled = !critical && tasks && monitor.exhausted(tasks->denied.load());
+    const bool stop = stalled || critical;
+    if (tasks) {
+        tasks->cautious.store(monitor.cautious);
+        tasks->hold.store(stop || monitor.holding);
+    }
     if (stop) snprintf(report.phase, sizeof report.phase, "%s", stalled ? "memory-stalled" : "memory-guard");
 #ifdef HONGUO_TEST_ROOT
     if (log && (trace || stop)) {
         char line[320];
         const int n = snprintf(line, sizeof line, "host-memory KiB free=%llu available=%llu anon=%llu "
-            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d peak=%u denied=%u hold=%d delayed=%u\n",
+            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d peak=%u denied=%u hold=%d delayed=%u slow=%d\n",
             static_cast<unsigned long long>(mem.free), static_cast<unsigned long long>(mem.available),
             static_cast<unsigned long long>(mem.anon), static_cast<unsigned long long>(mem.shmem),
             static_cast<unsigned long long>(mem.tables), static_cast<unsigned long long>(mem.kernel),
             static_cast<unsigned long long>(mem.gpu), static_cast<unsigned long long>(mem.cma), stop,
             tasks ? tasks->peak.load() : 0, tasks ? tasks->denied.load() : 0, monitor.holding,
-            tasks ? tasks->postponed.load() : 0);
+            tasks ? tasks->postponed.load() : 0, monitor.cautious);
         if (n > 0 && size_t(n) < sizeof line) log->diagnostics.record(line, n);
         if (const auto *h = cache_text::history) {
             const int size = snprintf(line, sizeof line, "host-text forks=%u copies=%u repeats=%u warmed=%u\n",

@@ -21,10 +21,15 @@ int main()
     assert(!m.low() && m.shmem == 76680 && m.tables == 137768 && m.gpu == 56252 && m.cma == 948200);
     Monitor monitor;
     for (int i = 0; i < 90; ++i) assert(!monitor.exhausted(0));
+    monitor.holding = true;
     for (int i = 0; i < 90; ++i) assert(!monitor.exhausted(1));
     for (unsigned i = 2; i < 321; ++i) assert(!monitor.exhausted(i));
     assert(monitor.exhausted(321));
-    assert(Monitor{}.exhausted(500));
+    monitor.holding = false;
+    assert(!monitor.exhausted(500));
+    monitor.holding = true;
+    assert(monitor.exhausted(800));
+    monitor.holding = false;
     m.free = 748600;
     for (int i = 0; i < 10; ++i) assert(!monitor.stop(m));
     m.available = 4320000;
@@ -33,7 +38,7 @@ int main()
     assert(!monitor.stop(m));
     Monitor services;
     assert(!services.stop(m, true) && services.holding);
-    m.free = 1060000;
+    m.free = 1030000;
     assert(!services.stop(m, true) && services.holding);
     m.free = 1240000;
     assert(!services.stop(m, true) && !services.holding);
@@ -65,15 +70,43 @@ int main()
         fresh.kernel = 235 * 1024;
         assert(!headroom.stop(fresh, true) && !headroom.holding);
         fresh.kernel = 271 * 1024;
+        assert(!headroom.stop(fresh, true) && headroom.cautious && !headroom.holding);
+        fresh.kernel = 290 * 1024;
         assert(!headroom.stop(fresh, true) && headroom.holding);
         fresh.kernel = 240 * 1024;
         assert(!headroom.stop(fresh, true) && !headroom.holding);
         fresh.tables = 259 * 1024;
-        assert(!headroom.stop(fresh, true) && headroom.holding);
-        fresh.kernel = 280 * 1024;
+        assert(!headroom.stop(fresh, true) && headroom.cautious && !headroom.holding);
+        fresh.kernel = 294 * 1024;
         assert(headroom.stop(fresh, true));
         fresh.kernel = UINT64_MAX;
         assert(headroom.stop(fresh, true));
+    }
+    {
+        // Reproduce the Pad baseline and the first demand-paged boot. The
+        // service can proceed at a reduced rate at 258 MiB of page tables.
+        Monitor pad;
+        auto sample = m;
+        sample.free = 1624328;
+        sample.available = 4730880;
+        sample.tables = 202652;
+        sample.kernel = 221558;
+        assert(!pad.stop(sample));
+        sample.free = 1269856;
+        sample.available = 4409344;
+        sample.tables = 264312;
+        sample.kernel = 261535;
+        assert(!pad.stop(sample, true) && !pad.holding && pad.cautious);
+        sample.free = 961928;
+        assert(!pad.stop(sample, true) && pad.holding);
+        for (unsigned i = 1; i <= 319; ++i) assert(!pad.exhausted(i));
+        sample.free = 1080000;
+        assert(!pad.stop(sample, true) && !pad.holding && !pad.exhausted(320));
+        sample.free = 778 * 1024;
+        assert(pad.stop(sample, true));
+        sample.free = 1300000;
+        sample.tables = 364 * 1024;
+        assert(pad.stop(sample, true));
     }
     struct Task { bool used, exited; };
     Task tasks[] = {{true, false}, {false, false}, {true, true}};
@@ -109,6 +142,9 @@ int main()
     burst.peak = 31;
     assert(delayMicros(burst, 1000000) == 0);
     assert(delayMicros(burst, 1020000) == 160000);
+    burst.cautious = true;
+    assert(delayMicros(burst, 2000000) == 0);
+    assert(delayMicros(burst, 2020000) == 340000);
     burst.hold = true;
     assert(delayMicros(burst, 1020000) == 0);
     char proxy[] = "/usr/libexec/xpcproxy", service[] = "com.apple.WindowServer", privateArg[] = "file name";
