@@ -2,7 +2,9 @@
 #include "ohos/cache_text.h"
 #include <cassert>
 #include <cstdio>
+#include <fcntl.h>
 #include <pthread.h>
+#include <sys/wait.h>
 
 using namespace honguo::cache_text;
 
@@ -18,13 +20,17 @@ int main()
     assert(!eligible(base - page, page) && !eligible(base + extent, page));
     assert(!eligible(base, UINT64_MAX) && !eligible(base + 1, page));
     assert(!track(base, page - 1) && !track(base, 0));
+    // Cold pages retain the file contents after MADV_DONTNEED.
+    int fd = memfd_create("cache-text-test", MFD_CLOEXEC);
+    assert(fd >= 0 && !ftruncate(fd, 2 * page));
+    const uint32_t first[] = {0x52800540, 0xd65f03c0}; // mov w0,#42; ret
+    const uint32_t next[] = {0x528009a0, 0xd65f03c0};  // mov w0,#77; ret
+    assert(pwrite(fd, first, sizeof first, 0) == sizeof first);
+    assert(pwrite(fd, next, sizeof next, page) == sizeof next);
     auto *memory = static_cast<uint32_t *>(mmap(reinterpret_cast<void *>(base), 2 * page,
-        PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
+        PROT_READ, MAP_PRIVATE | MAP_FIXED_NOREPLACE, fd, 0));
+    close(fd);
     assert(memory == reinterpret_cast<uint32_t *>(base));
-    // Test guest: mov w0,#42; ret.
-    memory[0] = 0x52800540;
-    memory[1] = 0xd65f03c0;
-    assert(mprotect(memory, 2 * page, PROT_READ) == 0);
     assert(!fault(SEGV_ACCERR, base, base));
     assert(track(base, 2 * page));
     assert(!fault(SEGV_MAPERR, base, base) && !fault(SEGV_ACCERR, base, base + page));
@@ -39,8 +45,39 @@ int main()
     assert(call() == 42);
     forget(base - 1, 2);
     assert(!fault(SEGV_ACCERR, base, base) && pages[1] == Cold);
+    Session session(true);
+    session.child();
+    assert(history);
+    auto second = reinterpret_cast<int (*)()>(memory + page / 4);
+    for (unsigned i = 0; i < 3; ++i) {
+        pid_t child = fork();
+        assert(child >= 0);
+        if (!child) {
+            if (i < 2) {
+                assert(pages[1] == Cold);
+                assert(fault(SEGV_ACCERR, base + page, base + page));
+            } else {
+                assert(pages[1] == Live);
+            }
+            assert(second() == 77);
+            _exit(0);
+        }
+        int status;
+        assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+        Guard guard;
+        warm();
+        assert(pages[1] == (i ? Live : Cold));
+    }
+    assert(history->copies == 2 && history->repeats == 1 && history->warmed == 1);
     forget(base + page, UINT64_MAX);
+    history->touch(0);
+    history->touch(0);
+    {
+        Guard guard;
+        warm();
+    }
+    assert(pages[0] == Absent && history->warmed == 1);
     assert(!fault(SEGV_ACCERR, base + page, base + page));
     assert(munmap(memory, page * 2) == 0);
-    puts("cache text: first fetch, concurrent publication and revocation OK");
+    puts("cache text: concurrent publication, sibling reuse and revocation OK");
 }

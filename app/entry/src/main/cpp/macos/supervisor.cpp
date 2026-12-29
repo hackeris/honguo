@@ -1,6 +1,7 @@
 #include "session.h"
 #include "fixtures/ikernel_root.h"
 #include "ohos/pressure.h"
+#include "ohos/cache_history.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -230,7 +231,7 @@ void publish(int fd, const Report &report)
     send(fd, &report, sizeof report, MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
-int desktopMemory(Report &report, Channel *log, bool trace)
+int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool trace)
 {
     pressure::Memory mem;
     const int error = pressure::sample(mem);
@@ -238,23 +239,29 @@ int desktopMemory(Report &report, Channel *log, bool trace)
         snprintf(report.phase, sizeof report.phase, "memory-sample");
         return error;
     }
-    if (mem.low()) snprintf(report.phase, sizeof report.phase, "memory-guard");
+    const bool stop = monitor.stop(mem);
+    if (stop) snprintf(report.phase, sizeof report.phase, "memory-guard");
 #ifdef HONGUO_TEST_ROOT
-    if (log && (trace || mem.low())) {
+    if (log && (trace || stop)) {
         char line[320];
         const int n = snprintf(line, sizeof line, "host-memory KiB free=%llu available=%llu anon=%llu "
             "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d\n",
             static_cast<unsigned long long>(mem.free), static_cast<unsigned long long>(mem.available),
             static_cast<unsigned long long>(mem.anon), static_cast<unsigned long long>(mem.shmem),
             static_cast<unsigned long long>(mem.tables), static_cast<unsigned long long>(mem.kernel),
-            static_cast<unsigned long long>(mem.gpu), static_cast<unsigned long long>(mem.cma), mem.low());
+            static_cast<unsigned long long>(mem.gpu), static_cast<unsigned long long>(mem.cma), stop);
         if (n > 0 && size_t(n) < sizeof line) log->diagnostics.record(line, n);
+        if (const auto *h = cache_text::history) {
+            const int size = snprintf(line, sizeof line, "host-text forks=%u copies=%u repeats=%u warmed=%u\n",
+                h->forks.load(), h->copies.load(), h->repeats.load(), h->warmed.load());
+            if (size > 0 && size_t(size) < sizeof line) log->diagnostics.record(line, size);
+        }
     }
 #else
     (void)log;
     (void)trace;
 #endif
-    return mem.low() ? ENOMEM : 0;
+    return stop ? ENOMEM : 0;
 }
 
 int run(int fd, const Request &request, const char *dir, Entry entry, Report &report)
@@ -271,9 +278,11 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     Channel output, log;
     if (int error = output.openPipe()) return error;
     if (int error = log.openPipe()) return error;
+    pressure::Monitor monitor;
     if (request.mode == Mode::Desktop) {
-        if (int error = desktopMemory(report, nullptr, false)) return error;
+        if (int error = desktopMemory(monitor, report, nullptr, false)) return error;
     }
+    cache_text::Session textCache(request.mode == Mode::Desktop);
     const pid_t owner = getpid();
     const pid_t pid = fork();
     if (pid < 0) return errno;
@@ -283,6 +292,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
             dup2(log.fds[1], 2) < 0) _exit(125);
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         if (getppid() != owner) _exit(125);
+        textCache.child();
         closeInherited();
         _exit(entry(static_cast<int>(args.size()), argv.data()));
     }
@@ -320,7 +330,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         if (events[2].revents) log.drain(report.diagnostic);
         if (!error && request.mode == Mode::Desktop && Clock::now() >= nextSample) {
             const auto now = Clock::now();
-            error = desktopMemory(report, &log, now >= nextTrace);
+            error = desktopMemory(monitor, report, &log, now >= nextTrace);
             if (now >= nextTrace) nextTrace = now + std::chrono::seconds(1);
             nextSample = now + std::chrono::milliseconds(50);
         }

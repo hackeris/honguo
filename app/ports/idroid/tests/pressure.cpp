@@ -19,6 +19,18 @@ int main()
         "SwapFree: 11274432 kB\nShmem: 76680 kB\nPageTables: 137768 kB\nCmaFree: 948200 kB\n"
         "GpuTotalUsed: 56252 kB\n", m));
     assert(!m.low() && m.shmem == 76680 && m.tables == 137768 && m.gpu == 56252 && m.cma == 948200);
+    Monitor monitor;
+    m.free = 748600;
+    for (int i = 0; i < 10; ++i) assert(!monitor.stop(m));
+    m.tables = 360000;
+    assert(!monitor.stop(m) && !monitor.stop(m));
+    m.free = 900000;
+    assert(!monitor.stop(m));
+    m.free = 730000;
+    assert(!monitor.stop(m) && !monitor.stop(m) && monitor.stop(m));
+    m.free = 520000;
+    assert(Monitor{}.stop(m));
+    m.free = 1106540;
     m.available = 1400000;
     assert(m.low());
     m.total = 32 * 1024 * 1024;

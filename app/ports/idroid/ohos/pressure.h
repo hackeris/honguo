@@ -16,11 +16,35 @@ namespace honguo::pressure {
 struct Memory {
     uint64_t total{}, free{}, available{}, tables{}, kernel{}, shmem{}, gpu{}, cma{}, anon{};
 
-    bool low() const
+    uint64_t reserve() const
     {
         constexpr uint64_t cap = 768 * 1024;
-        const uint64_t reserve = total / 16 < cap ? total / 16 : cap;
-        return free < reserve || available < 2 * reserve;
+        return total / 16 < cap ? total / 16 : cap;
+    }
+
+    bool low() const
+    {
+        // Temporary dips during package installation and file reads are
+        // common. Keep a hard margin before the observed fork failures.
+        return free < reserve() * 5 / 6 || available < reserve() * 2;
+    }
+};
+
+struct Monitor {
+    unsigned consecutive{};
+
+    bool stop(const Memory &mem)
+    {
+        if (mem.low()) return true;
+        // Only treat the upper band as pressure when available memory
+        // is also falling short, or page tables take a large fraction.
+        if (mem.free < mem.reserve() &&
+            (mem.available < mem.reserve() * 6 || mem.tables > mem.total / 40)) {
+            if (++consecutive >= 3) return true;
+        } else {
+            consecutive = 0;
+        }
+        return false;
     }
 };
 

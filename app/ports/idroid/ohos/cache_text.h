@@ -2,6 +2,7 @@
 #pragma once
 
 #include "code_pages.h"
+#include "cache_history.h"
 #include <atomic>
 #include <csignal>
 #ifdef HONGUO_DEBUG_FAULTS
@@ -15,9 +16,6 @@
 // is published RX before it is moved atomically into the guest range.
 namespace honguo::cache_text {
 
-constexpr uintptr_t base = 0x180000000ull;
-constexpr uintptr_t extent = 8ull << 30;
-constexpr size_t page = 16384;
 enum State : uint8_t { Absent, Cold, Live };
 inline State pages[extent / page]{};
 inline std::atomic_flag gate = ATOMIC_FLAG_INIT;
@@ -76,6 +74,51 @@ inline void release_reads(uint64_t addr, uint64_t len)
     }
 }
 
+// Caller holds the cache gate and checked the state of the source mapping.
+inline bool materialize(size_t index)
+{
+    void *at = reinterpret_cast<void *>(base + index * page);
+    void *copy = mmap(nullptr, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    if (copy == MAP_FAILED) return false;
+    memcpy(copy, at, page);
+    if (publish_code(copy, page, PROT_READ | PROT_EXEC) ||
+        mremap(copy, page, page, MREMAP_MAYMOVE | MREMAP_FIXED, at) == MAP_FAILED) {
+        munmap(copy, page);
+        return false;
+    }
+    pages[index] = Live;
+    return true;
+}
+
+// Called with the VM lock and cache gate held in launchd. When two
+// descendants needed a page independently, future children can inherit
+// the parent's RX copy by fork. Cap work per fork and per session.
+inline void warm()
+{
+    constexpr auto order = std::memory_order_relaxed;
+    if (!history || leader != getpid()) return;
+    history->forks.fetch_add(1, order);
+    constexpr unsigned maxPages = (64 << 20) / page;
+    const unsigned prior = history->warmed.load(order);
+    if (prior >= maxPages) return;
+    unsigned budget = maxPages - prior;
+    if (budget > 96) budget = 96;
+    for (size_t slot = 0; slot < extent / page / 64 && budget; ++slot) {
+        auto &record = history->requested[slot];
+        if (!record.load(order)) continue;
+        auto pending = record.exchange(0, order);
+        while (pending && budget) {
+            const size_t index = slot * 64 + __builtin_ctzll(pending);
+            pending &= pending - 1;
+            if (pages[index] != Cold) continue;
+            if (!materialize(index)) return;
+            history->warmed.fetch_add(1, order);
+            --budget;
+        }
+        if (pending) record.fetch_or(pending, order);
+    }
+}
+
 inline bool fault(int code, uintptr_t pc, uintptr_t address)
 {
 #ifdef HONGUO_DEBUG_FAULTS
@@ -92,19 +135,11 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address)
     Guard guard;
     if (pages[index] == Absent) return false;
     if (pages[index] == Live) return true; // another thread handled the same instruction fetch
-    void *at = reinterpret_cast<void *>(base + index * page);
-    void *copy = mmap(nullptr, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (copy == MAP_FAILED) return false;
 #ifdef HONGUO_DEBUG_FAULTS
     if (fetchStats) fetchStats->stage.store(2, std::memory_order_relaxed);
 #endif
-    memcpy(copy, at, page);
-    if (publish_code(copy, page, PROT_READ | PROT_EXEC) ||
-        mremap(copy, page, page, MREMAP_MAYMOVE | MREMAP_FIXED, at) == MAP_FAILED) {
-        munmap(copy, page);
-        return false;
-    }
-    pages[index] = Live;
+    if (!materialize(index)) return false;
+    if (history) history->touch(index);
 #ifdef HONGUO_DEBUG_FAULTS
     if (fetchStats) {
         fetchStats->stage.store(3, std::memory_order_relaxed);
