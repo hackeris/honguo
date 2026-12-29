@@ -1,0 +1,19 @@
+diff --git a/kernel/proc.cpp b/kernel/proc.cpp
+index 982850595db96fae062f7ca344a7c05f3dce0528..29918b1405f5949a5b52a61c4c54de656bf7ee1f 100644
+--- a/kernel/proc.cpp
++++ b/kernel/proc.cpp
+@@ -3854,10 +3854,11 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
+     }
+     pslot = -1;
+ #ifdef __OHOS__
+-    if (!honguo::pressure::canSpawn(g->procs)) {
++    const char* job = self().pid == 1 ? honguo::pressure::systemLabel(spawn_path, argv.data) : nullptr;
++    if (!honguo::pressure::canSpawn(g->procs, job)) {
+ #ifdef HONGUO_DEBUG_FAULTS
+-      if (self().pid == 1 && honguo::pressure::budget->denied.load() <= 128)
+-        ILOG(kLoad, "host-budget unavailable %s", honguo::pressure::systemLabel(spawn_path, argv.data));
++      if (job && honguo::pressure::budget->denied.load() <= 128)
++        ILOG(kLoad, "host-budget unavailable %s", job);
+ #endif
+       return trap::Sys::fail(d::EAGAIN_);
+     }

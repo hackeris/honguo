@@ -34,3 +34,4 @@ ohos-cache-source-release.patch
 ohos-service-budget-log.patch
 ohos-launchd-pacing.patch
 ohos-release-index-reads.patch
+ohos-login-admission.patch

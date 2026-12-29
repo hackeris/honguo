@@ -248,12 +248,13 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
     if (log && (trace || stop)) {
         char line[320];
         const int n = snprintf(line, sizeof line, "host-memory KiB free=%llu available=%llu anon=%llu "
-            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d peak=%u denied=%u hold=%d\n",
+            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d peak=%u denied=%u hold=%d delayed=%u\n",
             static_cast<unsigned long long>(mem.free), static_cast<unsigned long long>(mem.available),
             static_cast<unsigned long long>(mem.anon), static_cast<unsigned long long>(mem.shmem),
             static_cast<unsigned long long>(mem.tables), static_cast<unsigned long long>(mem.kernel),
             static_cast<unsigned long long>(mem.gpu), static_cast<unsigned long long>(mem.cma), stop,
-            tasks ? tasks->peak.load() : 0, tasks ? tasks->denied.load() : 0, monitor.holding);
+            tasks ? tasks->peak.load() : 0, tasks ? tasks->denied.load() : 0, monitor.holding,
+            tasks ? tasks->postponed.load() : 0);
         if (n > 0 && size_t(n) < sizeof line) log->diagnostics.record(line, n);
         if (const auto *h = cache_text::history) {
             const int size = snprintf(line, sizeof line, "host-text forks=%u copies=%u repeats=%u warmed=%u\n",
@@ -314,6 +315,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     using Clock = std::chrono::steady_clock;
     const auto deadline = Clock::now() + std::chrono::seconds(request.mode == Mode::Fixture ? 60 : 240);
     auto nextSample = Clock::now();
+    const auto initialLaunch = nextSample + std::chrono::seconds(60);
     auto nextTrace = nextSample;
 #ifdef HONGUO_TEST_ROOT
     auto nextReport = Clock::now() + std::chrono::seconds(2);
@@ -336,6 +338,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         if (events[2].revents) log.drain(report.diagnostic);
         if (!error && request.mode == Mode::Desktop && Clock::now() >= nextSample) {
             const auto now = Clock::now();
+            if (now >= initialLaunch) pressure::budget->starting.store(false);
             error = desktopMemory(monitor, report, &log, now >= nextTrace);
             if (now >= nextTrace) nextTrace = now + std::chrono::seconds(1);
             nextSample = now + std::chrono::milliseconds(50);

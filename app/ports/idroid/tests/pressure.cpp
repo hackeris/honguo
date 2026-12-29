@@ -58,6 +58,13 @@ int main()
     Task tasks[] = {{true, false}, {false, false}, {true, true}};
     {
         SessionBudget session(2);
+        assert(!canSpawn(tasks, "org.cups.cupsd"));
+        assert(budget->denied == 0 && budget->postponed == 1);
+        assert(canSpawn(tasks, "com.apple.authd"));
+        assert(canSpawn(tasks, "com.apple.WindowServer"));
+        assert(canSpawn(tasks, "org.cups.cupsd.other"));
+        budget->starting = false;
+        assert(canSpawn(tasks, "org.cups.cupsd"));
         assert(budget && canSpawn(tasks) && budget->peak == 2);
         tasks[1].used = true;
         assert(!canSpawn(tasks) && budget->denied == 1);

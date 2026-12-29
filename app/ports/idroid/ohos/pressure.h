@@ -19,6 +19,8 @@ struct Budget {
     unsigned capacity;
     std::atomic<unsigned> peak{}, denied{};
     std::atomic<bool> hold{};
+    std::atomic<bool> starting{true};
+    std::atomic<unsigned> postponed{};
     std::atomic<uint64_t> nextMicros{};
 };
 inline Budget *budget = nullptr;
@@ -63,6 +65,22 @@ inline const char *systemLabel(const char *path, char *const *args)
     return job;
 }
 
+// Leave space for the login session during the initial launchd burst.
+// These jobs can be retried later without editing the system job cache.
+inline bool background(const char *label)
+{
+    constexpr const char *jobs[] = {
+        "org.cups.cupsd", "com.apple.airportd", "dev.idroid.location",
+        "com.apple.locationd", "com.apple.geod",
+        "com.apple.PerfPowerTelemetryClientRegistrationService",
+        "com.apple.mediaremoted", "com.apple.contextstored"
+    };
+    if (!label) return false;
+    for (const auto *name : jobs)
+        if (!strcmp(label, name)) return true;
+    return false;
+}
+
 struct SessionBudget {
     explicit SessionBudget(unsigned capacity)
     {
@@ -80,7 +98,7 @@ struct SessionBudget {
     }
 };
 
-template<class Tasks> bool canSpawn(const Tasks &tasks)
+template<class Tasks> bool canSpawn(const Tasks &tasks, const char *label = nullptr)
 {
     if (!budget) return true;
     unsigned live = 0;
@@ -88,6 +106,10 @@ template<class Tasks> bool canSpawn(const Tasks &tasks)
         if (task.used && !task.exited) ++live;
     if (live >= budget->capacity || budget->hold.load()) {
         budget->denied.fetch_add(1);
+        return false;
+    }
+    if (budget->starting.load() && background(label) && budget->postponed.load() < 64) {
+        budget->postponed.fetch_add(1);
         return false;
     }
     if (budget->peak.load() <= live) budget->peak.store(live + 1);
