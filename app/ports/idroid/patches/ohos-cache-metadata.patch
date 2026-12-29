@@ -1,0 +1,21 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index 830e5bf37b5a20a5cd827494933004a51bb2b418..ea5747c39654cc6c68d85ece00a87de4b76d2a04 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -8,6 +8,7 @@
+ #include "ohos/cache_rebase.h"
+ #include "ohos/cache_text.h"
+ #include "ohos/cache_image.h"
++#include "ohos/cache_read.h"
+ #include "ohos/footprint.h"
+ #include "ohos/index_window.h"
+ #include "mac_allocator.h"
+@@ -392,6 +393,8 @@ void map_cache_file(const char* host_path, bool first) {
+              MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(cm.file_off));
+     if (r == MAP_FAILED) fatal("map %s @%#llx: %s", host_path, (unsigned long long)cm.addr, strerror(errno));
+ #ifdef __OHOS__
++    if (honguo::cache_image::enabled && cm.init_prot == 1 && !(cm.max_prot & 6))
++      honguo::cache_read::prepare(fd, r, cm.size, cm.file_off);
+     if ((cm.max_prot & 2) && identity::mac()) {
+       if (int e = honguo::cache::rebase(fd, r, cm.size, cm.file_off, to_host_prot(cm.init_prot),
+                                          g_cache.base, g_cache.size))

@@ -9,6 +9,7 @@
 #include <vector>
 #ifdef HONGUO_DEBUG_FAULTS
 #include "fetch_stats.h"
+#include "cache_read.h"
 #endif
 #include <cstring>
 
@@ -155,7 +156,12 @@ inline void warm()
 {
     constexpr auto order = std::memory_order_relaxed;
     if (!history || leader != getpid()) return;
-    history->forks.fetch_add(1, order);
+    const unsigned forkNumber = history->forks.fetch_add(1, order) + 1;
+#ifdef HONGUO_DEBUG_FAULTS
+    cache_read::trace(forkNumber);
+#else
+    (void)forkNumber;
+#endif
     constexpr unsigned maxPages = (64 << 20) / page;
     const unsigned prior = history->warmed.load(order);
     if (prior >= maxPages) return;
