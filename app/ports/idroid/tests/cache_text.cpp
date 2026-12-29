@@ -46,6 +46,39 @@ static void checkIndexWindow()
     assert(stale.word(pc) == 42 && truncated.word(pc) == 42);
 }
 
+static void checkRuns()
+{
+    constexpr auto begin = base + 60 * page;
+    auto *p = static_cast<uint32_t *>(mmap(reinterpret_cast<void *>(begin), 6 * page,
+        PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
+    assert(p != MAP_FAILED && track(begin, 6 * page));
+    for (size_t i = 0; i < 6; ++i) {
+        assert(deferThreadRead(begin + i * page, 5));
+        p[i * page / 4] = 0xd53bd065;
+    }
+    finishThreadReads();
+    p[page / 4] = 0;
+    assert(!materialize(60, 2) && pages[60] == Cold && pages[61] == Cold);
+    assert(p[0] == 0xd53bd065);
+    p[page / 4] = 0xd53bd065;
+    assert(!mprotect(p, 6 * page, PROT_READ));
+    for (unsigned i = 60; i < 66; ++i)
+        for (unsigned j = 0; j < shareAfter; ++j) history->touch(i);
+    forget(begin + 2 * page, page);
+    const auto before = history->warmed.load();
+    {
+        Guard guard;
+        warm();
+    }
+    assert(history->warmed.load() == before + 5);
+    for (size_t i = 0; i < 6; ++i) {
+        assert(pages[60 + i] == (i == 2 ? Absent : Live));
+        assert(p[i * page / 4] == (i == 2 ? 0xd53bd065 : 0xaa1203e5));
+    }
+    reset();
+    assert(!munmap(p, 6 * page));
+}
+
 int main()
 {
     checkIndexWindow();
@@ -92,11 +125,11 @@ int main()
     session.child();
     assert(history);
     auto second = reinterpret_cast<int (*)()>(memory + page / 4);
-    for (unsigned i = 0; i < 3; ++i) {
+    for (unsigned i = 0; i <= shareAfter; ++i) {
         pid_t child = fork();
         assert(child >= 0);
         if (!child) {
-            if (i < 2) {
+            if (i < shareAfter) {
                 assert(pages[1] == Cold);
                 assert(fault(SEGV_ACCERR, base + page, base + page));
             } else {
@@ -109,12 +142,11 @@ int main()
         assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
         Guard guard;
         warm();
-        assert(pages[1] == (i ? Live : Cold));
+        assert(pages[1] == (i + 1 >= shareAfter ? Live : Cold));
     }
-    assert(history->copies == 2 && history->repeats == 1 && history->warmed == 1);
+    assert(history->copies == shareAfter && history->repeats == shareAfter - 1 && history->warmed == 1);
     forget(base + page, UINT64_MAX);
-    history->touch(0);
-    history->touch(0);
+    for (unsigned i = 0; i < shareAfter; ++i) history->touch(0);
     {
         Guard guard;
         warm();
@@ -124,5 +156,6 @@ int main()
     assert(!readCount && !threadReads);
     assert(!fault(SEGV_ACCERR, base + page, base + page));
     assert(munmap(memory, page * 2) == 0);
+    checkRuns();
     puts("cache text: concurrent publication, sibling reuse and revocation OK");
 }

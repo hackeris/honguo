@@ -12,6 +12,10 @@ namespace honguo::cache_text {
 constexpr uintptr_t base = 0x180000000ull;
 constexpr uintptr_t extent = 8ull << 30;
 constexpr size_t page = 16384;
+// A pair of related daemons can share a framework that the next dozen
+// children never execute. Require one more fetch before paying for a
+// permanent mapping inherited by every subsequent task.
+constexpr unsigned shareAfter = 3;
 
 // The only cross-process information is page popularity. Each process
 // publishes its own verified cache bytes. Child writes cannot contribute
@@ -25,10 +29,11 @@ struct History {
     {
         constexpr auto order = std::memory_order_relaxed;
         copies.fetch_add(1, order);
-        if (hits[index].load(order) < 2) {
+        if (hits[index].load(order) < shareAfter) {
             const unsigned previous = hits[index].fetch_add(1, order);
             if (!previous) return;
-            if (previous == 1) requested[index / 64].fetch_or(UINT64_C(1) << (index % 64), order);
+            if (previous + 1 == shareAfter)
+                requested[index / 64].fetch_or(UINT64_C(1) << (index % 64), order);
         }
         repeats.fetch_add(1, order);
     }

@@ -125,25 +125,32 @@ inline void release_reads(uint64_t addr, uint64_t len)
 }
 
 // Caller holds the cache gate and checked the state of the source mapping.
-inline bool materialize(size_t index)
+inline bool materialize(size_t index, size_t count = 1)
 {
+    if (!count || count > 64 || index > extent / page - count) return false;
+    const size_t bytes = count * page;
     void *at = reinterpret_cast<void *>(base + index * page);
-    void *copy = mmap(nullptr, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    void *copy = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (copy == MAP_FAILED) return false;
-    memcpy(copy, at, page);
-    if (!translateThreadReads(base + index * page, copy) ||
-        publish_code(copy, page, PROT_READ | PROT_EXEC) ||
-        mremap(copy, page, page, MREMAP_MAYMOVE | MREMAP_FIXED, at) == MAP_FAILED) {
-        munmap(copy, page);
+    memcpy(copy, at, bytes);
+    for (size_t offset = 0; offset < bytes; offset += page) {
+        if (!translateThreadReads(base + index * page + offset, static_cast<char *>(copy) + offset)) {
+            munmap(copy, bytes);
+            return false;
+        }
+    }
+    if (publish_code(copy, bytes, PROT_READ | PROT_EXEC) ||
+        mremap(copy, bytes, bytes, MREMAP_MAYMOVE | MREMAP_FIXED, at) == MAP_FAILED) {
+        munmap(copy, bytes);
         return false;
     }
-    pages[index] = Live;
+    memset(pages + index, Live, count);
     return true;
 }
 
-// Called with the VM lock and cache gate held in launchd. When two
-// descendants needed a page independently, future children can inherit
-// the parent's RX copy by fork. Cap work per fork and per session.
+// Called with the VM lock and cache gate held in launchd. Publish adjacent
+// hot pages in a single mapping to avoid inheriting a VMA per page. Never
+// cross an unrequested, live or revoked page.
 inline void warm()
 {
     constexpr auto order = std::memory_order_relaxed;
@@ -159,12 +166,19 @@ inline void warm()
         if (!record.load(order)) continue;
         auto pending = record.exchange(0, order);
         while (pending && budget) {
-            const size_t index = slot * 64 + __builtin_ctzll(pending);
+            const unsigned first = __builtin_ctzll(pending);
+            const size_t index = slot * 64 + first;
             pending &= pending - 1;
             if (pages[index] != Cold) continue;
-            if (!materialize(index)) return;
-            history->warmed.fetch_add(1, order);
-            --budget;
+            unsigned count = 1;
+            while (count < budget && first + count < 64 &&
+                   (pending & (UINT64_C(1) << (first + count))) && pages[index + count] == Cold) {
+                pending &= pending - 1;
+                ++count;
+            }
+            if (!materialize(index, count)) return;
+            history->warmed.fetch_add(count, order);
+            budget -= count;
         }
         if (pending) record.fetch_or(pending, order);
     }
