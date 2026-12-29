@@ -94,6 +94,41 @@ static void checkExec()
     assert(!munmap(words, size));
 }
 
+static void checkLinkEdit()
+{
+    constexpr size_t size = 32ull << 20;
+    auto &view = honguo::cache_read::linkEdit;
+    char path[] = "/tmp/honguo-XXXXXX.dyldlinkedit";
+    const int fd = mkstemps(path, sizeof(".dyldlinkedit") - 1);
+    assert(fd >= 0 && !ftruncate(fd, size + page));
+    struct stat st{};
+    assert(!fstat(fd, &st));
+    const uint32_t marker = 0x1443;
+    assert(pwrite(fd, &marker, sizeof marker, page) == sizeof marker);
+    close(fd);
+    auto *window = static_cast<const volatile uint32_t *>(mmap(reinterpret_cast<void *>(base), size,
+        PROT_READ, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
+    assert(window != MAP_FAILED && !*window);
+    view.remember("other", st, base, size, page);
+    view.remember(path, st, base, page, page);
+    view.remember(path, st, base + 1, size, page);
+    assert(!view.length);
+    view.remember(path, st, base, size, page * 2);
+    assert(!view.refresh() && !*window);
+    view.remember(path, st, base, size, page);
+    forget(base - page, page);
+    forget(base + size, page);
+    assert(view.length == size);
+    assert(!fault(SEGV_ACCERR, base, base));
+    forget(base + size - page, page);
+    assert(!view.length && !view.refresh() && !*window);
+    view.remember(path, st, base, size, page);
+    assert(!view.refresh() && *window == marker);
+    assert(!unlink(path) && !view.refresh() && *window == marker);
+    reset();
+    assert(!view.length && !munmap(reinterpret_cast<void *>(base), size));
+}
+
 static void checkLargeRun()
 {
     constexpr auto size = minColdRun * 2;
@@ -155,6 +190,7 @@ int main()
     reset();
     checkExec();
     checkLargeRun();
+    checkLinkEdit();
     assert(!eligible(base - page, page) && !eligible(base + extent, page));
     assert(!eligible(base, UINT64_MAX) && !eligible(base + 1, page));
     assert(!track(base, page - 1) && !track(base, 0));

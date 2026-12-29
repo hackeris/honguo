@@ -52,3 +52,4 @@ ohos-runtime-fd.patch
 ohos-cache-exec.patch
 ohos-mac-input.patch
 ohos-panel-peer.patch
+ohos-startup-linkedit.patch

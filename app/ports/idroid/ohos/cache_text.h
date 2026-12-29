@@ -4,13 +4,13 @@
 #include "cache_gate.h"
 #include "code_pages.h"
 #include "cache_history.h"
+#include "cache_read.h"
 #include <algorithm>
 #include <atomic>
 #include <csignal>
 #include <vector>
 #ifdef HONGUO_DEBUG_FAULTS
 #include "fetch_stats.h"
-#include "cache_read.h"
 #include "cache_data.h"
 #endif
 #include <cstring>
@@ -89,6 +89,7 @@ inline bool eligible(uint64_t addr, uint64_t len)
 // Called by the loader before guest threads are runnable.
 inline void reset()
 {
+    cache_read::linkEdit.length = 0;
     threadReads = nullptr;
     readCount = 0;
     threadSites.clear();
@@ -110,6 +111,7 @@ inline void forget(uint64_t addr, uint64_t len)
     const uint64_t lo = addr <= base ? 0 : (addr - base) / page;
     const uint64_t hi = len >= base + extent - addr ? extent / page : (addr + len - base + page - 1) / page;
     Guard guard;
+    cache_read::linkEdit.forget(addr, len);
     memset(pages + lo, Absent, hi - lo);
 }
 

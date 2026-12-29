@@ -92,6 +92,9 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 切换程序时新增翻译页不足 1 MiB 就沿用原映射。首次 `workq_open` 还可回收 dyld
 初始化读取留下的页表。核对调用位置早于工作线程创建，并保留镜像所属线程检查、
 `lone_guest_thread` 和缓存锁。任一前提不满足就跳过回收，照常启动来宾。
+附加的 `ohos-startup-linkedit.patch` 只重建 `.dyldlinkedit` 中最初和最高权限均为只读的
+大映射。任何覆盖该段的撤销、改写或保护变更都取消本次镜像的资格。合并时保留
+`cache_text::forget` 的通知与 `map_shared_cache` 的重置，切勿将元数据纳入代码发布。
 更新后运行 `tests/cache_text.cpp`，在 Pad 对比 `host-refresh` 的瞬时变化、
 `host-exec` 的 `ptKiB`、`loadUs`、稳定后的 VmPTE 和实际终端命令输出。
 

@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include "index_window.h"
+#include <cerrno>
 #include <cstdint>
+#include <string>
+#include <string_view>
 #include <fcntl.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -10,6 +14,50 @@
 #endif
 
 namespace honguo::cache_read {
+
+// dyld looks up symbols throughout the 1.6 GiB LINKEDIT subcache while
+// launching each process. Do not treat these files as executable text.
+// A guest VM change anywhere in the range retires the entire view.
+struct LinkEdit {
+    uint64_t address{}, length{}, offset{};
+    dev_t device{};
+    ino_t inode{};
+    std::string source;
+
+    void remember(const char *path, const struct stat &st, uintptr_t start, size_t bytes, uint64_t pos)
+    {
+        if (!start || start > UINTPTR_MAX - bytes || bytes < (32u << 20) || ((start | bytes | pos) & 0x3fff) ||
+            !std::string_view(path).ends_with(".dyldlinkedit")) return;
+        address = start;
+        length = bytes;
+        offset = pos;
+        device = st.st_dev;
+        inode = st.st_ino;
+        source = path;
+    }
+
+    void forget(uint64_t start, uint64_t bytes)
+    {
+        if (bytes && length && start < address + length && (start >= address || bytes > address - start))
+            length = 0;
+    }
+
+    // As for refreshCold, only while the guest is single threaded and the
+    // read-only cache has no changes. Verify the same backing file first.
+    int refresh() const
+    {
+        if (!length) return 0;
+        const int fd = cache_text::openSource(source.c_str(), device, inode, offset, length);
+        if (fd < 0) return 0;
+        void *at = mmap(reinterpret_cast<void *>(address), length, PROT_READ,
+                        MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(offset));
+        const int err = at == MAP_FAILED ? errno : 0;
+        if (!err) (void)madvise(at, length, MADV_RANDOM);
+        close(fd);
+        return err;
+    }
+};
+inline LinkEdit linkEdit;
 
 #ifdef HONGUO_DEBUG_FAULTS
 struct Region { void *address; size_t length; };
