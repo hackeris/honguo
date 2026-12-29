@@ -6,7 +6,9 @@ namespace honguo {
 
 inline constexpr char kControl[] = "honguoSession";
 inline constexpr char kChild[] = "libhonguo_ikernel.so:RunHonguoSession";
-enum class Mode : int32_t { Fixture = 1, Echo, Desktop };
+inline constexpr char kImage[] = "macImage";
+inline constexpr char kInstaller[] = "libhonguo_installer.so:RunHonguoInstaller";
+enum class Mode : int32_t { Fixture = 1, Echo, Desktop, Install };
 enum class Stage : int32_t { Preparing, Running, Stopping, Exited, Failed };
 
 struct Request {
@@ -21,6 +23,9 @@ struct Report {
     int32_t exitCode = -1;
     int32_t signal = 0;
     int32_t pid = -1;
+    uint64_t bytes = 0;
+    uint64_t files = 0;
+    char phase[24]{};
     char output[128]{};
     char diagnostic[512]{};
 };

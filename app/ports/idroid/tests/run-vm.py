@@ -6,7 +6,9 @@ import os
 from pathlib import Path
 import shutil
 import subprocess
+import sys
 import tempfile
+from threading import Timer
 
 HERE = Path(__file__).resolve().parent
 CPP = HERE.parents[2] / "entry/src/main/cpp"
@@ -50,14 +52,23 @@ def main():
         with (root / "boot.cpio").open("wb") as out:
             subprocess.run(["cpio", "-o", "-H", "newc", "--quiet", "--owner", "0:0"],
                            cwd=root, input=files.encode(), stdout=out, check=True)
-        try:
-            result = subprocess.run(command, stdout=subprocess.PIPE, timeout=args.timeout)
-        except subprocess.TimeoutExpired as failure:
-            print((failure.stdout or b"").decode(errors="replace"), end="")
-            raise SystemExit("VM timed out")
-        print(result.stdout.decode(errors="replace"), end="")
-        if result.returncode or b"HONGUO_VM=PASS" not in result.stdout.splitlines():
-            raise SystemExit(1)
+        with subprocess.Popen(command, stdout=subprocess.PIPE) as vm:
+            timer = Timer(args.timeout, vm.kill)
+            timer.start()
+            passed = False
+            try:
+                for line in vm.stdout:
+                    sys.stdout.buffer.write(line)
+                    sys.stdout.buffer.flush()
+                    if line.startswith(b"HONGUO_VM="):
+                        passed = line.strip() == b"HONGUO_VM=PASS"
+                code = vm.wait()
+            finally:
+                timer.cancel()
+                if vm.poll() is None:
+                    vm.kill()
+            if code or not passed:
+                raise SystemExit(f"VM failed (QEMU status {code})")
 
 
 if __name__ == "__main__":

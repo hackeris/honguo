@@ -5,6 +5,7 @@
 #include <cerrno>
 #include <chrono>
 #include <cstring>
+#include <fcntl.h>
 #include <mutex>
 #include <string>
 #include <sys/socket.h>
@@ -19,6 +20,7 @@ int control = -1;
 int32_t child = -1;
 int32_t generation = 0;
 Report latest{Stage::Exited};
+Mode activeMode = Mode::Fixture;
 Clock::time_point deadline;
 
 void disconnect(int error)
@@ -44,7 +46,8 @@ void update()
             return;
         }
         if (size != sizeof next || next.stage < Stage::Running || next.stage > Stage::Failed ||
-            next.output[sizeof next.output - 1] || next.diagnostic[sizeof next.diagnostic - 1]) {
+            next.output[sizeof next.output - 1] || next.diagnostic[sizeof next.diagnostic - 1] ||
+            next.phase[sizeof next.phase - 1]) {
             disconnect(size == 0 ? EPIPE : EPROTO);
             return;
         }
@@ -54,27 +57,31 @@ void update()
     }
 }
 
-int launch(std::string dir, Request request)
+int launch(std::string dir, Request request, int image = -1)
 {
 #ifdef HONGUO_IKERNEL
     int sockets[2];
     if (socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, sockets)) return errno;
-    char key[] = "honguoSession";
-    NativeChildProcess_Fd input{key, sockets[1], nullptr};
+    std::string key(kControl), imageKey(kImage);
+    NativeChildProcess_Fd file{imageKey.data(), image, nullptr};
+    NativeChildProcess_Fd input{key.data(), sockets[1], image < 0 ? nullptr : &file};
     NativeChildProcess_Args args{dir.data(), {&input}};
     NativeChildProcess_Options options{};
     options.isolationMode = NCP_ISOLATION_MODE_NORMAL;
     control = sockets[0];
-    int error = OH_Ability_StartNativeChildProcess(kChild, args, options, &child);
+    const bool installing = request.mode == Mode::Install;
+    int error = OH_Ability_StartNativeChildProcess(installing ? kInstaller : kChild, args, options, &child);
     close(sockets[1]);
     if (error) return error;
     if (child <= 0 || child == getpid()) return EPROTO;
-    if (send(control, &request, sizeof request, MSG_NOSIGNAL) != sizeof request) return errno ? errno : EIO;
+    if (!installing && send(control, &request, sizeof request, MSG_NOSIGNAL) != sizeof request)
+        return errno ? errno : EIO;
     deadline = Clock::now() + std::chrono::seconds(15);
     return 0;
 #else
     (void)dir;
     (void)request;
+    (void)image;
     return ENOSYS;
 #endif
 }
@@ -86,30 +93,68 @@ napi_value number(napi_env env, int32_t value)
     return out;
 }
 
+bool readDir(napi_env env, napi_value value, std::string &dir)
+{
+    char buffer[512];
+    size_t length;
+    if (napi_get_value_string_utf8(env, value, buffer, sizeof buffer, &length) != napi_ok ||
+        !length || length >= sizeof buffer - 1 || length != strlen(buffer) || buffer[0] != '/') return false;
+    dir.assign(buffer, length);
+    return true;
+}
+
+int begin(const std::string &dir, Request request, int image = -1)
+{
+    std::lock_guard guard(lock);
+    update();
+    if (control >= 0) return -EBUSY;
+    latest = {};
+    activeMode = request.mode;
+    generation = generation == INT32_MAX ? 1 : generation + 1;
+    const int error = launch(dir, request, image);
+    if (error) disconnect(error);
+    return error ? -error : generation;
+}
+
 napi_value start(napi_env env, napi_callback_info info)
 {
     napi_value values[4];
     size_t argc = 4;
-    char dir[512];
-    size_t length;
+    std::string dir;
     int32_t mode;
     Request request{};
     if (napi_get_cb_info(env, info, &argc, values, nullptr, nullptr) != napi_ok || argc != 4 ||
-        napi_get_value_string_utf8(env, values[0], dir, sizeof dir, &length) != napi_ok ||
-        length == 0 || length >= sizeof dir - 1 || length != strlen(dir) || dir[0] != '/' ||
+        !readDir(env, values[0], dir) ||
         napi_get_value_int32(env, values[1], &mode) != napi_ok ||
         mode < static_cast<int>(Mode::Fixture) || mode > static_cast<int>(Mode::Desktop) ||
         napi_get_value_uint32(env, values[2], &request.width) != napi_ok ||
         napi_get_value_uint32(env, values[3], &request.height) != napi_ok) return number(env, -EINVAL);
     request.mode = static_cast<Mode>(mode);
-    std::lock_guard guard(lock);
-    update();
-    if (control >= 0) return number(env, -EBUSY);
-    latest = {};
-    ++generation;
-    int error = launch(dir, request);
-    if (error) disconnect(error);
-    return number(env, error ? -error : generation);
+    return number(env, begin(dir, request));
+}
+
+napi_value install(napi_env env, napi_callback_info info)
+{
+    napi_value values[2];
+    size_t argc = 2;
+    std::string dir;
+    int32_t image;
+    if (napi_get_cb_info(env, info, &argc, values, nullptr, nullptr) != napi_ok || argc != 2 ||
+        !readDir(env, values[0], dir) || napi_get_value_int32(env, values[1], &image) != napi_ok ||
+        image < 0 || fcntl(image, F_GETFD) < 0) return number(env, -EBADF);
+    return number(env, begin(dir, {Mode::Install, 0, 0}, image));
+}
+
+napi_value installed(napi_env env, napi_callback_info info)
+{
+    napi_value value;
+    size_t argc = 1;
+    std::string dir;
+    const bool present = napi_get_cb_info(env, info, &argc, &value, nullptr, nullptr) == napi_ok && argc == 1 &&
+        readDir(env, value, dir) && !access((dir + "/macos/honguo.json").c_str(), R_OK) &&
+        !access((dir + "/macos/root/usr/lib/dyld").c_str(), R_OK) &&
+        !access((dir + "/macos/root/sbin/launchd").c_str(), R_OK);
+    return napi_get_boolean(env, present, &value) == napi_ok ? value : nullptr;
 }
 
 napi_value stop(napi_env env, napi_callback_info)
@@ -117,7 +162,11 @@ napi_value stop(napi_env env, napi_callback_info)
     std::lock_guard guard(lock);
     update();
     if (control >= 0 && latest.stage != Stage::Stopping) {
-        if (send(control, "S", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) disconnect(EPIPE);
+        if (activeMode == Mode::Install) {
+            int rc = OH_Ability_KillChildProcess(child);
+            if (rc) return number(env, -rc);
+            disconnect(ECANCELED);
+        } else if (send(control, "S", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) disconnect(EPIPE);
         else {
             deadline = Clock::now() + std::chrono::seconds(5);
             latest.stage = Stage::Stopping;
@@ -139,6 +188,7 @@ napi_value status(napi_env env, napi_callback_info)
     };
     const char *stages[] = {"preparing", "running", "stopping", "exited", "failed"};
     text("stage", generation ? stages[static_cast<int>(latest.stage)] : "idle");
+    text("phase", latest.phase);
     text("output", latest.output);
     text("diagnostic", latest.diagnostic);
     napi_set_named_property(env, out, "generation", number(env, generation));
@@ -146,6 +196,12 @@ napi_value status(napi_env env, napi_callback_info)
     napi_set_named_property(env, out, "exitCode", number(env, latest.exitCode));
     napi_set_named_property(env, out, "signal", number(env, latest.signal));
     napi_set_named_property(env, out, "pid", number(env, latest.pid));
+    napi_set_named_property(env, out, "mode", number(env, static_cast<int>(activeMode)));
+    napi_value bytes, files;
+    napi_create_double(env, static_cast<double>(latest.bytes), &bytes);
+    napi_create_double(env, static_cast<double>(latest.files), &files);
+    napi_set_named_property(env, out, "bytes", bytes);
+    napi_set_named_property(env, out, "files", files);
     napi_value available;
 #ifdef HONGUO_IKERNEL
     napi_get_boolean(env, true, &available);
@@ -159,6 +215,8 @@ napi_value status(napi_env env, napi_callback_info)
 napi_value init(napi_env env, napi_value exports)
 {
     const napi_property_descriptor props[] = {
+        {"install", nullptr, install, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"installed", nullptr, installed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, start, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"stop", nullptr, stop, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"status", nullptr, status, nullptr, nullptr, nullptr, napi_default, nullptr}

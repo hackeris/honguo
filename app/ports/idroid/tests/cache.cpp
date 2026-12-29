@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ohos/cache_rebase.h"
+#include "ohos/code_pages.h"
+
+#include <array>
+#include <cassert>
+#include <cstdio>
+#include <fcntl.h>
+
+template <class T> static void put(uint8_t *at, T value)
+{
+    memcpy(at, &value, sizeof value);
+}
+
+int main()
+{
+    using namespace honguo::cache;
+    constexpr uint64_t base = 0x180000000;
+    std::array<uint8_t, 16384> data{};
+    std::array<uint8_t, 26> slide{};
+    put<uint32_t>(&slide[0], 5);
+    put<uint32_t>(&slide[4], 16384);
+    put<uint32_t>(&slide[8], 1);
+    put<uint64_t>(&slide[16], base);
+    put<uint16_t>(&slide[24], 8);
+    put<uint64_t>(&data[8], (1ULL << 52) | 0x1234);
+    put<uint64_t>(&data[16], (0xa5ULL << 34) | 0x40);
+    auto fix = [&] { return relocate(data.data(), data.size(), slide.data(), slide.size(), base, 0x4000); };
+    assert(fix() == 0);
+    assert(field<uint64_t>(&data[8]) == base + 0x1234);
+    assert(field<uint64_t>(&data[16]) == ((0xa5ULL << 56) | (base + 0x40)));
+    put<uint16_t>(&slide[24], 0xffff);
+    assert(fix() == 0);
+    put<uint16_t>(&slide[24], 16382);
+    assert(fix() == ENOEXEC);
+    put<uint16_t>(&slide[24], 0);
+    put<uint64_t>(&data[0], 0x4000);
+    assert(fix() == ENOEXEC);
+    put<uint32_t>(&slide[8], 2);
+    assert(fix() == ENOEXEC);
+    assert(relocate(data.data(), data.size(), slide.data(), 0, base, 0x4000) == ENOEXEC);
+    void *page = mmap(nullptr, 16384, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+    assert(page != MAP_FAILED);
+    int empty = open("/dev/null", O_RDONLY);
+    assert(empty >= 0);
+    assert(honguo::stage_code(page, 16384, 16385, empty, 0) == MAP_FAILED && errno == EINVAL);
+    assert(honguo::stage_code(page, 16384, 8, empty, 0) == MAP_FAILED && errno == EIO);
+    close(empty);
+    munmap(page, 16384);
+    puts("Cache v5: regular chains, page bounds and code loading errors OK");
+}

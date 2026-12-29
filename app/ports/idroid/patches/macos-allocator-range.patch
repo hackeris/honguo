@@ -1,0 +1,34 @@
+diff --git a/kernel/vm.cpp b/kernel/vm.cpp
+index 0e0ccb67a5dd41209db8cc98488e80020255e370..eb0b563a1f71b364e20c0652c91bcbf5d2785832 100644
+--- a/kernel/vm.cpp
++++ b/kernel/vm.cpp
+@@ -217,7 +217,11 @@ void clear_outside_nesting(uint64_t lo, uint64_t hi) {
+ void reserve_all() {
+   void* r = MAP_FAILED;
+   if (identity::mac()) {
+-    for (uint64_t hi : {kGuestHiMac, kGuestHiMacFallback, kGuestHiMacLegacy}) {
++    for (uint64_t hi : {
++#ifdef __OHOS__
++             kGuestHiMax,
++#endif
++             kGuestHiMac, kGuestHiMacFallback, kGuestHiMacLegacy}) {
+       g_guest_hi = hi;
+       r = mmap(reinterpret_cast<void*>(kGuestLo), g_guest_hi - kGuestLo, PROT_NONE,
+                MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED_NOREPLACE, -1, 0);
+diff --git a/kernel/vm.h b/kernel/vm.h
+index 30a6060cbbc29b3f0f1c0f133020dd7b471a52a1..3cf14cb92a689fa3cab77ec6cf79e8cbb8d6a72f 100644
+--- a/kernel/vm.h
++++ b/kernel/vm.h
+@@ -17,7 +17,12 @@ inline constexpr uint64_t kGuestHiDefault = 0x1800000000ull;      // 96 GiB (iOS
+ inline constexpr uint64_t kGuestHiMacLegacy = 0x3000000000ull;    // 192 GiB legacy macOS fallback
+ inline constexpr uint64_t kGuestHiMacFallback = 0x4000000000ull;  // 256 GiB fallback
+ inline constexpr uint64_t kGuestHiMac = 0x5000000000ull;          // 320 GiB (macOS: 256 GiB above commpages; PartitionAlloc + V8 128 GiB + Oilpan 32 GiB)
++#ifdef __OHOS__
++// Include the macOS allocator's fixed 24 GiB reservation near the top of the 39-bit range.
++inline constexpr uint64_t kGuestHiMax = 0x7800000000ull;
++#else
+ inline constexpr uint64_t kGuestHiMax = kGuestHiMac;
++#endif
+ inline uint64_t g_guest_hi = kGuestHiDefault;
+ inline uint64_t guest_hi() { return g_guest_hi; }
+ inline constexpr uint64_t kSharedRegionBase = 0x180000000ull;

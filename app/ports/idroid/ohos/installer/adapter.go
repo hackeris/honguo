@@ -1,0 +1,227 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// The macOS installer runs once per dedicated NativeChildProcess.
+package main
+
+/*
+#include <stdint.h>
+#include <stdlib.h>
+#ifdef HONGUO_HOST_TEST
+static inline void HonguoProgress(int fd, const char *phase, uint64_t bytes, uint64_t files) {}
+#else
+extern void HonguoProgress(int fd, const char *phase, uint64_t bytes, uint64_t files);
+#endif
+*/
+import "C"
+
+import (
+	"bufio"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"os"
+	"path/filepath"
+	"runtime"
+	"runtime/debug"
+	"strings"
+	"syscall"
+	"unsafe"
+)
+
+type macBaseline struct {
+	Machine   string
+	Build     string
+	Version   string
+	Size      int64
+	SHA256    string
+	CacheUUID string
+}
+
+func sendProgress(fd C.int, phase string, bytes, files uint64) {
+	name := C.CString(phase)
+	C.HonguoProgress(fd, name, C.uint64_t(bytes), C.uint64_t(files))
+	C.free(unsafe.Pointer(name))
+}
+
+func verifyImage(image *os.File, model macBaseline, fd C.int) error {
+	info, err := image.Stat()
+	if err != nil {
+		return err
+	}
+	if !info.Mode().IsRegular() || info.Size() != model.Size {
+		return syscall.EINVAL
+	}
+	if _, err = image.Seek(0, io.SeekStart); err != nil {
+		return err
+	}
+	hash := sha256.New()
+	buffer := make([]byte, 1024*1024)
+	for done := int64(0); done < model.Size; {
+		n, err := image.Read(buffer)
+		if err != nil {
+			return err
+		}
+		if n == 0 {
+			return io.ErrUnexpectedEOF
+		}
+		hash.Write(buffer[:n])
+		done += int64(n)
+		if done%(64*1024*1024) < int64(n) || done == model.Size {
+			sendProgress(fd, "verify", uint64(done), uint64(model.Size))
+		}
+	}
+	if hex.EncodeToString(hash.Sum(nil)) != model.SHA256 {
+		return syscall.EBADMSG
+	}
+	_, err = image.Seek(0, io.SeekStart)
+	return err
+}
+
+func installMac(image *os.File, stage string, fd C.int) error {
+	reader, writer, err := os.Pipe()
+	if err != nil {
+		return err
+	}
+	defer reader.Close()
+	finished := make(chan struct{})
+	go func() {
+		defer close(finished)
+		phase := "system"
+		scanner := bufio.NewScanner(reader)
+		for scanner.Scan() {
+			line := scanner.Text()
+			if name, ok := strings.CutPrefix(line, "step "); ok {
+				phase = name
+				sendProgress(fd, phase, 0, 0)
+			} else {
+				var bytes, files uint64
+				if n, _ := fmt.Sscanf(line, "progress %d %d", &bytes, &files); n == 2 {
+					sendProgress(fd, phase, bytes, files)
+				}
+			}
+		}
+	}()
+	in, out := os.Stdin, os.Stdout
+	os.Stdin, os.Stdout = image, writer
+	// The macOS data-volume builder does not invoke the standalone ikernel.
+	err = install([]string{"-device", macDevice, "-local-ipsw", "-native-mac-cache",
+		"-firmware", filepath.Join(stage, "firmware"), "-root", filepath.Join(stage, "root"),
+		"-ikernel", "libhonguo_ikernel.so"})
+	os.Stdin, os.Stdout = in, out
+	writer.Close()
+	<-finished
+	return err
+}
+
+func checkMac(stage string, model macBaseline) error {
+	root, err := os.OpenRoot(filepath.Join(stage, "root"))
+	if err != nil {
+		return err
+	}
+	defer root.Close()
+	for _, path := range []string{"usr/lib/dyld", "bin/echo", "sbin/launchd", ".system-volume", "private/var/.data-volume"} {
+		if file, err := root.Stat(path); err != nil || !file.Mode().IsRegular() {
+			return syscall.ENOEXEC
+		}
+	}
+	id, err := root.ReadFile("System/Library/Caches/idroid/identity")
+	if err != nil {
+		return err
+	}
+	for _, line := range []string{"machine=" + model.Machine, "os_build=" + model.Build, "os_version=" + model.Version} {
+		if !strings.Contains("\n"+string(id)+"\n", "\n"+line+"\n") {
+			return syscall.ENOEXEC
+		}
+	}
+	cache, err := root.Open("System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e")
+	if err != nil {
+		return err
+	}
+	defer cache.Close()
+	var header [0x68]byte
+	if _, err = io.ReadFull(cache, header[:]); err != nil {
+		return err
+	}
+	if string(header[:7]) != "dyld_v1" || hex.EncodeToString(header[0x58:]) != model.CacheUUID {
+		return syscall.ENOEXEC
+	}
+	return nil
+}
+
+func prepareMac(image *os.File, dir string, fd C.int) error {
+	var model macBaseline
+	if err := json.Unmarshal([]byte(honguoBaseline), &model); err != nil || model.Machine != macDevice {
+		return syscall.EINVAL
+	}
+	lock, err := os.OpenFile(filepath.Join(dir, "install.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	if err != nil {
+		return err
+	}
+	defer lock.Close()
+	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		return err
+	}
+	dest := filepath.Join(dir, "macos")
+	if _, err = os.Lstat(dest); !os.IsNotExist(err) {
+		if err == nil {
+			return syscall.EEXIST
+		}
+		return err
+	}
+	sendProgress(fd, "verify", 0, uint64(model.Size))
+	if err = verifyImage(image, model, fd); err != nil {
+		return err
+	}
+	// Only the installer's staging tree can be discarded after an interruption.
+	stage := filepath.Join(dir, ".macos-installing")
+	if err = os.RemoveAll(stage); err != nil {
+		return err
+	}
+	var fs syscall.Statfs_t
+	if err = syscall.Statfs(dir, &fs); err != nil {
+		return err
+	}
+	if fs.Bavail*uint64(fs.Bsize) < 35<<30 {
+		return syscall.ENOSPC
+	}
+	if err = os.Mkdir(stage, 0700); err != nil {
+		return err
+	}
+	defer os.RemoveAll(stage)
+	if err = installMac(image, stage, fd); err != nil {
+		return err
+	}
+	if err = checkMac(stage, model); err != nil {
+		return err
+	}
+	if err = os.WriteFile(filepath.Join(stage, "honguo.json"), []byte(honguoBaseline+"\n"), 0600); err != nil {
+		return err
+	}
+	return os.Rename(stage, dest)
+}
+
+//export HonguoInstall
+func HonguoInstall(imageFD, control C.int, files *C.char) C.int {
+	runtime.GOMAXPROCS(4)
+	debug.SetMemoryLimit(768 << 20)
+	syscall.Umask(0022)
+	image := os.NewFile(uintptr(imageFD), "IPSW")
+	if image == nil {
+		return C.int(syscall.EBADF)
+	}
+	defer image.Close()
+	dir := C.GoString(files)
+	if !filepath.IsAbs(dir) {
+		return C.int(syscall.EINVAL)
+	}
+	if err := prepareMac(image, dir, control); err != nil {
+		var code syscall.Errno
+		if errors.As(err, &code) {
+			return C.int(code)
+		}
+		return C.int(syscall.EIO)
+	}
+	return 0
+}

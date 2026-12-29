@@ -1,0 +1,40 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index 08168e88f58aea9f79502e2dc8dff5915430f366..ccfeaead4d737246ad3a71cecfc3df5b17b585c7 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -5,6 +5,7 @@
+ #include "isa_compat.h"
+ #ifdef __OHOS__
+ #include "ohos/code_pages.h"
++#include "ohos/cache_rebase.h"
+ #endif
+
+ #include <dirent.h>
+@@ -374,6 +375,13 @@ void map_cache_file(const char* host_path, bool first) {
+     r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, to_host_prot(cm.init_prot),
+              MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(cm.file_off));
+     if (r == MAP_FAILED) fatal("map %s @%#llx: %s", host_path, (unsigned long long)cm.addr, strerror(errno));
++#ifdef __OHOS__
++    if ((cm.max_prot & 2) && identity::mac()) {
++      if (int e = honguo::cache::rebase(fd, r, cm.size, cm.file_off, to_host_prot(cm.init_prot),
++                                         g_cache.base, g_cache.size))
++        fatal("cache relocation %s: %s", host_path, strerror(e));
++    }
++#endif
+     vm::mark(cm.addr, cm.size, true);
+     memobj::bump_maps_gen();
+     if ((cm.init_prot & 4) && g_nexec_maps < kMaxExecMaps) {
+@@ -1371,6 +1379,13 @@ void reset_and_map_shared_cache(const char* guest_dir) {
+                        MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(wm.file_off));
+         if (r == MAP_FAILED)
+           fatal("remap %s @%#llx: %s", g_wr_files[f], (unsigned long long)wm.addr, strerror(errno));
++#ifdef __OHOS__
++        if (identity::mac()) {
++          if (int e = honguo::cache::rebase(fd, r, wm.size, wm.file_off, to_host_prot(wm.init_prot),
++                                             g_cache.base, g_cache.size))
++            fatal("cache relocation %s: %s", g_wr_files[f], strerror(e));
++        }
++#endif
+         vm::mark(wm.addr, wm.size, true);
+       }
+       close(fd);

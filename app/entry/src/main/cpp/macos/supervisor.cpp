@@ -161,7 +161,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     report.stage = Stage::Running;
     publish(fd, report);
     using Clock = std::chrono::steady_clock;
-    const auto deadline = Clock::now() + std::chrono::seconds(60);
+    const auto deadline = Clock::now() + std::chrono::seconds(request.mode == Mode::Echo ? 240 : 60);
     int error = 0;
     int status = 0;
     while (true) {

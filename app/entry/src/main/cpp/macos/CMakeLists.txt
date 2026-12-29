@@ -21,6 +21,9 @@ if(active)
   add_subdirectory("${ikernel_source}" ikernel)
   target_include_directories(ikernel PRIVATE "${port}")
   target_compile_options(ikernel PRIVATE -O2)
+  add_custom_target(check_idroid
+    COMMAND "${Python3_EXECUTABLE}" "${port}/upstream.py" resolve VERBATIM)
+  add_dependencies(ikernel check_idroid)
   add_library(honguo_ikernel SHARED child.cpp supervisor.cpp $<TARGET_OBJECTS:ikernel>)
   target_compile_features(honguo_ikernel PRIVATE cxx_std_17)
   target_compile_options(honguo_ikernel PRIVATE -Wall -Wextra -fvisibility=hidden)
@@ -34,4 +37,23 @@ if(active)
     target_compile_definitions(honguo_ikernel PRIVATE HONGUO_TEST_ROOT)
     target_sources(honguo_ikernel PRIVATE ../fixtures/ikernel_guest.S ../fixtures/ikernel_root.c)
   endif()
+
+  set(fwprep "${CMAKE_CURRENT_BINARY_DIR}/libhonguo_fwprep.a")
+  add_custom_command(OUTPUT "${fwprep}"
+    COMMAND "${CMAKE_COMMAND}" -E env "OHOS_SDK_NATIVE=${OHOS_SDK_NATIVE}"
+            bash "${port}/build-installer.sh" "${ikernel_source}" "${fwprep}"
+    DEPENDS "${active}" "${port}/build-installer.sh" "${port}/ohos/installer/adapter.go"
+            "${port}/ohos/installer/tls_arm64.s"
+            "${port}/macos.json" "${port}/upstream.lock" "${port}/patches/series" ${patches}
+    VERBATIM)
+  add_custom_target(build_fwprep DEPENDS "${fwprep}")
+  add_dependencies(build_fwprep check_idroid)
+  add_library(honguo_installer SHARED installer.cpp "${port}/ohos/installer/tls_slot.S")
+  add_dependencies(honguo_installer build_fwprep)
+  target_compile_features(honguo_installer PRIVATE cxx_std_17)
+  target_compile_options(honguo_installer PRIVATE -Wall -Wextra -fvisibility=hidden)
+  # fwprep owns Go scheduler threads until this one-shot NCP terminates.
+  # Keep their code mapped if the ability framework dlcloses the entry library.
+  target_link_options(honguo_installer PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,-z,nodelete")
+  target_link_libraries(honguo_installer PRIVATE "${fwprep}" libz.so)
 endif()

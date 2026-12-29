@@ -4,3 +4,8 @@ darwin-rusage.patch
 iokit-dict-entry.patch
 ohos-code-pages.patch
 ohos-native-pauth.patch
+fwprep-native-cache.patch
+macos-cache-relocations.patch
+macos-native-tls.patch
+macos-allocator-range.patch
+macos-pthread.patch
