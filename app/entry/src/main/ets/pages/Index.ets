@@ -1,207 +1,218 @@
-import fixture from 'libdarwin_fixture.so';
-import { hilog } from '@kit.PerformanceAnalysisKit';
-import { CocoaWindowHost } from '../host/CocoaWindowHost';
+import { common } from '@kit.AbilityKit';
+import { picker } from '@kit.CoreFileKit';
+import mac, { SessionReport } from 'libhonguo.so';
 import { DEBUG_CONTROL_ENABLED } from '../host/DebugControl';
+import { failureText, installMac, installPhase, isActive, MacOperation } from '../host/MacSession';
+import { Diagnostics } from './Diagnostics';
+
+const INK: string = '#132E2A';
+const SECONDARY: string = '#546B65';
+const PINE: string = '#105D50';
+const PAPER: string = '#F3F6F4';
 
 @Entry
 @Component
 struct Index {
-  @State private status: string = '';
-  @State private cliArgument: string = 'Honguo CLI';
-  @State private machRunning: boolean = false;
-  @State private cocoaLaunching: boolean = false;
-  @State private memoryProbeRunning: boolean = false;
-  private readonly memoryProbeEnabled: boolean = DEBUG_CONTROL_ENABLED && fixture.isDarlingMemoryProbeEnabled();
-  private readonly guiWidth: number = 240;
-  private readonly guiHeight: number = 128;
-  private readonly canvas: CanvasRenderingContext2D = new CanvasRenderingContext2D(new RenderingContextSettings(true));
+  @State private state: SessionReport = mac.status();
+  @State private ready: boolean = false;
+  @State private picking: boolean = false;
+  @State private error: string = '';
+  @State private diagnostics: boolean = false;
+  private timer: number = -1;
+  private filesDir: string = '';
 
-  private runFixture(): void {
-    const result = fixture.runBuiltInFixture();
-    if (result.stage === 'ok') {
-      this.status = `通过，Mach-O 返回 ${result.value}`;
-      hilog.info(0x0, 'DarwinCore', 'Mach-O fixture returned %{public}d', result.value);
-      return;
-    }
-    this.reportFailure('Mach-O fixture', result.stage, result.errno);
+  aboutToAppear(): void {
+    this.filesDir = (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir;
+    this.ready = mac.installed(this.filesDir);
+    this.refresh();
+    this.timer = setInterval(() => this.refresh(), 400);
   }
 
-  private runCounter(): void {
-    const result = fixture.runBuiltInCounter();
-    if (result.stage === 'ok') {
-      this.status = `通过，数据段返回 ${result.value} → ${result.secondValue}，重新装载返回 ${result.reloadedValue}`;
-      hilog.info(0x0, 'DarwinCore', 'Mach-O counter returned %{public}d, %{public}d, reload %{public}d',
-        result.value, result.secondValue, result.reloadedValue);
-      return;
-    }
-    this.reportFailure('Mach-O counter', result.stage, result.errno);
+  aboutToDisappear(): void {
+    clearInterval(this.timer);
   }
 
-  private runLinked(): void {
-    const result = fixture.runBuiltInLinked();
-    if (result.stage === 'ok') {
-      this.status = `通过，dylib 返回 ${result.value}、${result.secondValue}`;
-      hilog.info(0x0, 'DarwinCore', 'Mach-O dylib returned %{public}d, %{public}d',
-        result.value, result.secondValue);
-      return;
+  onBackPress(): boolean {
+    if (this.diagnostics) {
+      this.diagnostics = false;
+      return true;
     }
-    this.reportFailure('Mach-O dylib', result.stage, result.errno);
+    return false;
   }
 
-  private runCli(): void {
-    const result = fixture.runBuiltInCli(this.cliArgument);
-    if (result.stage !== 'ok') {
-      this.reportFailure('Darwin CLI', result.stage, result.errno);
-      return;
-    }
-    this.status = `CLI 退出 ${result.exitCode}，stdout 为「${result.stdout}」`;
-    hilog.info(0x0, 'DarwinCore', 'Darwin CLI exited %{public}d', result.exitCode);
+  private refresh(): void {
+    const s = mac.status();
+    if (s.generation === this.state.generation && s.stage === this.state.stage &&
+      s.bytes === this.state.bytes && s.files === this.state.files && s.phase === this.state.phase) return;
+    this.error = '';
+    this.state = s;
+    if (!isActive(s)) this.ready = mac.installed(this.filesDir);
+    if (s.stage === 'failed' && s.status !== -125) this.error = failureText(s.status);
   }
 
-  private async runMach(): Promise<void> {
-    this.machRunning = true;
+  private async selectImage(): Promise<void> {
+    if (isActive(this.state) || this.picking) return;
+    this.picking = true;
+    this.error = '';
     try {
-      const result = await fixture.runBuiltInMach();
-      if (result.stage !== 'ok') {
-        this.status = `执行失败（${result.stage}，错误码 ${result.errorCode}）`;
-        hilog.error(0x0, 'DarwinCore', 'Mach fixture failed at %{public}s (%{public}d)',
-          result.stage, result.errorCode);
-        return;
-      }
-      this.status = `通过，Mach 回包 ${result.value}，主进程 ${result.parentPid}，服务进程 ${result.childPid}`;
-      hilog.info(0x0, 'DarwinCore', 'Mach fixture reply %{public}d, parent %{public}d, server %{public}d',
-        result.value, result.parentPid, result.childPid);
+      const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+      const options = new picker.DocumentSelectOptions();
+      options.selectMode = picker.DocumentSelectMode.FILE;
+      options.fileSuffixFilters = ['.ipsw'];
+      options.maxSelectNumber = 1;
+      const files = await new picker.DocumentViewPicker(context).select(options);
+      if (files.length !== 1) return;
+      const id = await installMac(this.filesDir, files[0]);
+      if (id < 0) this.error = failureText(id);
+      else this.refresh();
     } catch {
-      this.reportFailure('Mach fixture', 'Native 异步调用', 0);
+      this.error = '无法打开恢复镜像。请确认文件已下载到本机，并允许 Honguo 读取。';
     } finally {
-      this.machRunning = false;
+      this.picking = false;
     }
   }
 
-  private async runDarlingMemoryProbe(): Promise<void> {
-    this.memoryProbeRunning = true;
-    try {
-      const result = await fixture.runDarlingMemoryProbe();
-      hilog.info(0x0, 'DarwinCore',
-        'Darling memory probe stage=%{public}s status=%{public}d checks=%{public}d server=%{public}d target=%{public}d',
-        result.stage, result.status, result.checks, result.serverPid, result.targetPid);
-      if (result.stage === 'ok') {
-        this.status = '通过，路径回填、Mach 回包及内存错误处理';
-      } else {
-        this.reportFailure('Darling memory probe', result.stage, result.status);
+  private run(mode: MacOperation): void {
+    this.error = '';
+    const id = mac.start(this.filesDir, mode, 1280, 800);
+    if (id < 0) this.error = failureText(id);
+    else this.refresh();
+  }
+
+  private stop(): void {
+    const id = mac.stop();
+    if (id < 0) this.error = failureText(id);
+    else this.refresh();
+  }
+
+  private taskName(): string {
+    if (this.state.stage === 'stopping') return '正在停止';
+    if (this.state.mode === MacOperation.Install) return installPhase(this.state.phase);
+    if (this.state.mode === MacOperation.Desktop) return '正在运行 macOS';
+    if (this.state.mode === MacOperation.Fixture) return '正在运行内置样例';
+    return '正在运行 macOS 系统自检';
+  }
+
+  private progressDetail(): string {
+    const done = (this.state.bytes / 1073741824).toFixed(2);
+    if (this.state.phase === 'verify' && this.state.files > 0) {
+      return done + ' / ' + (this.state.files / 1073741824).toFixed(2) + ' GiB';
+    }
+    if (this.state.bytes > 0) return '已写入 ' + done + ' GiB，共 ' + this.state.files + ' 个文件';
+    return '请保持应用在前台';
+  }
+
+  @Builder
+  private Header() {
+    Row({ space: 10 }) {
+      Image($r('app.media.app_icon')).width(36).height(36).borderRadius(10)
+      Text('Honguo').fontSize(22).fontWeight(FontWeight.Bold).fontColor(INK)
+      Blank()
+      if (DEBUG_CONTROL_ENABLED) {
+        Button(this.diagnostics ? '返回系统' : '开发样例')
+          .id('development-tools')
+          .height(36).fontSize(14).fontColor(PINE).backgroundColor('#DFEAE5')
+          .enabled(!isActive(this.state) || this.diagnostics)
+          .onClick(() => this.diagnostics = !this.diagnostics)
       }
-    } catch {
-      this.reportFailure('Darling memory probe', 'Native 异步调用', 0);
-    } finally {
-      this.memoryProbeRunning = false;
     }
+    .width('100%').padding({ left: 28, right: 28, top: 16, bottom: 16 })
   }
 
-  private paintCanvasBackground(): void {
-    this.canvas.fillStyle = '#E7EDF2';
-    this.canvas.fillRect(0, 0, this.guiWidth, this.guiHeight);
-  }
-
-  private runGui(x: number, y: number): void {
-    const result = fixture.runBuiltInGui(x, y);
-    if (result.stage !== 'ok') {
-      this.reportFailure('Core Graphics fixture', result.stage, result.errno);
-      return;
-    }
-    this.paintCanvasBackground();
-    this.canvas.fillStyle = '#226F63';
-    this.canvas.fillRect(result.x, this.guiHeight - result.y - result.height, result.width, result.height);
-    this.status = `通过，图形矩形 ${result.x},${result.y} ${result.width}×${result.height}`;
-    hilog.info(0x0, 'DarwinCore', 'Core Graphics draw %{public}d,%{public}d %{public}dx%{public}d',
-      result.x, result.y, result.width, result.height);
-  }
-
-  private async openMacApp(): Promise<void> {
-    this.cocoaLaunching = true;
-    try {
-      const context = this.getUIContext().getHostContext();
-      if (context === undefined) {
-        throw new Error('应用上下文未就绪');
+  @Builder
+  private CurrentTask() {
+    Column({ space: 10 }) {
+      Row({ space: 12 }) {
+        LoadingProgress().color(PINE).width(22).height(22)
+        Text(this.taskName()).fontColor(INK).fontSize(18).fontWeight(FontWeight.Medium).layoutWeight(1)
+        Button(this.state.mode === MacOperation.Install ? '取消安装' : '停止')
+          .id('stop-session').fontColor('#9E352D').backgroundColor('#FDECE8').fontSize(14)
+          .enabled(this.state.stage !== 'stopping').onClick(() => this.stop())
+      }.width('100%')
+      if (this.state.mode === MacOperation.Install) {
+        if (this.state.phase === 'verify' && this.state.files > 0) {
+          Progress({ value: this.state.bytes / this.state.files * 100, total: 100, type: ProgressType.Linear })
+            .width('100%').color(PINE).backgroundColor('#DFEAE5')
+        }
+        Text(this.progressDetail()).id('install-progress').fontSize(14).fontColor(SECONDARY)
+        Text('安装期间请保持 Honguo 在前台。取消后再次安装将从头开始。')
+          .fontSize(14).fontColor(SECONDARY).lineHeight(22)
       }
-      const bytes = await context.resourceManager.getRawFileContent('minimal-app.macho');
-      const guest = await CocoaWindowHost.open(bytes, this.getUIContext().vp2px(1));
-      if (guest.stage !== 'ok') {
-        this.reportFailure('Cocoa App', guest.detail ? `${guest.stage} / ${guest.detail}` : guest.stage,
-          guest.errno);
-        return;
-      }
-      this.status = `已打开 ${guest.title}（${guest.width}×${guest.height}）`;
-    } catch (error) {
-      this.status = `macOS 应用启动失败（${error}）`;
-      hilog.error(0x0, 'DarwinCore', 'Cocoa launch failed %{public}s', String(error));
-    } finally {
-      this.cocoaLaunching = false;
     }
+    .width('100%').alignItems(HorizontalAlign.Start)
   }
 
-  private reportFailure(sample: string, stage: string, errno: number): void {
-    const detail = errno === 0 ? stage : `${stage}，errno ${errno}`;
-    this.status = `执行失败（${detail}）`;
-    hilog.error(0x0, 'DarwinCore', '%{public}s failed at %{public}s (%{public}d)',
-      sample, stage, errno);
+  @Builder
+  private SystemCard() {
+    Column() {
+      Column({ space: 8 }) {
+        Row() {
+          Text('MacBook Air  ·  M1').fontColor('#C2DFD7').fontWeight(FontWeight.Medium).fontSize(15)
+          Blank()
+          Text(this.ready ? '已安装' : '待安装').fontSize(13).fontColor('#EDFFF9')
+            .backgroundColor('#28FFFFFF').borderRadius(20).padding({ left: 13, right: 13, top: 6, bottom: 6 })
+        }.width('100%')
+        Text('macOS 27.2.1').fontColor(Color.White).fontWeight(FontWeight.Bold)
+          .fontSize(40).minFontSize(25).maxFontSize(40).maxLines(1).width('100%')
+        Text('26B131   /   arm64e').fontColor('#C2DFD7').fontSize(15).fontFamily('monospace')
+      }
+      .width('100%').alignItems(HorizontalAlign.Start).padding(28)
+      .linearGradient({ angle: 112, colors: [['#123F3A', 0], ['#1D6455', 0.72], ['#287964', 1]] })
+
+      Column({ space: 16 }) {
+        if (!this.state.available) {
+          Text(failureText(-38)).fontColor(SECONDARY).fontSize(16)
+        } else if (isActive(this.state)) {
+          this.CurrentTask()
+        } else if (!this.ready) {
+          Text('从本机安装系统').fontColor(INK).fontSize(20).fontWeight(FontWeight.Medium)
+          Text('选择完整的 IPSW 恢复镜像。Honguo 会在本机校验并安装系统，原文件保持不变。')
+            .fontColor(SECONDARY).fontSize(16).lineHeight(25)
+          Text('镜像约 23.84 GiB，安装另需至少 35 GiB 可用空间。')
+            .fontColor(SECONDARY).fontSize(14).lineHeight(22)
+          Button(this.picking ? '正在打开文件…' : '选择 IPSW 安装')
+            .id('install-macos').fontSize(17).height(48).width('100%')
+            .backgroundColor(PINE).fontColor(Color.White)
+            .enabled(!this.picking).onClick(() => this.selectImage())
+        } else {
+          Text('系统自检').fontColor(INK).fontSize(20).fontWeight(FontWeight.Medium)
+          Text('启动 macOS 的命令解释器，读取系统版本并检查子进程。')
+            .fontSize(16).lineHeight(25).fontColor(SECONDARY)
+          Button('运行系统自检').id('check-macos').height(48).width('100%')
+            .fontSize(17).backgroundColor(PINE)
+            .onClick(() => this.run(MacOperation.Shell))
+          if (this.state.stage === 'exited' && this.state.generation > 0 && this.state.mode === MacOperation.Shell) {
+            Text('自检通过\n' + this.state.output.trim()).id('macos-output').fontFamily('monospace')
+              .fontColor('#C3F6DF').backgroundColor(INK).fontSize(15).lineHeight(24)
+              .width('100%').padding(18).borderRadius(14)
+          }
+        }
+        if (this.error.length > 0) {
+          Text(this.error).id('session-error').fontColor('#932B23').fontSize(15)
+            .lineHeight(24).padding(14).width('100%').backgroundColor('#FFF1EC').borderRadius(12)
+        } else if (this.state.status === -125) {
+          Text('任务已停止').fontSize(15).fontColor(SECONDARY)
+        }
+      }.alignItems(HorizontalAlign.Start).padding(28).width('100%')
+    }
+    .constraintSize({ maxWidth: 590 }).width('100%').clip(true).borderRadius(24).backgroundColor(Color.White)
   }
 
   build() {
-    Scroll() {
-      Column({ space: 12 }) {
-        Text('Darwin Core')
-          .fontSize(32)
-          .fontWeight(FontWeight.Bold)
-        Text('运行内置的 macOS ARM64 Mach-O 样例。')
-          .fontSize(16)
-        Button('打开 macOS 应用')
-          .id('open-macos-app')
-          .enabled(!this.cocoaLaunching)
-          .onClick(() => this.openMacApp())
-        Row({ space: 8 }) {
-          Button('运行样例').onClick(() => this.runFixture())
-          Button('运行数据段样例').onClick(() => this.runCounter())
-          Button('运行动态库样例').onClick(() => this.runLinked())
+    Column() {
+      this.Header()
+      if (this.diagnostics) {
+        Diagnostics().layoutWeight(1)
+      } else {
+        Scroll() {
+          Column() {
+            this.SystemCard()
+          }
+          .width('100%').padding({ left: 18, right: 18, top: 20, bottom: 52 })
         }
-        TextInput({ placeholder: 'CLI 参数', text: this.cliArgument })
-          .width('80%')
-          .constraintSize({ maxWidth: 420 })
-          .maxLength(256)
-          .onChange((value: string) => this.cliArgument = value)
-        Row({ space: 8 }) {
-          Button('运行 CLI 样例').onClick(() => this.runCli())
-          Button('运行 Mach 消息样例')
-            .enabled(!this.machRunning)
-            .onClick(() => this.runMach())
-        }
-        if (this.memoryProbeEnabled) {
-          Button('运行跨进程内存探针')
-            .id('darling-memory-probe')
-            .enabled(!this.memoryProbeRunning)
-            .onClick(() => this.runDarlingMemoryProbe())
-        }
-        Button('运行图形样例').onClick(() => this.runGui(16, 18))
-        Canvas(this.canvas)
-          .id('guest-canvas')
-          .accessibilityText('Mach-O 绘图区')
-          .width(this.guiWidth)
-          .height(this.guiHeight)
-          .onReady(() => this.paintCanvasBackground())
-          .onClick((event: ClickEvent) => {
-            const x = Math.min(this.guiWidth - 1, Math.max(0, Math.floor(event.x)));
-            const y = Math.min(this.guiHeight - 1, Math.max(0, Math.floor(this.guiHeight - event.y)));
-            this.runGui(x, y);
-          })
-        if (this.status.length > 0) {
-          Text(this.status)
-            .fontSize(18)
-            .textAlign(TextAlign.Center)
-        }
+        .layoutWeight(1).width('100%').align(Alignment.Center)
       }
-      .width('100%')
-      .padding(24)
     }
-    .width('100%')
-    .height('100%')
+    .width('100%').height('100%').backgroundColor(PAPER)
   }
 }

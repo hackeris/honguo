@@ -62,6 +62,11 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
         args.insert(args.end(), {"--panel-socket", system + "/panel.sock", "--audio-socket",
             system + "/audio.sock", "--panel", std::to_string(request.width) + "x" +
             std::to_string(request.height) + "@113", "--touch-rotate", "0", "/sbin/launchd"});
+    } else if (request.mode == Mode::Shell) {
+        // Exercise exec, spawned processes, libpthread and system metadata.
+        // No user-provided string is ever interpreted by the shell.
+        args.insert(args.end(), {"--scratch", scratch.path, "--log", "load", "/bin/sh", "-c",
+            "/usr/bin/uname -srm && /usr/bin/sw_vers -productVersion && /bin/echo 'Honguo macOS shell'"});
     } else {
         args.insert(args.end(), {"--scratch", scratch.path, "--log", "load",
             request.mode == Mode::Fixture ? HONGUO_GUEST_PROGRAM : "/bin/echo", HONGUO_GUEST_ARGUMENT});
@@ -161,7 +166,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     report.stage = Stage::Running;
     publish(fd, report);
     using Clock = std::chrono::steady_clock;
-    const auto deadline = Clock::now() + std::chrono::seconds(request.mode == Mode::Echo ? 240 : 60);
+    const auto deadline = Clock::now() + std::chrono::seconds(request.mode == Mode::Fixture ? 60 : 240);
     int error = 0;
     int status = 0;
     while (true) {
@@ -195,6 +200,8 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     if (request.mode == Mode::Fixture)
         return report.exitCode == HONGUO_GUEST_EXIT && !strcmp(report.output, HONGUO_GUEST_ARGUMENT) ? 0 : EPROTO;
     if (request.mode == Mode::Echo && strcmp(report.output, HONGUO_GUEST_ARGUMENT "\n")) return EPROTO;
+    if (request.mode == Mode::Shell && strcmp(report.output,
+        "Darwin 27.2.0 arm64\n27.2.1\nHonguo macOS shell\n")) return EPROTO;
     return report.exitCode == 0 ? 0 : EIO;
 }
 
@@ -207,7 +214,7 @@ void supervise(int fd, const char *filesDir, Entry entry)
     pollfd control{fd, POLLIN, 0};
     if (poll(&control, 1, 10000) <= 0 ||
         recv(fd, &request, sizeof request, MSG_TRUNC | MSG_DONTWAIT) != sizeof request ||
-        request.mode < Mode::Fixture || request.mode > Mode::Desktop) return;
+        !isGuestMode(request.mode)) return;
     report.error = run(fd, request, filesDir, entry, report);
     report.stage = report.error ? Stage::Failed : Stage::Exited;
     publish(fd, report);

@@ -5,20 +5,30 @@ export enum MacOperation {
   Fixture = 1,
   Echo,
   Desktop,
-  Install
+  Install,
+  Shell
 }
 
 export function isActive(report: SessionReport): boolean {
   return report.stage === 'preparing' || report.stage === 'running' || report.stage === 'stopping';
 }
 
-export function installMac(filesDir: string, uri: string): number {
-  const image = fileIo.openSync(uri, fileIo.OpenMode.READ_ONLY);
+export async function installMac(filesDir: string, uri: string): Promise<number> {
+  let image: fileIo.File;
+  try {
+    image = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+  } catch {
+    return -9;
+  }
   try {
     // NativeChildProcess duplicates the selected FD before this call returns.
     return mac.install(filesDir, image.fd);
   } finally {
-    fileIo.closeSync(image);
+    try {
+      await fileIo.close(image);
+    } catch {
+      // The transfer already finished. Keep observing the child's result.
+    }
   }
 }
 
@@ -40,6 +50,7 @@ export function installPhase(phase: string): string {
 export function failureText(code: number): string {
   switch (code) {
     case -2: return '未找到完整系统，请先安装 macOS。';
+    case -9: return '无法读取恢复镜像，请确认文件已下载到本机且可以打开。';
     case -16: return '另一个任务正在运行。';
     case -17: return '已有安装的系统，未覆盖现有数据。';
     case -22: return '请选择 MacBook Air M1 的 macOS 27.2.1（26B131）完整 IPSW。';

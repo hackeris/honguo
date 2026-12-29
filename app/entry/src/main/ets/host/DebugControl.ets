@@ -8,7 +8,7 @@ import { installMac, isActive, MacOperation } from './MacSession';
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
 type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc' | 'ikernel-host' |
-  'ikernel-cli' | 'macos-echo' | 'macos-install';
+  'ikernel-cli' | 'macos-echo' | 'macos-shell' | 'macos-install';
 type DebugLaunch = 'cold' | 'hot';
 
 interface DebugRequest {
@@ -41,7 +41,7 @@ export class DebugControl {
     if (typeof rawCommand !== 'string' || (rawCommand !== 'status' && rawCommand !== 'cli' &&
       rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc' &&
       rawCommand !== 'ikernel-host' && rawCommand !== 'ikernel-cli' && rawCommand !== 'macos-echo' &&
-      rawCommand !== 'macos-install')) {
+      rawCommand !== 'macos-install' && rawCommand !== 'macos-shell')) {
       hilog.warn(0x0, 'HonguoDebug',
         'id=%{public}s command=- launch=%{public}s phase=result status=-22 stage=unknown-command', id, launch);
       return;
@@ -120,12 +120,15 @@ export class DebugControl {
           break;
         }
         case 'ikernel-cli':
+        case 'macos-shell':
         case 'macos-install':
         case 'macos-echo': {
           const installing = request.command === 'macos-install';
+          const mode = request.command === 'ikernel-cli' ? MacOperation.Fixture :
+            request.command === 'macos-shell' ? MacOperation.Shell : MacOperation.Echo;
           const id = installing ?
-            installMac(this.filesDir, this.filesDir + '/UniversalMac_27.2.1_26B131_Restore.ipsw') :
-            mac.start(this.filesDir, request.command === 'ikernel-cli' ? MacOperation.Fixture : MacOperation.Echo, 0, 0);
+            await installMac(this.filesDir, this.filesDir + '/UniversalMac_27.2.1_26B131_Restore.ipsw') :
+            mac.start(this.filesDir, mode, 0, 0);
           if (id < 0) {
             this.log(request, 'result', id, 'start-session', '');
             break;
@@ -149,7 +152,7 @@ export class DebugControl {
           const diagnostic = !installing && report.status !== 0 ?
             report.diagnostic.replace(/[\r\n]+/g, ' ') : '';
           this.log(request, 'result', report.status, report.stage,
-            `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim()}` +
+            `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim().replace(/[\r\n]+/g, ' / ')}` +
             ` installed=${mac.installed(this.filesDir)} step=${report.phase} ${diagnostic}`);
           break;
         }
