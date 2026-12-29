@@ -1,0 +1,48 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 1d56aa7a6073c1b293a2e3b33e017e0962d57693..94f8d991ec6e962c57fc072c64837e8b72132ee9 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -84,6 +84,7 @@ endif()
+ target_include_directories(ikernel PRIVATE kernel)
+ if(HONGUO_HOST_INCLUDE)
+   target_include_directories(ikernel PRIVATE "${HONGUO_HOST_INCLUDE}")
++  include("${HONGUO_HOST_INCLUDE}/ohos/mac_allocator.cmake")
+   if(NOT HONGUO_EMBED_IKERNEL)
+     include("${HONGUO_HOST_INCLUDE}/ohos/links.cmake")
+     honguo_guest_links(ikernel)
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index baab59fe0e007ae0939519656e4c0000dfbeb492..6c0041607e199f39f5b1ab193e2b207db4fd1693 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -8,6 +8,7 @@
+ #include "ohos/cache_rebase.h"
+ #include "ohos/cache_text.h"
+ #include "ohos/cache_image.h"
++#include "mac_allocator.h"
+ #include "fileport.h"
+ #endif
+
+@@ -1359,6 +1360,23 @@ void map_shared_cache(const char* guest_dir) {
+   }
+   patch_cpu_reads(cpu_reads);
+   patch_tsd_reads(dirfd(d), tsd_text);
++#ifdef __OHOS__
++  // Some NCP layouts already occupy the high range requested by xzone.
++  // Keep those host mappings untouched. Let libmalloc use its own alternate
++  // layout, as in fwprep's macCodePatches, only in the private executable view.
++  if (identity::mac() && vm::guest_hi() < vm::kGuestHiMax) {
++    using namespace honguo::allocator;
++    static_assert(sizeof uuid == sizeof g_cache.uuid && !(site & 3));
++    if (memcmp(g_cache.uuid, uuid, sizeof uuid) ||
++        !std::any_of(g_exec_maps, g_exec_maps + g_nexec_maps, [](vm::Range m) {
++          return m.lo <= site && site < m.hi && m.hi - site >= sizeof expected;
++        }) || *reinterpret_cast<const uint32_t*>(site) != expected)
++      fatal("unsupported macOS allocator in this shared cache");
++    TSDSites words{{site, replacement}};
++    patch_pages_words(words);
++    ILOG(kLoad, "using alternate macOS allocator layout below %#llx", (unsigned long long)vm::guest_hi());
++  }
++#endif
+   closedir(d);
+   if (!g_cache_overflow && g_nro_ranges > 0) {
+     std::sort(g_ro_ranges, g_ro_ranges + g_nro_ranges,

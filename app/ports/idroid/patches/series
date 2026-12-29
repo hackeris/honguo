@@ -18,3 +18,4 @@ fwprep-guest-links.patch
 ohos-guest-links.patch
 ohos-signal-tls.patch
 ohos-guest-call.patch
+macos-allocator-fallback.patch

@@ -1,0 +1,10 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Generated from the pinned iDroid fwprep compatibility table.
+#pragma once
+#include <cstdint>
+namespace honguo::allocator {
+inline constexpr uint8_t uuid[] = {@uuid_bytes@};
+inline constexpr uint64_t site = @site@ull;
+inline constexpr uint32_t expected = @expected@u;
+inline constexpr uint32_t replacement = @replacement@u;
+} // namespace honguo::allocator

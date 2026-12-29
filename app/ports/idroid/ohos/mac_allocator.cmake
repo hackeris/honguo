@@ -1,0 +1,26 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Reuse fwprep's versioned libmalloc compatibility entry without copying any
+# firmware words into the port. Fail at configure time if the table changes.
+set(fwprep "${CMAKE_CURRENT_SOURCE_DIR}/tools/fwprep/cache.go")
+set(baseline "${CMAKE_CURRENT_LIST_DIR}/../macos.json")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${fwprep}" "${baseline}")
+file(READ "${fwprep}" source)
+file(READ "${baseline}" macos)
+string(JSON uuid GET "${macos}" cacheUUID)
+string(LENGTH "${uuid}" length)
+if(NOT length EQUAL 32 OR NOT uuid MATCHES "^[0-9a-f]+$" OR
+   NOT source MATCHES "const macCacheUUID = \"${uuid}\"")
+  message(FATAL_ERROR "Review the macOS shared cache UUID with the iDroid update")
+endif()
+string(REGEX REPLACE "(..)" "0x\\1," uuid_bytes "${uuid}")
+set(word "(0x[0-9a-fA-F]+)")
+set(field "\\[\\]uint32\\{${word}\\}")
+string(REGEX MATCH "var macCodePatches = \\[\\]codePatch\\{[ \t\r\n]+\\{addr: ${word}, expect: ${field}, words: ${field}\\}," entry "${source}")
+if(NOT entry)
+  message(FATAL_ERROR "Review fwprep's macOS allocator compatibility entry")
+endif()
+set(site "${CMAKE_MATCH_1}")
+set(expected "${CMAKE_MATCH_2}")
+set(replacement "${CMAKE_MATCH_3}")
+configure_file("${CMAKE_CURRENT_LIST_DIR}/mac_allocator.h.in" mac_allocator.h @ONLY)
+target_include_directories(ikernel PRIVATE "${CMAKE_CURRENT_BINARY_DIR}")
