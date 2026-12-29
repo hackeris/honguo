@@ -47,6 +47,12 @@ static void checkIndexWindow()
 
 static void checkExec()
 {
+    Startup request;
+    assert(!request.claim(0) && !request.claim(7));
+    request.arm(7);
+    assert(!request.claim(9) && request.claim(7) && !request.claim(7));
+    request.arm(9);
+    assert(!request.claim(7) && request.claim(9));
     constexpr size_t size = 4 * page;
     constexpr size_t stride = page / sizeof(uint32_t);
     char path[] = "/tmp/honguo-exec-XXXXXX";
@@ -68,21 +74,46 @@ static void checkExec()
     assert(!mprotect(words, size, PROT_READ));
     assert(materialize(1));
     forget(base + 2 * page, page);
-    assert(!refreshCold(path, st.st_dev, st.st_ino + 1, page, base, size, false));
-    assert(!refreshCold(path, st.st_dev, st.st_ino, 2 * page, base, size, false));
-    assert(!refreshCold(path, st.st_dev, st.st_ino, page, base + 4, size, false));
-    assert(!words[0] && !words[stride * 3]);
     assert(!refreshCold(path, st.st_dev, st.st_ino, page, base, size, true));
+    assert(!words[0] && !words[stride * 3] && publishedSinceRefresh == 1);
+    assert(!refreshCold(path, st.st_dev, st.st_ino + 1, page, base, size, false, page));
+    assert(!refreshCold(path, st.st_dev, st.st_ino, 2 * page, base, size, false, page));
+    assert(!refreshCold(path, st.st_dev, st.st_ino, page, base + 4, size, false, page));
+    assert(!words[0] && !words[stride * 3]);
+    assert(!refreshCold(path, st.st_dev, st.st_ino, page, base, size, true, page));
     assert(pages[0] == Cold && words[0] == 0xd53bd061);
     assert(pages[1] == Live && words[stride] == 0xaa1203e2);
     assert(pages[2] == Absent && words[stride * 2] == 42);
     assert(pages[3] == Cold && words[stride * 3] == 0xd53bd064);
     close(fd);
     assert(!unlink(path));
-    assert(!refreshCold(path, st.st_dev, st.st_ino, page, base, size, false));
+    assert(!refreshCold(path, st.st_dev, st.st_ino, page, base, size, false, page));
     assert(materialize(3) && words[stride * 3] == 0xaa1203e4);
     reset();
+    assert(!publishedSinceRefresh);
     assert(!munmap(words, size));
+}
+
+static void checkLargeRun()
+{
+    constexpr auto size = minColdRun * 2;
+    char path[] = "/tmp/honguo-run-XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0 && !ftruncate(fd, size));
+    const uint8_t value = 34;
+    for (size_t i = 0; i < size; i += page)
+        assert(pwrite(fd, &value, 1, i) == 1);
+    struct stat st{};
+    assert(!fstat(fd, &st));
+    close(fd);
+    auto *memory = static_cast<uint8_t *>(mmap(reinterpret_cast<void *>(base), size, PROT_READ,
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
+    assert(memory != MAP_FAILED && track(base, size));
+    forget(base + minColdRun, page);
+    assert(!refreshCold(path, st.st_dev, st.st_ino, 0, base, size, true));
+    for (size_t i = 0; i < size; i += page) assert(memory[i] == (i < minColdRun ? value : 0));
+    assert(!unlink(path) && !munmap(memory, size));
+    reset();
 }
 
 static void checkRuns()
@@ -123,6 +154,7 @@ int main()
     checkIndexWindow();
     reset();
     checkExec();
+    checkLargeRun();
     assert(!eligible(base - page, page) && !eligible(base + extent, page));
     assert(!eligible(base, UINT64_MAX) && !eligible(base + 1, page));
     assert(!track(base, page - 1) && !track(base, 0));

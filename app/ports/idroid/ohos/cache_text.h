@@ -24,6 +24,9 @@ namespace honguo::cache_text {
 enum State : uint8_t { Absent, Cold, Live };
 inline State pages[extent / page]{};
 inline cache::Gate gate;
+// Protected by the cache gate. A fork inherits the count and the exact
+// same set of translated pages. A new image can often keep that view.
+inline unsigned publishedSinceRefresh{};
 
 // Hold only validated TPIDRRO_EL0 sites from the cache index. Keep the
 // fault path independent of the vector and its allocator. The loader
@@ -89,6 +92,7 @@ inline void reset()
     threadReads = nullptr;
     readCount = 0;
     threadSites.clear();
+    publishedSinceRefresh = 0;
     memset(pages, 0, sizeof pages);
 }
 inline bool track(uint64_t addr, uint64_t len)
@@ -145,6 +149,7 @@ inline bool materialize(size_t index, size_t count = 1)
         return false;
     }
     memset(pages + index, Live, count);
+    publishedSinceRefresh += count;
     return true;
 }
 

@@ -86,10 +86,14 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 包括同一会话内第二次打开 Terminal 与恢复多个窗口。
 
 合并 `ohos-cache-exec.patch` 时核对 `reset_and_map_shared_cache` 的缓存复用条件、
-`g_exec_sources` 保留的文件标识、`vm::reset_keeping` 和原生页权限。只在单线程
-切换程序时重建仍为 `Cold` 的不可变映射，必须复核文件身份与范围。对已改写的代码、
-已撤销的页面及启用写权限的范围禁止应用该优化。更新后运行 `tests/cache_text.cpp`，
-在 Pad 对比 `host-exec` 的 `ptKiB`、`loadUs` 和实际终端命令输出。
+`g_exec_sources` 保留的文件标识、`vm::reset_keeping` 和原生页权限。只有在单线程且
+缓存干净时才允许重建长度至少 2 MiB 的连续 `Cold` 不可变映射，必须复核文件身份与范围。
+对已改写的代码、已撤销的页面及启用写权限的范围禁止应用该优化。
+切换程序时新增翻译页不足 1 MiB 就沿用原映射。首次 `workq_open` 还可回收 dyld
+初始化读取留下的页表。核对调用位置早于工作线程创建，并保留镜像所属线程检查、
+`lone_guest_thread` 和缓存锁。任一前提不满足就跳过回收，照常启动来宾。
+更新后运行 `tests/cache_text.cpp`，在 Pad 对比 `host-refresh` 的瞬时变化、
+`host-exec` 的 `ptKiB`、`loadUs`、稳定后的 VmPTE 和实际终端命令输出。
 
 鸿蒙的 macOS 路径沿用硬件的 arm64e C 函数指针认证。`macos-pthread.patch`
 和 `ohos-signal-actions.patch` 对应两个转为程序计数器的位置。遵循

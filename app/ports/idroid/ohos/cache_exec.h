@@ -6,25 +6,49 @@
 
 namespace honguo::cache_text {
 
-// Called only during single-threaded exec, with a clean, reusable cache.
+// On a 4 KiB page host one leaf table covers 2 MiB. Short gaps between
+// live pages rarely recover an entire table and cost a syscall per run.
+// Rebuilding the same views for each short shell command also dominates
+// load time. The second threshold counts newly translated 16 KiB pages.
+// Both choices affect only optional reclamation, never guest admission.
+inline constexpr size_t minColdRun = 2 << 20;
+inline constexpr unsigned minNewPages = (1 << 20) / page;
+
+// The first workq_open follows the initial dyld reads on the Pad.
+// Claim at most once, only from the thread that installed this image.
+// An ordinary fork cannot consume its parent's pending optimization.
+class Startup {
+    std::atomic<pid_t> owner{0};
+
+public:
+    void arm(pid_t tid) { owner.store(tid); }
+    bool claim(pid_t tid) { return tid > 0 && owner.compare_exchange_strong(tid, 0); }
+};
+inline Startup startup;
+
+// Called only while single-threaded, with a clean, reusable cache.
 // The parent's reads can leave a sparse page table in the child even
 // after MADV_DONTNEED. Remap only verified immutable file-backed runs,
 // keeping translated text, loader patches and guest changes intact.
 inline int refreshCold(const char *path, dev_t device, ino_t inode, uint64_t offset,
-                       uintptr_t start, size_t length, bool random)
+                       uintptr_t start, size_t length, bool random, size_t minimum = minColdRun)
 {
     if (!eligible(start, length) || offset % page) return 0;
     const auto first = (start - base) / page;
     const auto end = first + length / page;
-    if (!memchr(pages + first, Cold, end - first)) return 0;
-    const int fd = openSource(path, device, inode, offset, length);
-    if (fd < 0) return 0; // the existing view may still be valid after unlink
+    if (length < minimum) return 0;
+    int fd = -1;
     for (auto i = first; i < end;) {
         if (pages[i] != Cold) { ++i; continue; }
         const auto lo = i++;
         while (i < end && pages[i] == Cold) ++i;
         void *at = reinterpret_cast<void *>(base + lo * page);
-        size_t bytes = (i - lo) * page;
+        const size_t bytes = (i - lo) * page;
+        if (bytes < minimum) continue;
+        if (fd < 0) {
+            fd = openSource(path, device, inode, offset, length);
+            if (fd < 0) return 0; // the existing view may still be valid after unlink
+        }
         if (mmap(at, bytes, PROT_READ, MAP_PRIVATE | MAP_FIXED,
                  fd, static_cast<off_t>(offset + (lo - first) * page)) == MAP_FAILED) {
             int error = errno;
@@ -33,7 +57,7 @@ inline int refreshCold(const char *path, dev_t device, ino_t inode, uint64_t off
         }
         if (random) (void)madvise(at, bytes, MADV_RANDOM);
     }
-    close(fd);
+    if (fd >= 0) close(fd);
     return 0;
 }
 

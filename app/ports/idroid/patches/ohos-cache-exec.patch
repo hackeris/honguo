@@ -1,31 +1,137 @@
+diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
+index f12e365ea0a76b7c964362b5755e36e9c7e3fcb2..0c428122a668c34dd941e6c703d487defe793b3e 100644
+--- a/kernel/bsd.cpp
++++ b/kernel/bsd.cpp
+@@ -5611,7 +5611,13 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+     case B_kqueue_workloop_ctl: return kevent::workloop_ctl(a);
+     case B_bsdthread_create: return threads::bsdthread_create(c, a);
+     case B_bsdthread_terminate: return threads::bsdthread_terminate(c, a);
+-    case B_workq_open: return Sys::ok();
++    case B_workq_open:
++#ifdef __OHOS__
++      // A single-threaded opportunity to discard dyld's cold file mappings.
++      // The guest still gets the normal workq_open result, even if skipped.
++      loader::after_cache_initialization();
++#endif
++      return Sys::ok();
+     case B_workq_kernreturn: return threads::workq_kernreturn(c, a);
+     case B_bsdthread_ctl: {
+       // (cmd, arg1, arg2, arg3): parallelism queries and SET_SELF QoS updates; QOS_OVERRIDE_*
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 34d6342bd88d1badfb8dfba12dad8e9dc61c1078..f75b271c015d71229bbb9b16c4ee119b8f343d9f 100644
+index 34d6342bd88d1badfb8dfba12dad8e9dc61c1078..eea490374a1b4be0823249bcd8df121115b5f2d2 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -10,7 +10,7 @@
+@@ -10,7 +10,8 @@
  #include "ohos/cache_image.h"
  #include "ohos/cache_read.h"
  #include "ohos/footprint.h"
 -#include "ohos/index_window.h"
 +#include "ohos/cache_exec.h"
++#include "ohos/launch_clock.h"
  #include "mac_allocator.h"
  #include "fileport.h"
  #endif
-@@ -1546,6 +1546,17 @@ void reset_and_map_shared_cache(const char* guest_dir) {
+@@ -1540,12 +1541,50 @@ bool is_pacga_branch(uint64_t site, uint32_t insn) {
+   return code && pacga::is_stub_branch(site, insn, g_pacga_regions, g_npacga_regions);
+ }
+
++#ifdef __OHOS__
++static void refresh_cache_text(bool at_startup) {
++  namespace text = honguo::cache_text;
++  if (!at_startup && text::publishedSinceRefresh < text::minNewPages) return;
++#ifdef HONGUO_DEBUG_FAULTS
++  const bool trace = log_on(Log::kFrames);
++  const int before = trace ? honguo::pageTablesKiB() : -1;
++  const auto then = trace ? honguo::monotonicUs() : 0;
++#endif
++  for (int i = 0; i < g_nexec_maps; ++i) {
++    const auto& src = g_exec_sources[i];
++    const auto r = g_exec_maps[i];
++    if (int e = text::refreshCold(src.host_path.c_str(), src.device, src.inode, src.file_off,
++                                  r.lo, r.hi - r.lo, honguo::cache_image::enabled))
++      fatal("refreshing immutable cache pages: %s", strerror(e));
++  }
++#ifdef HONGUO_DEBUG_FAULTS
++  if (trace)
++    logf("host-refresh host=%d startup=%d published=%u before=%d after=%d us=%llu", ::getpid(),
++         at_startup, text::publishedSinceRefresh, before, honguo::pageTablesKiB(), honguo::monotonicUs() - then);
++#endif
++  text::publishedSinceRefresh = 0;
++}
++
++void after_cache_initialization() {
++  if (!honguo::cache_text::startup.claim(::gettid()) || !g_cache_ready || !lone_guest_thread()) return;
++  honguo::cache_text::Guard guard;
++  if (!vm::ro_cache_dirty()) refresh_cache_text(true);
++}
++#endif
++
+ void reset_and_map_shared_cache(const char* guest_dir) {
++#ifdef __OHOS__
++  honguo::cache_text::startup.arm(honguo::cache_text::history ? ::gettid() : 0);
++#endif
+   // One thread now: a lock another thread held at fork is no one's.
+   g_pacga_lock.clear();
    if (g_cache_ready && g_cache_metal == needs_metal() && g_cache_cpu_apps == needs_cpu_apps() &&
        !vm::ro_cache_dirty() && strcmp(guest_dir, g_cache_dir) == 0) {
      vm::reset_keeping(g_ro_ranges, g_nro_ranges);
 +#ifdef __OHOS__
-+    if (honguo::cache_text::history && getppid() != honguo::cache_text::leader) {
-+      for (int i = 0; i < g_nexec_maps; ++i) {
-+        const auto& src = g_exec_sources[i];
-+        const auto r = g_exec_maps[i];
-+        if (int e = honguo::cache_text::refreshCold(src.host_path.c_str(), src.device, src.inode, src.file_off,
-+                                                    r.lo, r.hi - r.lo, honguo::cache_image::enabled))
-+          fatal("refreshing immutable cache pages: %s", strerror(e));
-+      }
-+    }
++    if (honguo::cache_text::history && getppid() != honguo::cache_text::leader)
++      refresh_cache_text(false);
 +#endif
      g_nknown = 0;
      register_file(g_cache.dev, g_cache.ino, cache_guest_path());
      for (int f = 0; f < g_nwr_files; ++f) {
+diff --git a/kernel/loader.h b/kernel/loader.h
+index e92ae9c9d636e1da162720d7a34f1e925997b4c3..452430f1970a2fc4e7befb193d598df9de017fc4 100644
+--- a/kernel/loader.h
++++ b/kernel/loader.h
+@@ -43,6 +43,9 @@ void map_shared_cache(const char* guest_dir);
+ // remaps the writable subcache data segments; otherwise performs a full vm::reset +
+ // map_shared_cache.
+ void reset_and_map_shared_cache(const char* guest_dir);
++#ifdef __OHOS__
++void after_cache_initialization();
++#endif
+ // A PACGA in the shared cache's code that trapped (a host without FEAT_PAuth, which
+ // ikernel then emulates): rewrites it to a branch into a stub that computes the same code
+ // without a signal (kernel/pacga.h). Called from the SIGILL handler; does nothing where no
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index 3538072f3e3c2017d5b75e6521302748d74c6587..b022d8778a418b76b0e828c2a02b1242f07dc5e6 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -1446,6 +1446,19 @@ void threads_retired_reset() {
+   if (g_tls_th && !live_has(g_tls_th)) live_add(g_tls_th);
+ }
+
++#ifdef __OHOS__
++bool lone_guest_thread() {
++  if (!g_tls_th || g_unregistered.load()) return false;
++  bool seen = false;
++  for (auto& slot : g_live) {
++    auto* th = slot.load();
++    if (th && th != g_tls_th) return false;
++    if (th) seen = true;
++  }
++  return seen;
++}
++#endif
++
+ bool thread_registered(const ThreadHost* th) { return live_has(th); }
+
+ uint32_t live_threads(LiveThread* out, uint32_t max) {
+diff --git a/kernel/signals.h b/kernel/signals.h
+index 9c4a7702faf1526b7d5255fc78d7a05194d22740..9a4ddba4c68faefd0b7a5e1dc137e315b6163f24 100644
+--- a/kernel/signals.h
++++ b/kernel/signals.h
+@@ -125,6 +125,10 @@ static_assert(sizeof(ThreadHost) <= ThreadHost::kAltStackOffset);
+ ThreadHost* thread_prepare();
+ // Whether thread_suspend_port / thread_resume_port can find this thread (the table holds 1024).
+ bool thread_registered(const ThreadHost* th);
++#ifdef __OHOS__
++// Startup optimization only. Do not use a snapshot to stop other threads.
++bool lone_guest_thread();
++#endif
+ // One live thread as task_threads sees it: copies, so that nothing points into a thread's block
+ // once the list is returned.
+ struct LiveThread {
