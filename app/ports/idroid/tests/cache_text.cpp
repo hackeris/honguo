@@ -1,6 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "ohos/cache_text.h"
-#include "ohos/index_window.h"
+#include "ohos/cache_exec.h"
 #include <cassert>
 #include <cstdio>
 #include <cstdlib>
@@ -46,6 +45,46 @@ static void checkIndexWindow()
     assert(stale.word(pc) == 42 && truncated.word(pc) == 42);
 }
 
+static void checkExec()
+{
+    constexpr size_t size = 4 * page;
+    constexpr size_t stride = page / sizeof(uint32_t);
+    char path[] = "/tmp/honguo-exec-XXXXXX";
+    const int fd = mkstemp(path);
+    assert(fd >= 0 && !ftruncate(fd, size + page));
+    for (unsigned i = 1; i <= 4; ++i) {
+        const uint32_t word = 0xd53bd060 + i;
+        assert(pwrite(fd, &word, sizeof word, i * page) == sizeof word);
+    }
+    struct stat st{};
+    assert(!fstat(fd, &st));
+    auto *words = static_cast<uint32_t *>(mmap(reinterpret_cast<void *>(base), size, PROT_READ | PROT_WRITE,
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
+    assert(words != MAP_FAILED && track(base, size));
+    for (size_t i = 0; i < 4; ++i) assert(deferThreadRead(base + i * page, i + 1));
+    finishThreadReads();
+    words[stride] = 0xd53bd062;
+    words[stride * 2] = 42;
+    assert(!mprotect(words, size, PROT_READ));
+    assert(materialize(1));
+    forget(base + 2 * page, page);
+    assert(!refreshCold(path, st.st_dev, st.st_ino + 1, page, base, size, false));
+    assert(!refreshCold(path, st.st_dev, st.st_ino, 2 * page, base, size, false));
+    assert(!refreshCold(path, st.st_dev, st.st_ino, page, base + 4, size, false));
+    assert(!words[0] && !words[stride * 3]);
+    assert(!refreshCold(path, st.st_dev, st.st_ino, page, base, size, true));
+    assert(pages[0] == Cold && words[0] == 0xd53bd061);
+    assert(pages[1] == Live && words[stride] == 0xaa1203e2);
+    assert(pages[2] == Absent && words[stride * 2] == 42);
+    assert(pages[3] == Cold && words[stride * 3] == 0xd53bd064);
+    close(fd);
+    assert(!unlink(path));
+    assert(!refreshCold(path, st.st_dev, st.st_ino, page, base, size, false));
+    assert(materialize(3) && words[stride * 3] == 0xaa1203e4);
+    reset();
+    assert(!munmap(words, size));
+}
+
 static void checkRuns()
 {
     constexpr auto begin = base + 60 * page;
@@ -83,14 +122,22 @@ int main()
 {
     checkIndexWindow();
     reset();
+    checkExec();
     assert(!eligible(base - page, page) && !eligible(base + extent, page));
     assert(!eligible(base, UINT64_MAX) && !eligible(base + 1, page));
     assert(!track(base, page - 1) && !track(base, 0));
     // Cold pages retain the file contents after MADV_DONTNEED.
     int fd = memfd_create("cache-text-test", MFD_CLOEXEC);
     assert(fd >= 0 && !ftruncate(fd, 2 * page));
+#if defined(__x86_64__)
+    // Only the two callable stubs depend on the test runner's ISA.
+    // The data at +8 still checks the guest's ARM64 instruction fixups.
+    const uint32_t first[] = {0x00002ab8, 0x9090c300, 0xd53bd065, 0xd53bd065}; // mov eax,42; ret
+    const uint32_t next[] = {0x00004db8, 0x9090c300, 0xd53bd063}; // mov eax,77; ret
+#else
     const uint32_t first[] = {0x52800540, 0xd65f03c0, 0xd53bd065, 0xd53bd065}; // mov w0,#42; ret; TSD; literal
     const uint32_t next[] = {0x528009a0, 0xd65f03c0, 0xd53bd063}; // mov w0,#77; ret; TSD
+#endif
     assert(pwrite(fd, first, sizeof first, 0) == sizeof first);
     assert(pwrite(fd, next, sizeof next, page) == sizeof next);
     auto *memory = static_cast<uint32_t *>(mmap(reinterpret_cast<void *>(base), 2 * page,

@@ -1,0 +1,31 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index 34d6342bd88d1badfb8dfba12dad8e9dc61c1078..f75b271c015d71229bbb9b16c4ee119b8f343d9f 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -10,7 +10,7 @@
+ #include "ohos/cache_image.h"
+ #include "ohos/cache_read.h"
+ #include "ohos/footprint.h"
+-#include "ohos/index_window.h"
++#include "ohos/cache_exec.h"
+ #include "mac_allocator.h"
+ #include "fileport.h"
+ #endif
+@@ -1546,6 +1546,17 @@ void reset_and_map_shared_cache(const char* guest_dir) {
+   if (g_cache_ready && g_cache_metal == needs_metal() && g_cache_cpu_apps == needs_cpu_apps() &&
+       !vm::ro_cache_dirty() && strcmp(guest_dir, g_cache_dir) == 0) {
+     vm::reset_keeping(g_ro_ranges, g_nro_ranges);
++#ifdef __OHOS__
++    if (honguo::cache_text::history && getppid() != honguo::cache_text::leader) {
++      for (int i = 0; i < g_nexec_maps; ++i) {
++        const auto& src = g_exec_sources[i];
++        const auto r = g_exec_maps[i];
++        if (int e = honguo::cache_text::refreshCold(src.host_path.c_str(), src.device, src.inode, src.file_off,
++                                                    r.lo, r.hi - r.lo, honguo::cache_image::enabled))
++          fatal("refreshing immutable cache pages: %s", strerror(e));
++      }
++    }
++#endif
+     g_nknown = 0;
+     register_file(g_cache.dev, g_cache.ino, cache_guest_path());
+     for (int f = 0; f < g_nwr_files; ++f) {

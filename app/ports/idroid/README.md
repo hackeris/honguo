@@ -85,6 +85,12 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 运行 `tests/runtime_fd.cpp` 后，还要在 Pad 上验证 `print -u2 stderr`、管道和 Ctrl+C，
 包括同一会话内第二次打开 Terminal 与恢复多个窗口。
 
+合并 `ohos-cache-exec.patch` 时核对 `reset_and_map_shared_cache` 的缓存复用条件、
+`g_exec_sources` 保留的文件标识、`vm::reset_keeping` 和原生页权限。只在单线程
+切换程序时重建仍为 `Cold` 的不可变映射，必须复核文件身份与范围。对已改写的代码、
+已撤销的页面及启用写权限的范围禁止应用该优化。更新后运行 `tests/cache_text.cpp`，
+在 Pad 对比 `host-exec` 的 `ptKiB`、`loadUs` 和实际终端命令输出。
+
 鸿蒙的 macOS 路径沿用硬件的 arm64e C 函数指针认证。`macos-pthread.patch`
 和 `ohos-signal-actions.patch` 对应两个转为程序计数器的位置。遵循
 [XNU 的信号结构转换](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_sig.c)

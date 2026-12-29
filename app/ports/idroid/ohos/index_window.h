@@ -9,6 +9,18 @@
 
 namespace honguo::cache_text {
 
+inline int openSource(const char *path, dev_t device, ino_t inode, uint64_t offset, size_t length)
+{
+    const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+    if (fd < 0) return -1;
+    struct stat st{};
+    if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_dev == device && st.st_ino == inode &&
+        st.st_size >= 0 && offset <= uint64_t(st.st_size) && length <= uint64_t(st.st_size) - offset)
+        return fd;
+    close(fd);
+    return -1;
+}
+
 // Scattered reads from the permanent guest mapping would leave its page
 // tables in every child. Use a short-lived private, non-executable view
 // of the same subcache for index validation before applying any overlays.
@@ -37,19 +49,15 @@ struct IndexWindow {
                  bool releaseAfter = false)
     {
         if (alias != MAP_FAILED || !length || length > UINTPTR_MAX - lo || (lo | length) % 4) return;
-        const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        const int fd = openSource(path, device, inode, offset, length);
         if (fd < 0) return;
-        struct stat st{};
-        if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_dev == device && st.st_ino == inode &&
-            st.st_size >= 0 && offset <= uint64_t(st.st_size) && length <= uint64_t(st.st_size) - offset) {
-            base = lo;
-            size = length;
-            alias = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, static_cast<off_t>(offset));
-            if (alias != MAP_FAILED && releaseAfter) {
-                source = fd;
-                fileOffset = static_cast<off_t>(offset);
-                return;
-            }
+        base = lo;
+        size = length;
+        alias = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, static_cast<off_t>(offset));
+        if (alias != MAP_FAILED && releaseAfter) {
+            source = fd;
+            fileOffset = static_cast<off_t>(offset);
+            return;
         }
         close(fd);
     }
