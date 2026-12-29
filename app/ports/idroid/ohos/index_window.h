@@ -16,13 +16,25 @@ struct IndexWindow {
     void *alias = MAP_FAILED;
     uintptr_t base = 0;
     size_t size = 0;
+    int source = -1;
+    off_t fileOffset = 0;
 
     IndexWindow() = default;
     IndexWindow(const IndexWindow &) = delete;
     IndexWindow &operator=(const IndexWindow &) = delete;
-    ~IndexWindow() { if (alias != MAP_FAILED) munmap(alias, size); }
+    ~IndexWindow()
+    {
+        if (alias != MAP_FAILED) munmap(alias, size);
+        if (source >= 0) {
+            // Only the range just inspected. The kernel can discard
+            // unmapped clean pages now, before launchd forks services.
+            (void)posix_fadvise(source, fileOffset, size, POSIX_FADV_DONTNEED);
+            close(source);
+        }
+    }
 
-    void inspect(const char *path, dev_t device, ino_t inode, uint64_t offset, uintptr_t lo, size_t length)
+    void inspect(const char *path, dev_t device, ino_t inode, uint64_t offset, uintptr_t lo, size_t length,
+                 bool releaseAfter = false)
     {
         if (alias != MAP_FAILED || !length || length > UINTPTR_MAX - lo || (lo | length) % 4) return;
         const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
@@ -33,6 +45,11 @@ struct IndexWindow {
             base = lo;
             size = length;
             alias = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, static_cast<off_t>(offset));
+            if (alias != MAP_FAILED && releaseAfter) {
+                source = fd;
+                fileOffset = static_cast<off_t>(offset);
+                return;
+            }
         }
         close(fd);
     }

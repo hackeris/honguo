@@ -30,6 +30,15 @@ static void checkIndexWindow()
     const auto pc = reinterpret_cast<uintptr_t>(&other);
     IndexWindow valid, stale, truncated;
     valid.inspect(path, st.st_dev, st.st_ino, page, pc, 4);
+    assert(valid.source == -1);
+    int saved;
+    {
+        IndexWindow temporary;
+        temporary.inspect(path, st.st_dev, st.st_ino, page, pc, 4, true);
+        saved = temporary.source;
+        assert(saved >= 0 && temporary.fileOffset == page && temporary.word(pc) == word);
+    }
+    assert(fcntl(saved, F_GETFD) < 0 && errno == EBADF);
     stale.inspect(path, st.st_dev, st.st_ino + 1, page, pc, 4);
     truncated.inspect(path, st.st_dev, st.st_ino, page, pc, 8);
     assert(!unlink(path));

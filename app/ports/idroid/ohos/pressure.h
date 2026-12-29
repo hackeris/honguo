@@ -138,14 +138,19 @@ struct Monitor {
         return ++limitedSamples >= 320;
     }
 
-    bool stop(const Memory &mem)
+    bool stop(const Memory &mem, bool services = false)
     {
         if (mem.low()) return true;
         if (!initialTables) initialTables = mem.tables;
         const auto growth = mem.tables > initialTables ? mem.tables - initialTables : 0;
         if (growth >= 112 * 1024 || mem.tables >= 272 * 1024) return true;
-        if (growth >= 96 * 1024 || mem.tables >= 256 * 1024) holding = true;
-        if (growth < 90 * 1024 && mem.tables < 250 * 1024) holding = false;
+        // While services start, several outstanding execs can allocate at
+        // once. Leave more room than during the single-process cache build.
+        if (services && mem.free < mem.reserve() * 7 / 6) return true;
+        if (growth >= 96 * 1024 || mem.tables >= 256 * 1024 ||
+            (services && mem.free < mem.reserve() * 4 / 3)) holding = true;
+        if (growth < 90 * 1024 && mem.tables < 250 * 1024 &&
+            (!services || mem.free >= mem.reserve() * 3 / 2)) holding = false;
         // Only treat the upper band as pressure when available memory
         // is also falling short, or page tables take a large fraction.
         if (mem.free < mem.reserve() &&

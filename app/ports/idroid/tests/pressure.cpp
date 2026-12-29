@@ -31,6 +31,14 @@ int main()
     assert(!monitor.stop(m) && !monitor.stop(m));
     m.free = 900000;
     assert(!monitor.stop(m));
+    Monitor services;
+    assert(!services.stop(m, true) && services.holding);
+    m.free = 1060000;
+    assert(!services.stop(m, true) && services.holding);
+    m.free = 1240000;
+    assert(!services.stop(m, true) && !services.holding);
+    m.free = 825000;
+    assert(services.stop(m, true));
     m.free = 730000;
     assert(!monitor.stop(m) && !monitor.stop(m) && monitor.stop(m));
     m.free = 520000;

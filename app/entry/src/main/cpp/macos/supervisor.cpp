@@ -241,7 +241,7 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
     }
     auto *tasks = pressure::budget;
     const bool full = tasks && monitor.exhausted(tasks->denied.load());
-    const bool stop = full || monitor.stop(mem);
+    const bool stop = full || monitor.stop(mem, tasks && tasks->peak.load() >= 8);
     if (tasks) tasks->hold.store(stop || monitor.holding);
     if (stop) snprintf(report.phase, sizeof report.phase, "%s", full ? "memory-fork-limit" : "memory-guard");
 #ifdef HONGUO_TEST_ROOT
