@@ -29,6 +29,9 @@ constexpr bool sessionUi(std::string_view executable)
 {
     if (systemApplication(executable)) return true;
     constexpr std::string_view paths[] = {
+        // The Aqua agent is part of the active session's input path. If it
+        // is reclaimed, direct taps cannot query the menu or switch layouts.
+        "/usr/libexec/idroid-mac-input",
         "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
         "SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
         "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
