@@ -25,17 +25,18 @@ struct History {
     std::atomic<uint8_t> hits[extent / page]{};
     cache::Pending<extent / page> requested;
     std::atomic<unsigned> copies{}, repeats{}, warmed{}, forks{};
+    bool observe = false;
 
     void touch(size_t index)
     {
         constexpr auto order = std::memory_order_relaxed;
-        copies.fetch_add(1, order);
+        if (observe) copies.fetch_add(1, order);
         if (hits[index].load(order) < shareAfter) {
             const unsigned previous = hits[index].fetch_add(1, order);
             if (!previous) return;
             if (previous + 1 == shareAfter) requested.post(index);
         }
-        repeats.fetch_add(1, order);
+        if (observe) repeats.fetch_add(1, order);
     }
 };
 static_assert(std::atomic<uint8_t>::is_always_lock_free && std::atomic<uint64_t>::is_always_lock_free);
@@ -44,12 +45,15 @@ inline History *history = nullptr;
 inline pid_t leader = -1;
 
 struct Session {
-    explicit Session(bool enabled)
+    explicit Session(bool enabled, bool observe = false)
     {
         if (!enabled) return;
         void *p = mmap(nullptr, sizeof(History), PROT_READ | PROT_WRITE,
                        MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-        if (p != MAP_FAILED) history = new (p) History{};
+        if (p != MAP_FAILED) {
+            history = new (p) History{};
+            history->observe = observe;
+        }
     }
     Session(const Session &) = delete;
     Session &operator=(const Session &) = delete;

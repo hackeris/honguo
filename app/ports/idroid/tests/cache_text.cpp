@@ -121,7 +121,7 @@ int main()
     assert(call() == 42);
     forget(base - 1, 2);
     assert(!fault(SEGV_ACCERR, base, base) && pages[1] == Cold);
-    Session session(true);
+    Session session(true, true);
     session.child();
     assert(history);
     auto second = reinterpret_cast<int (*)()>(memory + page / 4);
@@ -156,6 +156,10 @@ int main()
     assert(!readCount && !threadReads);
     assert(!fault(SEGV_ACCERR, base + page, base + page));
     assert(munmap(memory, page * 2) == 0);
-    checkRuns();
+    history->observe = false;
+    const auto previous = history->copies.load();
+    const auto repeats = history->repeats.load();
+    checkRuns(); // Hot ranges still become executable without diagnostics.
+    assert(history->copies == previous && history->repeats == repeats);
     puts("cache text: concurrent publication, sibling reuse and revocation OK");
 }

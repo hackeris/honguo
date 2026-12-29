@@ -26,6 +26,7 @@
 
 #ifdef HONGUO_TEST_ROOT
 #include "ohos/fetch_stats.h"
+#include "ohos/launch_clock.h"
 #include "debug_trace.h"
 #endif
 
@@ -34,9 +35,10 @@ namespace {
 
 #ifdef HONGUO_TEST_ROOT
 struct FaultStats {
-    honguo::FetchStats *stats;
-    FaultStats()
+    honguo::FetchStats *stats = nullptr;
+    explicit FaultStats(bool enabled)
     {
+        if (!enabled) return;
         void *p = mmap(nullptr, sizeof *stats, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
         stats = p == MAP_FAILED ? nullptr : new (p) honguo::FetchStats{};
         honguo::fetchStats = stats;
@@ -138,7 +140,9 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
             if (request.traceGuest[sizeof request.traceGuest - 1]) return EINVAL;
             args.insert(args.end(), {"--log", "load,frames,enter,trap", "--only", request.traceGuest});
         } else {
-            args.insert(args.end(), {"--log", "load,frames"});
+            // kLoad traces individual IPC rights and enables resident page
+            // scans during fork. Keep it for explicit diagnostic sessions.
+            args.insert(args.end(), {"--log", "frames"});
         }
 #endif
         args.insert(args.end(), {"--panel-socket", system + "/panel.sock", "--audio-socket",
@@ -251,12 +255,13 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
     if (log && (trace || stop)) {
         char line[320];
         const int n = snprintf(line, sizeof line, "host-memory KiB free=%llu available=%llu anon=%llu "
-            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d reason=%s baseTables=%llu\n",
+            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d reason=%s baseTables=%llu ms=%llu\n",
             static_cast<unsigned long long>(mem.free), static_cast<unsigned long long>(mem.available),
             static_cast<unsigned long long>(mem.anon), static_cast<unsigned long long>(mem.shmem),
             static_cast<unsigned long long>(mem.tables), static_cast<unsigned long long>(mem.kernel),
             static_cast<unsigned long long>(mem.gpu), static_cast<unsigned long long>(mem.cma), stop,
-            reason ? reason : "-", static_cast<unsigned long long>(monitor.initialTables));
+            reason ? reason : "-", static_cast<unsigned long long>(monitor.initialTables),
+            monotonicUs() / 1000);
         if (n > 0 && size_t(n) < sizeof line) log->diagnostics.record(line, n);
         const auto &limits = monitor.limits;
         const int count = snprintf(line, sizeof line,
@@ -265,8 +270,10 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
             limits.maxPageTableGrowthMiB);
         if (count > 0 && size_t(count) < sizeof line) log->diagnostics.record(line, count);
         if (const auto *h = cache_text::history) {
-            const int size = snprintf(line, sizeof line, "host-text forks=%u copies=%u repeats=%u warmed=%u\n",
-                h->forks.load(), h->copies.load(), h->repeats.load(), h->warmed.load());
+            const int size = h->observe
+                ? snprintf(line, sizeof line, "host-text forks=%u copies=%u repeats=%u warmed=%u\n",
+                    h->forks.load(), h->copies.load(), h->repeats.load(), h->warmed.load())
+                : snprintf(line, sizeof line, "host-text forks=%u warmed=%u\n", h->forks.load(), h->warmed.load());
             if (size > 0 && size_t(size) < sizeof line) log->diagnostics.record(line, size);
         }
     }
@@ -280,7 +287,10 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
 int run(int fd, const Request &request, const char *dir, Entry entry, Report &report)
 {
 #ifdef HONGUO_TEST_ROOT
-    FaultStats faults;
+    const bool detailed = request.mode != Mode::Desktop || request.traceGuest[0];
+    FaultStats faults(detailed);
+#else
+    constexpr bool detailed = false;
 #endif
     Scratch scratch;
     std::vector<std::string> args;
@@ -300,7 +310,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
 #endif
         if (int error = desktopMemory(monitor, report, &log, true)) return error;
     }
-    cache_text::Session textCache(request.mode == Mode::Desktop);
+    cache_text::Session textCache(request.mode == Mode::Desktop, detailed);
     const pid_t owner = getpid();
     const pid_t pid = fork();
     if (pid < 0) return errno;

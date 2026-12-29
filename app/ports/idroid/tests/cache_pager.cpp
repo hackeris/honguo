@@ -89,6 +89,7 @@ int main()
     auto &producer = *new pager::Producer;
     stage(producer, fd);
     assert(!image::start(producer, maps, 2, 100, pthread_create));
+    assert(!data::seen && data::count == 2); // normal boot, no shared statistics
     int backing = image::descriptor.load();
     assert(fcntl(backing, F_GET_SEALS) & F_SEAL_FUTURE_WRITE);
     uint64_t invalid = 7;

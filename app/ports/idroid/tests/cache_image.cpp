@@ -33,7 +33,7 @@ static void testAccess()
     const auto start = reinterpret_cast<uintptr_t>(p);
     Mapping maps[] = {{start, 5 * data::page, PROT_READ}, {start + 5 * data::page, 4 * data::page, rw}};
     p[0] = 52;
-    assert(data::begin(maps, 2));
+    assert(data::begin(maps, 2, true));
     for (const auto &m : maps) data::track(m.addr, m.size, m.init_prot);
     assert(!data::fault(SEGV_MAPERR, 1, start, readFault));
     assert(!data::fault(SEGV_ACCERR, start, start, readFault));
@@ -79,7 +79,8 @@ int main()
     namespace data = honguo::cache_data;
     constexpr size_t page = data::page;
     Mapping outOfOrder[] = {{8 * page, 2 * page, PROT_READ}, {page, 5 * page, PROT_READ}};
-    assert(data::begin(outOfOrder, 2));
+    assert(data::begin(outOfOrder, 2) && !data::seen);
+    assert(!data::begin(outOfOrder, 2, true));
     assert(!data::find(0) && !data::find(7 * page) && !data::find(10 * page));
     assert(data::find(9 * page)->start == 0 && data::find(9 * page)->block == 0);
     assert(data::find(page)->start == 2 && data::find(page)->block == 1);

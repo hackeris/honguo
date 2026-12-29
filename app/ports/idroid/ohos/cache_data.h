@@ -2,6 +2,9 @@
 #pragma once
 
 #include "cache_gate.h"
+#ifdef HONGUO_DEBUG_FAULTS
+#include "log.h"
+#endif
 #include "cache_pager.h"
 #include <algorithm>
 #include <atomic>
@@ -57,9 +60,18 @@ inline void reset()
     memset(state, Off, sizeof state);
 }
 
-template<class Mapping> bool begin(const Mapping *maps, int n)
+inline bool diagnostics()
 {
-    if (seen || n < 1 || n > 256) return false;
+#ifdef HONGUO_DEBUG_FAULTS
+    return idroid::log_on(idroid::Log::kLoad);
+#else
+    return false;
+#endif
+}
+
+template<class Mapping> bool begin(const Mapping *maps, int n, bool observe = diagnostics())
+{
+    if (count || n < 1 || n > 256) return false;
     size_t first = 0, block = 0;
     for (int i = 0; i < n; ++i) {
         const auto &m = maps[i];
@@ -75,9 +87,12 @@ template<class Mapping> bool begin(const Mapping *maps, int n)
     std::sort(regions, regions + n, [](const Region &a, const Region &b) { return a.base < b.base; });
     for (int i = 1; i < n; ++i)
         if (regions[i].base - regions[i - 1].base < regions[i - 1].length) return false;
-    void *p = mmap(nullptr, sizeof(Seen), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-    if (p == MAP_FAILED) return false;
-    seen = new (p) Seen{};
+    // Measurement is optional. Failing to allocate statistics must not
+    // disable the pager or fall back to eager materialization.
+    if (observe) {
+        void *p = mmap(nullptr, sizeof(Seen), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (p != MAP_FAILED) seen = new (p) Seen{};
+    }
     count = n;
     return true;
 }
@@ -110,6 +125,7 @@ inline bool track(uintptr_t base, size_t length, int protection, bool inaccessib
 
 inline void account(const Region &r, size_t index, bool change)
 {
+    if (!seen) return;
     constexpr auto order = std::memory_order_relaxed;
     const uint64_t mask = UINT64_C(1) << (index & 63);
     auto &word = seen->bits[index / 64];
@@ -123,7 +139,7 @@ inline void account(const Region &r, size_t index, bool change)
 // A protection change alone says nothing about which bytes it actually uses.
 inline bool protect(uintptr_t base, size_t length, int prot)
 {
-    if (!seen || (prot != PROT_READ && prot != (PROT_READ | PROT_WRITE))) return false;
+    if (!count || (prot != PROT_READ && prot != (PROT_READ | PROT_WRITE))) return false;
     auto *r = find(base);
     if (!r || r->base != base || r->length != length) return false;
     Guard guard;
@@ -146,7 +162,7 @@ inline bool protect(uintptr_t base, size_t length, int prot)
 // If that operation fails, the original mapping must remain accessible.
 inline void forget(uintptr_t base, size_t length)
 {
-    if (!seen || !length) return;
+    if (!count || !length) return;
     const auto end = length > UINTPTR_MAX - base ? UINTPTR_MAX : base + length;
     for (int i = 0; i < count; ++i) {
         const auto &r = regions[i];
@@ -176,7 +192,7 @@ inline void forget(uintptr_t base, size_t length)
 
 inline bool fault(int code, uintptr_t pc, uintptr_t address, uint32_t esr)
 {
-    if (code != SEGV_ACCERR || !seen || pc == address) return false;
+    if (code != SEGV_ACCERR || !count || pc == address) return false;
     const auto *r = find(address);
     if (!r || (esr && (esr >> 26) != 0x24)) return false;
     const auto offset = (address - r->base) / page;
@@ -204,7 +220,7 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address, uint32_t esr)
         state[r->start + j] = Live;
         account(*r, r->start + j, false);
     }
-    seen->faults.fetch_add(1, std::memory_order_relaxed);
+    if (seen) seen->faults.fetch_add(1, std::memory_order_relaxed);
     ++generation;
     return true;
 }

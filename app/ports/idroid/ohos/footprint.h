@@ -3,6 +3,7 @@
 
 #ifdef HONGUO_DEBUG_FAULTS
 #include "cache_history.h"
+#include "log.h"
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -15,7 +16,7 @@ namespace honguo {
 inline void traceFootprint(const char *stage)
 {
 #ifdef HONGUO_DEBUG_FAULTS
-    if (!cache_text::history || cache_text::leader != getpid()) return;
+    if (!::idroid::log_on(::idroid::Log::kLoad) || !cache_text::history || cache_text::leader != getpid()) return;
     const int saved = errno;
     unsigned tables = 0, shared = 0, anon = 0, files = 0, rss = 0, maps = 0;
     if (FILE *status = fopen("/proc/self/status", "re")) {

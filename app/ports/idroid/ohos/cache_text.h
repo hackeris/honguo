@@ -159,7 +159,7 @@ inline void warm()
     static pid_t owner = -1;
     static unsigned forks = 0;
     if (owner < 0) owner = getpid();
-    if (owner == getpid()) {
+    if (cache_data::diagnostics() && owner == getpid()) {
         cache_read::trace(++forks);
         if (const auto *p = cache_data::seen; p && !(forks % 5)) {
             ILOG(kLoad, "host-data fork=%u roKiB=%u rwKiB=%u changedKiB=%u faults=%u", forks,

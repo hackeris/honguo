@@ -1,0 +1,67 @@
+diff --git a/kernel/proc.cpp b/kernel/proc.cpp
+index 298fe4aec10ffdf7fe047a3823a931cf8c305ae5..d926f47bcb8351bb9cffabe85a3f1f16fe4f8c1d 100644
+--- a/kernel/proc.cpp
++++ b/kernel/proc.cpp
+@@ -14,6 +14,9 @@
+ #include "identity.h"
+ #ifdef __OHOS__
+ #include "ohos/session_ui.h"
++#ifdef HONGUO_DEBUG_FAULTS
++#include "ohos/launch_clock.h"
++#endif
+ #endif
+ #include "launch_boost.h"
+ #include "panel_clients.h"
+@@ -1408,6 +1411,9 @@ static void clear_assumed_identity();
+ [[noreturn]] void exec_image_impl(const char* path_in, const char* invoked_path, const char* const* argv_in,
+                                   const char* const* envp_in, bool notify_exec,
+                                   bool own_responsibility = false) {
++#if defined(__OHOS__) && defined(HONGUO_DEBUG_FAULTS)
++  const auto exec_start = log_on(Log::kFrames) ? honguo::monotonicUs() : 0;
++#endif
+   // Copy everything that may live in the old image first.
+   char path_buf[path::kMax];
+   snprintf(path_buf, sizeof path_buf, "%s", path_in);
+@@ -1868,7 +1874,13 @@ static void clear_assumed_identity();
+   threads::GuestRegs r{};
+   r.pc = dyld.entry;
+   r.sp = sp;
++#if defined(__OHOS__) && defined(HONGUO_DEBUG_FAULTS)
++  const auto loaded = exec_start ? honguo::monotonicUs() : 0;
++#endif
+   wait_task_hold();  // pid_suspend while this process was being made
++#if defined(__OHOS__) && defined(HONGUO_DEBUG_FAULTS)
++  const auto resumed = exec_start ? honguo::monotonicUs() : 0;
++#endif
+   if (readahead::should_prefetch_app(resolved, spawned_as_app())) {
+     readahead::begin_launch_window();
+     loader::start_cache_prefetch();
+@@ -1877,6 +1889,16 @@ static void clear_assumed_identity();
+     launch_boost::begin_with(cpu_topo::info());
+     if (gpu::frame_thread(false, true)) g_frame_thread_sent = true;
+   }
++#if defined(__OHOS__) && defined(HONGUO_DEBUG_FAULTS)
++  // This is entry into dyld. It says nothing about when a window is shown.
++  if (exec_start) {
++    const auto enter = honguo::monotonicUs();
++    const char* leaf = strrchr(resolved, '/');
++    logf("host-exec ms=%llu host=%d guest=%d loadUs=%llu holdUs=%llu setupUs=%llu program=%s",
++         enter / 1000, getpid(), self().pid, loaded - exec_start, resumed - loaded, enter - resumed,
++         leaf ? leaf + 1 : resolved);
++  }
++#endif
+   idroid_enter_guest_regs(&r.x[0]);
+ }
+
+@@ -1933,6 +1955,11 @@ void on_exit(int status) {
+   int none = 0;
+   if (!g_ending.compare_exchange_strong(none, gettid(), std::memory_order_acq_rel)) stay_if_ending();
+   if (g) {
++#if defined(__OHOS__) && defined(HONGUO_DEBUG_FAULTS)
++    if (log_on(Log::kFrames))
++      logf("host-exit ms=%llu host=%d guest=%d status=%#x", honguo::monotonicUs() / 1000,
++           getpid(), self().pid, status);
++#endif
+     if (self().pid == 1 || log_on(Log::kLoad))
+       logf("ikernel: pid %d (%s) exits, status %#x", self().pid, self().path, status);
+     if (Table::TweakDaemon* daemon =

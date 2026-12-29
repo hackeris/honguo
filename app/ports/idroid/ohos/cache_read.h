@@ -51,7 +51,7 @@ inline void prepare(int fd, void *address, size_t length, uint64_t offset)
     (void)madvise(address, length, MADV_RANDOM);
     (void)posix_fadvise(fd, static_cast<off_t>(offset), static_cast<off_t>(length), POSIX_FADV_RANDOM);
 #ifdef HONGUO_DEBUG_FAULTS
-    if (regions < sizeof metadata / sizeof metadata[0]) {
+    if (::idroid::log_on(::idroid::Log::kLoad) && regions < sizeof metadata / sizeof metadata[0]) {
         ILOG(kLoad, "host-cache metadata[%u] sizeKiB=%zu residentKiB=%ld",
              regions, length / 1024, residentKiB(address, length));
         metadata[regions++] = {address, length};
