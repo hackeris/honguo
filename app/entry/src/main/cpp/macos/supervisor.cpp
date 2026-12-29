@@ -240,10 +240,10 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
         return error;
     }
     auto *tasks = pressure::budget;
-    const bool full = tasks && monitor.exhausted(tasks->denied.load());
-    const bool stop = full || monitor.stop(mem, tasks && tasks->peak.load() >= 8);
+    const bool stalled = tasks && monitor.exhausted(tasks->denied.load());
+    const bool stop = stalled || monitor.stop(mem, tasks && tasks->peak.load() >= 8);
     if (tasks) tasks->hold.store(stop || monitor.holding);
-    if (stop) snprintf(report.phase, sizeof report.phase, "%s", full ? "memory-fork-limit" : "memory-guard");
+    if (stop) snprintf(report.phase, sizeof report.phase, "%s", stalled ? "memory-stalled" : "memory-guard");
 #ifdef HONGUO_TEST_ROOT
     if (log && (trace || stop)) {
         char line[320];
@@ -284,7 +284,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     if (int error = output.openPipe()) return error;
     if (int error = log.openPipe()) return error;
     pressure::Monitor monitor;
-    pressure::SessionBudget budget(request.mode == Mode::Desktop ? 54 : 0);
+    pressure::SessionBudget budget(request.mode == Mode::Desktop);
     if (request.mode == Mode::Desktop) {
         if (!pressure::budget) return ENOMEM;
         if (int error = desktopMemory(monitor, report, nullptr, false)) return error;

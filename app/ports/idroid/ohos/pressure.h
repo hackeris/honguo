@@ -13,10 +13,9 @@
 
 namespace honguo::pressure {
 
-// Account for reservations as well as live tasks. The caller holds the
-// shared process table lock from admission until the slot is marked used.
+// Count live tasks and reservations for diagnostics and startup pacing.
+// Only the supervisor's memory samples can put all spawns on hold.
 struct Budget {
-    unsigned capacity;
     std::atomic<unsigned> peak{}, denied{};
     std::atomic<bool> hold{};
     std::atomic<bool> starting{true};
@@ -82,12 +81,12 @@ inline bool background(const char *label)
 }
 
 struct SessionBudget {
-    explicit SessionBudget(unsigned capacity)
+    explicit SessionBudget(bool enabled)
     {
-        if (!capacity) return;
+        if (!enabled) return;
         void *p = mmap(nullptr, sizeof(Budget), PROT_READ | PROT_WRITE,
                        MAP_SHARED | MAP_ANONYMOUS, -1, 0);
-        if (p != MAP_FAILED) budget = new (p) Budget{capacity};
+        if (p != MAP_FAILED) budget = new (p) Budget{};
     }
     SessionBudget(const SessionBudget &) = delete;
     SessionBudget &operator=(const SessionBudget &) = delete;
@@ -104,7 +103,7 @@ template<class Tasks> bool canSpawn(const Tasks &tasks, const char *label = null
     unsigned live = 0;
     for (const auto &task : tasks)
         if (task.used && !task.exited) ++live;
-    if (live >= budget->capacity || budget->hold.load()) {
+    if (budget->hold.load()) {
         budget->denied.fetch_add(1);
         return false;
     }

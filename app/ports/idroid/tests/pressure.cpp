@@ -78,7 +78,7 @@ int main()
     struct Task { bool used, exited; };
     Task tasks[] = {{true, false}, {false, false}, {true, true}};
     {
-        SessionBudget session(2);
+        SessionBudget session(true);
         assert(!canSpawn(tasks, "org.cups.cupsd"));
         assert(budget->denied == 0 && budget->postponed == 1);
         assert(canSpawn(tasks, "com.apple.authd"));
@@ -88,16 +88,19 @@ int main()
         assert(canSpawn(tasks, "org.cups.cupsd"));
         assert(budget && canSpawn(tasks) && budget->peak == 2);
         tasks[1].used = true;
-        assert(!canSpawn(tasks) && budget->denied == 1);
+        assert(canSpawn(tasks) && budget->peak == 3);
+        Task many[200]{};
+        for (auto &task : many) task.used = true;
+        assert(canSpawn(many) && budget->peak == 201 && budget->denied == 0);
         tasks[0].exited = true;
         assert(canSpawn(tasks));
         budget->hold = true;
-        assert(!canSpawn(tasks));
+        assert(!canSpawn(tasks) && !canSpawn(many) && budget->denied == 2);
         budget->hold = false;
         assert(canSpawn(tasks));
     }
     assert(!budget && canSpawn(tasks));
-    Budget burst{42};
+    Budget burst{};
     assert(delayMicros(burst, 0) == 0);
     burst.peak = 12;
     assert(delayMicros(burst, 100) == 0);

@@ -30,8 +30,12 @@ WindowServer 被 OOM 回收。此时 `MemAvailable` 仍有数 GiB。尚未证实
 调试日志中的 `peakRssKiB` 取自单个等待结果。不能将所有进程的 RSS 直接相加，
 否则共享缓存会重复计算。汇总应用内存时记录采样进程数、PSS 和 SwapPss，
 另列系统页表与 GPU 统计。图形内存可能与进程统计重叠。启动时同步记录
-`host-memory`、`host-text`、`host-loader`。内存保护和进程预算引起的主动结束
-分别有 `memory-guard` 与 `memory-fork-limit` 标记。判定系统回收需要核对内核事件。
+`host-memory`、`host-text`、`host-loader`。内存保护主动停止会话记为 `memory-guard`，
+内存压力持续阻止创建新进程记为 `memory-stalled`。判定系统回收需要核对内核事件。
+
+诊断时曾临时限制并发进程数，旧日志中的 `memory-fork-limit` 包含触及该限制的情况。
+一次复测在仍有约 1.25 GiB 空闲内存时触及 42 个来宾进程的限制，导致登录服务启动失败。
+Honguo 已去除这个额外上限。`peak` 包括尚在创建的来宾进程，不能用它判断是否内存不足。
 
 ## iDroid 移植的调试包安装
 
