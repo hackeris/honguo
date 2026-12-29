@@ -1,0 +1,32 @@
+diff --git a/kernel/proc.cpp b/kernel/proc.cpp
+index d926f47bcb8351bb9cffabe85a3f1f16fe4f8c1d..b0d7d48379dec26cb02c6f18a2bbea39709ef2c1 100644
+--- a/kernel/proc.cpp
++++ b/kernel/proc.cpp
+@@ -16,6 +16,7 @@
+ #include "ohos/session_ui.h"
+ #ifdef HONGUO_DEBUG_FAULTS
+ #include "ohos/launch_clock.h"
++#include "ohos/footprint.h"
+ #endif
+ #endif
+ #include "launch_boost.h"
+@@ -1412,6 +1413,7 @@ static void clear_assumed_identity();
+                                   const char* const* envp_in, bool notify_exec,
+                                   bool own_responsibility = false) {
+ #if defined(__OHOS__) && defined(HONGUO_DEBUG_FAULTS)
++  const int before_pt = log_on(Log::kFrames) ? honguo::pageTablesKiB() : -1;
+   const auto exec_start = log_on(Log::kFrames) ? honguo::monotonicUs() : 0;
+ #endif
+   // Copy everything that may live in the old image first.
+@@ -1894,9 +1896,9 @@ static void clear_assumed_identity();
+   if (exec_start) {
+     const auto enter = honguo::monotonicUs();
+     const char* leaf = strrchr(resolved, '/');
+-    logf("host-exec ms=%llu host=%d guest=%d loadUs=%llu holdUs=%llu setupUs=%llu program=%s",
++    logf("host-exec ms=%llu host=%d guest=%d loadUs=%llu holdUs=%llu setupUs=%llu beforePtKiB=%d ptKiB=%d program=%s",
+          enter / 1000, getpid(), self().pid, loaded - exec_start, resumed - loaded, enter - resumed,
+-         leaf ? leaf + 1 : resolved);
++         before_pt, honguo::pageTablesKiB(), leaf ? leaf + 1 : resolved);
+   }
+ #endif
+   idroid_enter_guest_regs(&r.x[0]);

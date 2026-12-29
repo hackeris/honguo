@@ -13,6 +13,27 @@
 
 namespace honguo {
 
+#ifdef HONGUO_DEBUG_FAULTS
+// Read only our own kernel counter. No VMA enumeration on the exec path.
+inline int pageTablesKiB()
+{
+    const int saved = errno;
+    int value = -1;
+    const int fd = open("/proc/self/status", O_RDONLY | O_CLOEXEC);
+    if (fd >= 0) {
+        char data[2048];
+        const ssize_t n = read(fd, data, sizeof data - 1);
+        close(fd);
+        if (n > 0) {
+            data[n] = 0;
+            if (auto line = strstr(data, "\nVmPTE:")) sscanf(line, " VmPTE: %d", &value);
+        }
+    }
+    errno = saved;
+    return value;
+}
+#endif
+
 inline void traceFootprint(const char *stage)
 {
 #ifdef HONGUO_DEBUG_FAULTS

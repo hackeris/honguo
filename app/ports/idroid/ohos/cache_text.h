@@ -186,7 +186,14 @@ inline void warm()
                 pending &= pending - 1;
                 ++count;
             }
+#ifdef HONGUO_DEBUG_FAULTS
+            constexpr size_t span = (2 << 20) / page;
+            const bool fresh = !memchr(pages + (index / span) * span, Live, span);
+#endif
             if (!materialize(index, count)) return false;
+#ifdef HONGUO_DEBUG_FAULTS
+            if (fresh) history->warmWindows.fetch_add(1, order);
+#endif
             history->warmed.fetch_add(count, order);
             budget -= count;
         }

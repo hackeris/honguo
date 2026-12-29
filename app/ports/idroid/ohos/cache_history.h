@@ -25,6 +25,11 @@ struct History {
     std::atomic<uint8_t> hits[extent / page]{};
     cache::Pending<extent / page> requested;
     std::atomic<unsigned> copies{}, repeats{}, warmed{}, forks{};
+    // Keep this field in both builds. The supervisor and ikernel use
+    // different diagnostics macros but share the exact same structure.
+    // Number of 2 MiB windows where warming supplied the first live text
+    // page. This is a coverage count, not the kernel's page table charge.
+    std::atomic<unsigned> warmWindows{};
     bool observe = false;
 
     void touch(size_t index)
