@@ -47,7 +47,7 @@ def main():
             subprocess.run([native / "llvm/bin/clang++", "--target=aarch64-linux-ohos",
                             "--sysroot=" + str(native / "sysroot"), "-std=c++20", "-O2", "-static",
                             "-Wall", "-Wextra", "-Werror", "-fno-exceptions", "-fno-rtti",
-                            "-I", CPP / "macos", HERE / "vm_panel.cpp", "-o", root / "panel"], check=True)
+                            "-I", CPP / "macos", "-I", HERE.parent, HERE / "vm_panel.cpp", "-o", root / "panel"], check=True)
         command = ["qemu-system-aarch64", "-machine", "virt", "-cpu", "max", "-smp", str(args.cpus),
                    "-m", str(args.memory), "-nodefaults", "-nographic", "-serial", "stdio", "-monitor",
                    "none", "-kernel", args.kernel, "-initrd", root / "boot.cpio",

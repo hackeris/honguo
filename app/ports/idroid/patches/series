@@ -39,3 +39,4 @@ ohos-fileport-relay.patch
 ohos-session-ui.patch
 ohos-service-profile.patch
 ohos-gpu-queue-sample.patch
+ohos-panel-rows.patch

@@ -44,7 +44,7 @@ inline int connectPanel(const std::string &path)
     socklen_t size = sizeof peer;
     if (!error && (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) ||
                    size != sizeof peer || peer.uid != geteuid())) error = EPERM;
-    const Packet cursor{tag("IDCU"), 1, 0, 0, 0};
+    const Packet cursor{tag("IDCU"), 1, kRows, 0, 0};
     if (!error && send(fd, cursor.data(), sizeof cursor, MSG_NOSIGNAL) != sizeof cursor) error = EPIPE;
     if (!error) return fd;
     close(fd);

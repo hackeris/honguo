@@ -44,6 +44,13 @@ node app/ports/idroid/tests/check-desktop.cjs
 `qemu-aarch64` 检查 Darwin 的 rusage 布局、文件事件、缓存重定位、跨进程代码页复用、
 换像、套接字、面板协议、内存保护、线程退出和符号链接，再运行上游链路编号测试。
 
+面板扩展在 `ohos-panel-rows.patch` 和 `ohos/panel_{rows,scan}.h`。OHOS 发送端直接比较
+转成 RGBA 后的像素。私有连接通过 `IDCU` 的第一个保留字请求 `HGR1`，只对上次
+整帧以来宽度不变的小范围变化发送连续行。未声明支持的客户端仅接收原有的 `IDFB`，
+首次连接、改尺寸以及变化跨越超过半屏时也传整帧。接收端用完整记录更新本地画面，
+按原生缓冲区上一次写入的版本补齐变化行和光标。更新 iDroid 时复核 `IDCU` 保留字、
+`Picture` 像素格式、`IDFB` 头和行距，分别运行 `panel.cpp` 和 `panel_scan.cpp`。
+
 HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
 先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
 编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。

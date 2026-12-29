@@ -1,0 +1,99 @@
+diff --git a/kernel/hostlink.cpp b/kernel/hostlink.cpp
+index aa5a3c552c3ccbf238d34abb54e217d3bd1d96fd..f5d26a9a592e53ea0bbb084d104157516bc86d3b 100644
+--- a/kernel/hostlink.cpp
++++ b/kernel/hostlink.cpp
+@@ -2,6 +2,9 @@
+
+ #include "signals.h"
+ #include "hostlink.h"
++#ifdef __OHOS__
++#include "ohos/panel_scan.h"
++#endif
+
+ #include <arpa/inet.h>
+ #include <fcntl.h>
+@@ -192,6 +195,9 @@ struct PanelClient {
+   bool sample_clock = false;  // a client on another clock asked for a time sample
+   bool host_shown = true;  // it takes the pictures the GPU's host shows itself too (under g_lock)
+   bool wants_cursor = false;  // opted into 'IDCB'/'IDCP' via 'IDCU' (under g_lock)
++#ifdef __OHOS__
++  bool wants_rows = false;    // optional HGR1 extension, under g_lock
++#endif
+   bool wants_color = false;  // opted into 'IDCX' via 'IDCO' (under g_lock)
+   bool counted_visible = false;  // persistent display panel registered via IDCU/IDCO (under g_lock)
+ };
+@@ -378,6 +384,9 @@ void* touch_main(void* arg) {
+       bool should_warm = false;
+       pthread_mutex_lock(&g_lock);
+       client->wants_cursor = w[0] != 0;
++#ifdef __OHOS__
++      client->wants_rows = w[1] == honguo::panel::kRows;
++#endif
+       if (w[0] != 0 && !client->counted_visible) {
+         client->counted_visible = true;
+         should_warm = panel_client_enter_locked();
+@@ -440,6 +449,7 @@ uint64_t now_us() {
+
+ uint64_t now_ms() { return now_us() / 1000ULL; }
+
++#ifndef __OHOS__
+ // Reads the picture into `out` as RGBA. Returns a hash of it, or 0 if there is none.
+ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
+   auto lock = g_scanout_lock.load();
+@@ -527,6 +537,7 @@ uint64_t scan(std::vector<uint8_t>* out, uint32_t* width, uint32_t* height) {
+   uint64_t hash = h0 ^ (h1 * 0x9e3779b97f4a7c15ull) ^ (h2 * 0xbf58476d1ce4e5b9ull) ^ (h3 * 0x94d049bb133111ebull);
+   return hash ? hash : 1;
+ }
++#endif
+
+ // Warm backboardd's swapped-out pages when the panel reconnects after being away in the
+ // background (>= 3 s), cancelling immediately if the panel disconnects again.
+@@ -618,8 +629,13 @@ void* serve_client(void* arg) {
+     close(fd);
+     return nullptr;
+   }
++#ifdef __OHOS__
++  static_assert(kFrameMagic == honguo::panel::kFullFrame);
++  honguo::panel::Scanout picture;
++#else
+   std::vector<uint8_t> out;
+   uint64_t sent_hash = 0;
++#endif
+   ScanPacer pacer;
+   int sent_power = -1;
+   uint32_t sent_brightness = 0;
+@@ -764,6 +780,9 @@ void* serve_client(void* arg) {
+         p.send_lights = false;
+       }
+     }
++#ifdef __OHOS__
++    const bool rows = client.wants_rows;
++#endif
+     pthread_mutex_unlock(&g_lock);
+     if (gone) break;
+     if (hdr[0] && hdr[0] != kCursorImageMagic) {
+@@ -778,6 +797,16 @@ void* serve_client(void* arg) {
+       continue;
+     }
+     pacer.note_scan(now_us(), scan_cap_fps);
++#ifdef __OHOS__
++    auto lock = g_scanout_lock.load();
++    auto unlock = g_scanout_unlock.load();
++    Picture source;
++    if (!lock || !unlock || !lock(&source)) continue;
++    const auto packet = picture.read(source, seen, rows);
++    unlock();
++    if (!packet.size) continue;
++    if (!write_all(fd, packet.header, sizeof packet.header) || !write_all(fd, packet.data, packet.size)) break;
++#else
+     uint32_t w = 0, h = 0;
+     uint64_t hash = scan(&out, &w, &h);
+     if (!hash || hash == sent_hash) continue;  // nothing to show, or the same picture again
+@@ -787,6 +816,7 @@ void* serve_client(void* arg) {
+     hdr[2] = h;
+     hdr[3] = seen;
+     if (!write_all(fd, hdr, sizeof hdr) || !write_all(fd, out.data(), out.size())) break;
++#endif
+   }
+   shutdown(fd, SHUT_RDWR);
+   pthread_join(reader, nullptr);

@@ -3,6 +3,7 @@
 
 // iDroid kernel/hostlink.h panel protocol. Both sides run on little-endian
 // ARM64. The Unix connection is a byte stream, not a packet socket.
+#include "ohos/panel_rows.h"
 #include <algorithm>
 #include <array>
 #include <bitset>
@@ -148,14 +149,13 @@ public:
         return false;
     }
 
-    // Restore just the old cursor when a buffer still holds this picture.
-    // The underlying pixels always come from the immutable frame. Never
-    // read back the native window, which was requested for CPU writes.
+    // A native buffer can skip several changes. Restore modified rows and
+    // the old cursor from the last complete image. The window is write-only.
     size_t copy(uint8_t *dst, size_t stride, Stamp previous = {}, Stamp *written = nullptr) const
     {
         const size_t row = size_t(frame.width) * 4;
         size_t bytes = 0;
-        if (previous.revision != revision || !revision) {
+        if (!previous.revision || previous.revision < fullRevision || previous.revision > revision) {
             if (power && row == stride) {
                 memcpy(dst, frame.pixels.data(), row * frame.height);
             } else {
@@ -165,13 +165,24 @@ public:
                 }
             }
             bytes = row * frame.height;
-        } else if (power && previous.left < previous.right && previous.right <= frame.width &&
-                   previous.top < previous.bottom && previous.bottom <= frame.height) {
-            const size_t offset = previous.left * 4;
-            const size_t span = (previous.right - previous.left) * 4;
-            for (uint32_t y = previous.top; y < previous.bottom; ++y)
-                memcpy(dst + y * stride + offset, frame.pixels.data() + y * row + offset, span);
-            bytes = span * (previous.bottom - previous.top);
+        } else if (power) {
+            if (previous.revision != revision) {
+                for (uint32_t y = 0; y < frame.height; ++y) {
+                    if (changedAt[y] <= previous.revision) continue;
+                    memcpy(dst + y * stride, frame.pixels.data() + y * row, row);
+                    bytes += row;
+                }
+            }
+            if (previous.left < previous.right && previous.right <= frame.width &&
+                previous.top < previous.bottom && previous.bottom <= frame.height) {
+                const size_t offset = previous.left * 4;
+                const size_t span = (previous.right - previous.left) * 4;
+                for (uint32_t y = previous.top; y < previous.bottom; ++y) {
+                    if (changedAt[y] > previous.revision) continue;
+                    memcpy(dst + y * stride + offset, frame.pixels.data() + y * row + offset, span);
+                    bytes += span;
+                }
+            }
         }
         if (written) *written = Stamp{revision};
         if (!power || !visible || !cw || !ch || !pw || !ph || cursor.pixels.empty()) return bytes;
@@ -202,27 +213,31 @@ public:
 private:
     std::array<uint32_t, 4> header{};
     size_t headerBytes = 0, remaining = 0;
-    uint64_t revision = 0;
+    uint64_t revision = 0, fullRevision = 0;
+    std::vector<uint64_t> changedAt;
     std::vector<uint8_t> incoming, incomingCursor;
     Bitmap cursor;
     bool visible = false;
     int cx = 0, cy = 0;
     uint32_t cw = 0, ch = 0, pw = 0, ph = 0;
 
-    std::vector<uint8_t> &payload() { return header[0] == tag("IDFB") ? incoming : incomingCursor; }
+    std::vector<uint8_t> &payload() { return header[0] == tag("IDCB") ? incomingCursor : incoming; }
 
     bool begin()
     {
         const auto [type, a, b, c] = header;
         if (type == tag("IDFB") || type == tag("IDCB")) {
-            const uint32_t limit = type == tag("IDFB") ? 4096 : 1024;
-            if (!a || !b || a > limit || b > limit || a * b > 8294400) return false;
+            if (!validFrame(a, b) || (type == tag("IDCB") && (a > 1024 || b > 1024))) return false;
             remaining = a * b * 4;
             payload().resize(remaining);
+        } else if (type == kRows) {
+            if (!b || a >= frame.height || b > frame.height - a) return false;
+            remaining = frame.width * 4 * b;
+            incoming.resize(remaining);
         } else if (type == tag("IDPW")) {
             if (power != (a != 0)) {
                 power = a != 0;
-                ++revision;
+                fullRevision = ++revision;
                 dirty = true;
             }
         } else if (type == tag("IDCP")) {
@@ -247,14 +262,22 @@ private:
 
     void finish()
     {
-        const bool picture = header[0] == tag("IDFB");
-        Bitmap &bitmap = picture ? frame : cursor;
-        bitmap.width = header[1];
-        bitmap.height = header[2];
-        bitmap.pixels.swap(payload());
-        if (picture) {
+        if (header[0] == kRows) {
+            const uint32_t first = header[1], count = header[2];
+            memcpy(frame.pixels.data() + size_t(first) * frame.width * 4, incoming.data(), incoming.size());
+            std::fill_n(changedAt.begin() + first, count, ++revision);
             ++frames;
-            ++revision;
+        } else {
+            const bool picture = header[0] == tag("IDFB");
+            Bitmap &bitmap = picture ? frame : cursor;
+            bitmap.width = header[1];
+            bitmap.height = header[2];
+            bitmap.pixels.swap(payload());
+            if (picture) {
+                fullRevision = ++revision;
+                changedAt.resize(frame.height);
+                ++frames;
+            }
         }
         headerBytes = 0;
         dirty = true;
