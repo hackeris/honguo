@@ -179,6 +179,22 @@ hdc -t "$target" shell "hilog -x -T HonguoDebug" | grep 'id=live-1 '
 `macos-limits` 返回 -2。需要重新冷启动时先用 `macos-stop` 结束当前桌面，再对
 `macos-desktop` 加 `--cold`。脚本的画面等待超时只结束观测，不结束桌面。
 
+### 测量整个应用的内存
+
+在运行中的 Pad 上采样，结果只保留 Honguo 的进程汇总与系统内存计数。
+
+```bash
+python3 tools/measure_macos.py "$target"
+python3 tools/measure_macos.py "$target" --details
+```
+
+脚本按包名查 UID，在 `hidumper --mem --prune` 前后各采集一次进程表。
+`residentPssKiB` 累加匹配 PID 的 Total Pss 减 SwapPss，排除前后名称变化的 PID。
+`stableResidentPssKiB` 仅包含两次均在且同名的进程。比较 `before`、`after`、
+`pssSamples`、`stableSamples`、`changed` 判断覆盖情况。图形内存可能已经记入
+PSS，不能再加一次。`appPageTablesKiB` 单独汇总第二次进程表中能核对 UID 的
+`VmPTE`，覆盖数为 `pteSamples`。一次采样耗时数秒，无法据此推断精确峰值。
+
 ### 定位桌面启动等待
 
 下列命令只供调试包使用。`--trace-guest` 按可执行文件名开启 iDroid 的系统调用入口和返回日志。

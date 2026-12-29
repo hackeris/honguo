@@ -53,6 +53,10 @@ H0 的 `ikernel-host` 调试命令覆盖 NativeChildProcess、FD、匿名页、�
 H1 使用同一组补丁构建静态 ARM64 CLI 和 HAP 原生服务库。
 [上游版本、构建、合并与回退](../ports/idroid/README.md)
 
+H2、H3 的[Pad 验收记录](compatibility-validation.md)包括设备端安装原始 IPSW、
+动态 shell、Metal 写回、登录输入和用户会话。已观察到 Finder 进程启动。
+桌面仍需验证窗口绘制、点击与拖动、启动应用和重开后读回文件。
+
 ## 构建机验证
 
 2026-12-29 使用 DevEco SDK 构建了完整 `ikernel`。ARM64 Debian 13 虚拟机中六项
