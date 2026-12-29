@@ -1,0 +1,127 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index d483db5cccc02f59e1bf8c7c1313fd73cb548720..b11224ae7e627e2ccf789dec1b39bb33a4a5d3fe 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -855,6 +855,16 @@ bool read_tsd_index(int dir, int map, TSDSites& sites) {
+     const uint32_t reg = entry & 31;
+     if (pc >= g_corecrypto.lo && pc < g_corecrypto.hi) continue;
+     // Cache overlays may have replaced a site since preparation.
++#ifdef __OHOS__
++    if (identity::mac()) {
++      if (*reinterpret_cast<const uint32_t*>(pc) != (0xD53BD060u | reg)) {
++        sites.clear();
++        return false;
++      }
++      sites.emplace_back(pc, reg);
++      continue;
++    }
++#endif
+     if (*reinterpret_cast<const uint32_t*>(pc) == (kMovFromX18 | reg)) sites.emplace_back(pc, reg);
+   }
+   return true;
+@@ -949,6 +959,12 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
+     TSDSites sites;
+     if (read_tsd_index(dir, i, sites)) {
+       // Share a stub allocation across the images of each executable mapping.
++#ifdef __OHOS__
++      if (identity::mac()) {
++        patch_tsd_sites(sites);
++        continue;
++      }
++#endif
+       patch_tsd_sites(sites, g_exec_maps[i]);
+       continue;
+     }
+diff --git a/tools/fwprep/cache.go b/tools/fwprep/cache.go
+index a88eee6c3c1d995d67feeed7ff062010f3f5f8fe..e73762471060065ac9c22f6389153fcb568c5387 100644
+--- a/tools/fwprep/cache.go
++++ b/tools/fwprep/cache.go
+@@ -853,6 +853,9 @@ func rewriteImage(b []byte, m mapping, h uint64, o Options, tsd *[]uint64) int {
+ 				if record && w&mrsTpidrroMask == mrsTpidrro && w&31 != 31 {
+ 					*tsd = append(*tsd, (addr+off-from)<<5|uint64(w&31))
+ 				}
++				if o.IndexOnly {
++					continue
++				}
+ 				p := plainPauth(w)
+ 				if p == 0 && o.NoPauth && w&xpacdMask == xpaci {
+ 					p = insnNop
+@@ -1433,9 +1436,10 @@ func applyCodePatches(b []byte) (int, error) {
+
+ // Options are the host-dependent parts of the preparation.
+ type Options struct {
+-	Ldar    bool // LDAPR to LDAR: for a host without RCpc
+-	NoPauth bool // XPACI to NOP, the stubs' BRAA to BR: for a host without PAuth
+-	NoLse2  bool // objc_msgSend checks for an entry read in halves: for a host without LSE2
++	IndexOnly bool // Collect native Mac thread register sites without changing cache bytes.
++	Ldar      bool // LDAPR to LDAR: for a host without RCpc
++	NoPauth   bool // XPACI to NOP, the stubs' BRAA to BR: for a host without PAuth
++	NoLse2    bool // objc_msgSend checks for an entry read in halves: for a host without LSE2
+ 	// PACGA to a UDF that ikernel answers: for a host whose cores do not agree on it
+ 	SoftPacga bool
+ }
+@@ -1565,6 +1569,45 @@ func writeTSDIndex(dir string, uuid []byte, addr uint64, sites []uint64) error {
+ 	return writeFileAtomic(filepath.Join(dir, fmt.Sprintf("idroid-tsd-%x", addr)), buf)
+ }
+
++// Native arm64e caches keep their original instructions and slide records.
++// Only a small per-map index is written, alongside the immutable cache.
++func indexNativeMacCache(path string) error {
++	f, err := os.OpenFile(path, os.O_RDONLY|syscall.O_NOFOLLOW, 0)
++	if err != nil {
++		return err
++	}
++	defer f.Close()
++	info, err := f.Stat()
++	if err != nil {
++		return err
++	}
++	if !info.Mode().IsRegular() || info.Size() < 0x200 {
++		return fmt.Errorf("bad native Mac cache file")
++	}
++	b, err := syscall.Mmap(int(f.Fd()), 0, int(info.Size()), syscall.PROT_READ, syscall.MAP_PRIVATE)
++	if err != nil {
++		return err
++	}
++	defer syscall.Munmap(b)
++	if string(b[:7]) != "dyld_v1" {
++		return fmt.Errorf("bad native Mac cache header")
++	}
++	maps, err := plainMappings(b)
++	if err != nil {
++		return err
++	}
++	for _, m := range maps {
++		if m.initp&4 != 0 {
++			var sites []uint64
++			rewriteCode(b, m, Options{IndexOnly: true}, &sites)
++			if err := writeTSDIndex(filepath.Dir(path), b[0x58:0x68], m.addr, sites); err != nil {
++				return err
++			}
++		}
++	}
++	return nil
++}
++
+ // The standalone cache command knows the UUID before any worker starts. During
+ // install a subcache may be unpacked before the main file, so leave the small
+ // UUID-dependent patch list for patchCache once all files are present.
+diff --git a/tools/fwprep/install.go b/tools/fwprep/install.go
+index 01a95c0854d81b172b7524d05417aac790d028f0..7200e9aa7a7f861e7f6b51138ec6d981a970dc69 100644
+--- a/tools/fwprep/install.go
++++ b/tools/fwprep/install.go
+@@ -308,7 +308,13 @@ func install(args []string) error {
+ 		if err = mkdirInRoot(*root, cryptexRoot); err == nil {
+ 			options := installOptions(cryptexRoot, false, cryptexCache)
+ 			if *nativeMac {
+-				options.afterWrite = nil
++				prefix := filepath.Join(cryptexRoot, cryptexCache) + "/"
++				options.afterWrite = func(path string) error {
++					if name, ok := strings.CutPrefix(path, prefix); ok && cacheFileName.MatchString(name) {
++						return indexNativeMacCache(path)
++					}
++					return nil
++				}
+ 			}
+ 			err = extract(im, "", cryptexRoot, options, progressBytes)
+ 		}

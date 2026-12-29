@@ -4,6 +4,7 @@ export interface SessionReport {
   stage: 'idle' | 'preparing' | 'running' | 'stopping' | 'exited' | 'failed';
   status: number;
   pid: number;
+  peakRssKiB: number;
   mode: number;
   phase: string;
   bytes: number;

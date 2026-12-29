@@ -197,7 +197,9 @@ napi_value status(napi_env env, napi_callback_info)
     napi_set_named_property(env, out, "signal", number(env, latest.signal));
     napi_set_named_property(env, out, "pid", number(env, latest.pid));
     napi_set_named_property(env, out, "mode", number(env, static_cast<int>(activeMode)));
-    napi_value bytes, files;
+    napi_value bytes, files, peak;
+    napi_create_double(env, static_cast<double>(latest.peakRssKiB), &peak);
+    napi_set_named_property(env, out, "peakRssKiB", peak);
     napi_create_double(env, static_cast<double>(latest.bytes), &bytes);
     napi_create_double(env, static_cast<double>(latest.files), &files);
     napi_set_named_property(env, out, "bytes", bytes);

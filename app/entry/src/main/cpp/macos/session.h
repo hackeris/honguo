@@ -27,6 +27,7 @@ struct Report {
     int32_t exitCode = -1;
     int32_t signal = 0;
     int32_t pid = -1;
+    uint64_t peakRssKiB = 0;
     uint64_t bytes = 0;
     uint64_t files = 0;
     char phase[24]{};

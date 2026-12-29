@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <string>
 #include <sys/prctl.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
@@ -169,8 +170,9 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     const auto deadline = Clock::now() + std::chrono::seconds(request.mode == Mode::Fixture ? 60 : 240);
     int error = 0;
     int status = 0;
+    rusage usage{};
     while (true) {
-        pid_t ended = waitpid(pid, &status, WNOHANG);
+        pid_t ended = wait4(pid, &status, WNOHANG, &usage);
         if (ended == pid) break;
         if (ended < 0 && errno != EINTR) return errno;
         pollfd events[] = {{fd, POLLIN, 0}, {output.fds[0], POLLIN, 0}, {log.fds[0], POLLIN, 0}};
@@ -185,7 +187,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
             // Only the session's own process group. The leader is still an unreaped child.
             kill(-pid, SIGKILL);
             kill(pid, SIGKILL);
-            while (waitpid(pid, &status, 0) < 0) {
+            while (wait4(pid, &status, 0, &usage) < 0) {
                 if (errno != EINTR) return errno;
             }
             break;
@@ -195,6 +197,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     if (log.fds[0] >= 0) log.drain(report.diagnostic);
     if (WIFEXITED(status)) report.exitCode = WEXITSTATUS(status);
     if (WIFSIGNALED(status)) report.signal = WTERMSIG(status);
+    if (usage.ru_maxrss > 0) report.peakRssKiB = usage.ru_maxrss;
     if (error) return error;
     if (report.signal) return EINTR;
     if (request.mode == Mode::Fixture)

@@ -4,6 +4,7 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
@@ -14,6 +15,12 @@ extern "C" int HonguoInstall(int image, int control, char *filesDir);
 // before returning, so the terminal message retains the last useful counts.
 static honguo::Report lastProgress;
 
+static void updateMemory(honguo::Report &report)
+{
+    rusage usage{};
+    if (!getrusage(RUSAGE_SELF, &usage) && usage.ru_maxrss > 0) report.peakRssKiB = usage.ru_maxrss;
+}
+
 extern "C" void HonguoProgress(int fd, const char *phase, uint64_t bytes, uint64_t files)
 {
     honguo::Report report;
@@ -21,6 +28,7 @@ extern "C" void HonguoProgress(int fd, const char *phase, uint64_t bytes, uint64
     report.pid = getpid();
     report.bytes = bytes;
     report.files = files;
+    updateMemory(report);
     snprintf(report.phase, sizeof report.phase, "%s", phase);
     lastProgress = report;
     send(fd, &report, sizeof report, MSG_NOSIGNAL | MSG_DONTWAIT);
@@ -39,6 +47,7 @@ extern "C" __attribute__((visibility("default"))) void RunHonguoInstaller(Native
     HonguoProgress(control, "open", 0, 0);
     int error = image < 0 ? EBADF : HonguoInstall(image, control, args.entryParams);
     honguo::Report report = lastProgress;
+    updateMemory(report);
     report.error = error;
     report.stage = report.error ? honguo::Stage::Failed : honguo::Stage::Exited;
     report.exitCode = report.error ? 1 : 0;

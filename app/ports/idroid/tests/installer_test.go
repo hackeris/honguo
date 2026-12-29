@@ -2,15 +2,79 @@
 package main
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"syscall"
 	"testing"
 )
+
+func TestHonguoNativeIndex(t *testing.T) {
+	data, mapping := pauthImage("/usr/lib/honguo.dylib")
+	copy(data, "dyld_v1  arm64e")
+	le.PutUint32(data[0x10:], 0x200)
+	le.PutUint32(data[0x14:], 1)
+	le.PutUint64(data[0x200:], mapping.addr)
+	le.PutUint64(data[0x208:], mapping.size)
+	le.PutUint64(data[0x210:], mapping.foff)
+	le.PutUint32(data[0x21c:], mapping.initp)
+	segment := data[mapping.foff+32:]
+	le.PutUint64(segment[24:], mapping.addr)
+	le.PutUint64(segment[32:], mapping.size)
+	le.PutUint32(segment[60:], mapping.initp)
+	le.PutUint64(segment[72+40:], 4)
+	le.PutUint32(data[mapping.foff+0x1000:], mrsTpidrro|7)
+	dir := t.TempDir()
+	path := filepath.Join(dir, "dyld_shared_cache_arm64e.01")
+	if err := os.WriteFile(path, data, 0400); err != nil {
+		t.Fatal(err)
+	}
+	if err := indexNativeMacCache(path); err != nil {
+		t.Fatal(err)
+	}
+	original, err := os.ReadFile(path)
+	if err != nil || !bytes.Equal(original, data) {
+		t.Fatal("cache changed during indexing", err)
+	}
+	index, err := os.ReadFile(filepath.Join(dir, fmt.Sprintf("idroid-tsd-%x", mapping.addr)))
+	if err != nil || len(index) != 40 || string(index[:4]) != "TSD1" ||
+		le.Uint64(index[32:]) != (mapping.addr+0x1000)<<5|7 {
+		t.Fatalf("unexpected index %x (%v)", index, err)
+	}
+}
+
+// Optional regression for VM roots prepared before native indexing was
+// introduced. This creates only sidecar indexes in the supplied test root.
+func TestHonguoVMCache(t *testing.T) {
+	root := os.Getenv("HONGUO_VM_ROOT")
+	if root == "" {
+		t.Skip("no VM fixture")
+	}
+	var model macBaseline
+	if err := json.Unmarshal([]byte(honguoBaseline), &model); err != nil {
+		t.Fatal(err)
+	}
+	if err := checkMac(root, model); err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Join(root, "root/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld")
+	entries, err := os.ReadDir(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, entry := range entries {
+		if cacheFileName.MatchString(entry.Name()) {
+			if err := indexNativeMacCache(filepath.Join(dir, entry.Name())); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+}
 
 func TestHonguoBaseline(t *testing.T) {
 	var b macBaseline

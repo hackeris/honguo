@@ -138,7 +138,8 @@ export class DebugControl {
           let lastLog = 0;
           while (report.generation === id && isActive(report)) {
             if (installing && (report.phase !== lastPhase || Date.now() - lastLog >= 15000)) {
-              this.log(request, 'progress', 0, report.phase || report.stage, `bytes=${report.bytes} files=${report.files}`);
+              this.log(request, 'progress', 0, report.phase || report.stage,
+                `bytes=${report.bytes} files=${report.files} peakRssKiB=${report.peakRssKiB}`);
               lastPhase = report.phase;
               lastLog = Date.now();
             }
@@ -153,7 +154,7 @@ export class DebugControl {
             report.diagnostic.replace(/[\r\n]+/g, ' ') : '';
           this.log(request, 'result', report.status, report.stage,
             `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim().replace(/[\r\n]+/g, ' / ')}` +
-            ` installed=${mac.installed(this.filesDir)} step=${report.phase} ${diagnostic}`);
+            ` installed=${mac.installed(this.filesDir)} peakRssKiB=${report.peakRssKiB} step=${report.phase} ${diagnostic}`);
           break;
         }
         case 'darling':

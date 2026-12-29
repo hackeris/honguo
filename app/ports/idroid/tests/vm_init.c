@@ -10,6 +10,7 @@
 #include <string.h>
 #include <sys/mount.h>
 #include <sys/reboot.h>
+#include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -121,14 +122,15 @@ int main(void)
     }
     close(output[0]);
     int status;
+    struct rusage usage = {};
     while (1) {
-        pid_t ended = waitpid(-1, &status, 0);
+        pid_t ended = wait4(-1, &status, 0, &usage);
         if (ended == pid) break;
         require(ended > 0 || errno == EINTR, "waitpid");
     }
     if (fixture) printf("guest stdout=[%s]\n", actual);
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
-    printf("guest exit=%d\n", code);
+    printf("guest exit=%d peakRssKiB=%ld\n", code, usage.ru_maxrss);
     int ok = fixture ? (code == HONGUO_GUEST_EXIT && total == sizeof HONGUO_GUEST_ARGUMENT - 1 &&
         !memcmp(actual, HONGUO_GUEST_ARGUMENT, total)) : code == 0;
     puts(ok ? "HONGUO_VM=PASS" : "HONGUO_VM=FAIL");

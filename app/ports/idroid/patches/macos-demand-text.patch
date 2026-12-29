@@ -1,0 +1,154 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index ee4387f19e3b15f3310d625fcc947ebb20aa73f0..d483db5cccc02f59e1bf8c7c1313fd73cb548720 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -6,6 +6,7 @@
+ #ifdef __OHOS__
+ #include "ohos/code_pages.h"
+ #include "ohos/cache_rebase.h"
++#include "ohos/cache_text.h"
+ #endif
+
+ #include <dirent.h>
+@@ -367,7 +368,11 @@ void map_cache_file(const char* host_path, bool first) {
+     // dyld_hw_tpro in apple[]).
+     void* r;
+ #ifdef __OHOS__
+-    if (cm.init_prot & 4) {
++    if (identity::mac() && cm.init_prot == 5 && !(cm.max_prot & 2) &&
++        honguo::cache_text::track(cm.addr, cm.size)) {
++      r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, PROT_READ, MAP_PRIVATE | MAP_FIXED,
++               fd, static_cast<off_t>(cm.file_off));
++    } else if (cm.init_prot & 4) {
+       r = honguo::stage_code(reinterpret_cast<void*>(cm.addr), cm.size, cm.size, fd, cm.file_off);
+       if (r != MAP_FAILED && honguo::publish_code(r, cm.size, to_host_prot(cm.init_prot))) r = MAP_FAILED;
+     } else
+@@ -957,6 +962,9 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
+       }
+       patch_tsd_sites(sites);
+     }
++#ifdef __OHOS__
++    honguo::cache_text::release_reads(r.lo, r.hi - r.lo);
++#endif
+   }
+ }
+
+@@ -1228,6 +1236,9 @@ const char* shared_cache_dir() {
+ }
+
+ void map_shared_cache(const char* guest_dir) {
++#ifdef __OHOS__
++  honguo::cache_text::reset();
++#endif
+   g_nknown = 0;
+   g_cache = SharedCache{};
+   g_nwr_files = 0;
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index 3798e54a013d42ebdf87903ebaa819ce10718c41..20af680304b4a64808eac41a804a8a0c7258383c 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -57,6 +57,9 @@
+ #include "threads.h"
+ #include "trap.h"
+ #include "vm.h"
++#ifdef __OHOS__
++#include "ohos/cache_text.h"
++#endif
+
+ extern "C" void idroid_signal_entry(int, siginfo_t*, void*);
+ extern "C" __attribute__((visibility("hidden"))) uint32_t g_pending_guest_sigs = 0;
+@@ -2246,6 +2249,12 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
+     // Preserve host errno if a synchronous fault happens inside a kernel syscall helper.
+     const int saved_errno = errno;
+     const uint64_t faddr = reinterpret_cast<uint64_t>(si->si_addr);
++#ifdef __OHOS__
++    if (honguo::cache_text::fault(si->si_code, pc, faddr)) {
++      errno = saved_errno;
++      return;
++    }
++#endif
+     // A write into memory that is being made shareable: it waited, and goes again.
+     // Lazily realize a cross-task mach_vm_map / mach_vm_remap published into this task.
+     // A write into a write-protected CoW snapshot range: restore writability and retry.
+diff --git a/kernel/vm.cpp b/kernel/vm.cpp
+index eb0b563a1f71b364e20c0652c91bcbf5d2785832..360c0cf9e1e5e8974f9cb0bcb781c2287689bf6e 100644
+--- a/kernel/vm.cpp
++++ b/kernel/vm.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+
+ #include "vm.h"
++#ifdef __OHOS__
++#include "ohos/cache_text.h"
++#endif
+
+ #include <atomic>
+ #include <cerrno>
+@@ -240,6 +243,9 @@ void reserve_all() {
+ }
+
+ void reset() {
++#ifdef __OHOS__
++  honguo::cache_text::reset();
++#endif
+   memobj::reset_local();
+   mmap(reinterpret_cast<void*>(kGuestLo), g_guest_hi - kGuestLo, PROT_NONE,
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE | MAP_FIXED, -1, 0);
+@@ -296,6 +302,9 @@ void set_ro_cache_ranges(const Range* ranges, int nranges) {
+ }
+
+ void note_ro_cache_write(uint64_t addr, uint64_t len) {
++#ifdef __OHOS__
++  honguo::cache_text::forget(addr, len);
++#endif
+   if (overlaps_ro_cache(addr, len)) g_ro_dirty.store(true, std::memory_order_relaxed);
+ }
+
+@@ -774,6 +783,9 @@ int protect(uint64_t a, uint64_t size, int prot) {
+   if (!len) return 0;
+   if (!range_in_guest(addr, len)) return 1;
+   const bool ro_hit = overlaps_ro_cache(addr, len);
++#ifdef __OHOS__
++  if (!(prot & PROT_WRITE)) honguo::cache_text::forget(addr, len);
++#endif
+   if (prot & PROT_WRITE) note_ro_cache_write(addr, len);
+   const bool check_exec_ro = ro_hit && (prot & PROT_WRITE) && !(prot & PROT_EXEC) && len <= (4ull << 20);
+   memobj::Region cur_reg{};
+@@ -820,10 +832,15 @@ bool write_code(uint64_t addr, const void* bytes, size_t n, bool cache_kept) {
+   memobj::prepare_write(page, len);
+   if (!cache_kept) note_ro_cache_write(page, len);
+   void* at = reinterpret_cast<void*>(page);
++#ifdef __OHOS__
++  if (cache_kept) honguo::cache_text::forget(page, len);
++  {
++#else
+   if (mprotect(at, len, PROT_READ | PROT_WRITE | PROT_EXEC) == 0) {
+     memcpy(reinterpret_cast<void*>(addr), bytes, n);
+     mprotect(at, len, PROT_READ | PROT_EXEC);
+   } else {
++#endif
+     void* copy = mmap(nullptr, len, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
+     if (copy == MAP_FAILED) return false;
+     memcpy(copy, at, len);
+@@ -1236,9 +1253,19 @@ int reclaim_update_accounting(uint64_t* bytes_reclaimed_out, uint64_t* timestamp
+   return 0;
+ }
+
+-void before_fork() { g_lock.lock(); }
++void before_fork() {
++  g_lock.lock();
++#ifdef __OHOS__
++  honguo::cache_text::lock();
++#endif
++}
+
+-void after_fork() { g_lock.unlock(); }
++void after_fork() {
++#ifdef __OHOS__
++  honguo::cache_text::unlock();
++#endif
++  g_lock.unlock();
++}
+
+ void reset_reclaim_lock_after_fork() { new (&g_reclaim_lock) Lock(); }
+

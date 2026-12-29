@@ -9,3 +9,6 @@ macos-cache-relocations.patch
 macos-native-tls.patch
 macos-allocator-range.patch
 macos-pthread.patch
+macos-demand-text.patch
+macos-native-tsd-index.patch
+macos-cache-image.patch
