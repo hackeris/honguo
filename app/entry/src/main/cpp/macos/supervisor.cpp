@@ -1,6 +1,7 @@
 #include "session.h"
 #include "fixtures/ikernel_root.h"
-#include "ohos/pressure.h"
+#include "pressure.h"
+#include "cache_trim.h"
 #include "ohos/cache_history.h"
 
 #include <algorithm>
@@ -239,27 +240,26 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
         snprintf(report.phase, sizeof report.phase, "memory-sample");
         return error;
     }
-    auto *tasks = pressure::budget;
-    const bool critical = monitor.stop(mem, tasks && tasks->peak.load() >= 8);
-    const bool stalled = !critical && tasks && monitor.exhausted(tasks->denied.load());
-    const bool stop = stalled || critical;
-    if (tasks) {
-        tasks->cautious.store(monitor.cautious);
-        tasks->hold.store(stop || monitor.holding);
-    }
-    if (stop) snprintf(report.phase, sizeof report.phase, "%s", stalled ? "memory-stalled" : "memory-guard");
+    const char *reason = monitor.reason(mem);
+    const bool stop = reason != nullptr;
+    if (stop) snprintf(report.phase, sizeof report.phase, "%s", reason);
 #ifdef HONGUO_TEST_ROOT
     if (log && (trace || stop)) {
         char line[320];
         const int n = snprintf(line, sizeof line, "host-memory KiB free=%llu available=%llu anon=%llu "
-            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d peak=%u denied=%u hold=%d delayed=%u slow=%d\n",
+            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d reason=%s baseTables=%llu\n",
             static_cast<unsigned long long>(mem.free), static_cast<unsigned long long>(mem.available),
             static_cast<unsigned long long>(mem.anon), static_cast<unsigned long long>(mem.shmem),
             static_cast<unsigned long long>(mem.tables), static_cast<unsigned long long>(mem.kernel),
             static_cast<unsigned long long>(mem.gpu), static_cast<unsigned long long>(mem.cma), stop,
-            tasks ? tasks->peak.load() : 0, tasks ? tasks->denied.load() : 0, monitor.holding,
-            tasks ? tasks->postponed.load() : 0, monitor.cautious);
+            reason ? reason : "-", static_cast<unsigned long long>(monitor.initialTables));
         if (n > 0 && size_t(n) < sizeof line) log->diagnostics.record(line, n);
+        const auto &limits = monitor.limits;
+        const int count = snprintf(line, sizeof line,
+            "host-limits revision=%d minFreeMiB=%u minAvailableMiB=%u maxPageTablesMiB=%u maxPageTableGrowthMiB=%u\n",
+            report.memory.revision, limits.minFreeMiB, limits.minAvailableMiB, limits.maxPageTablesMiB,
+            limits.maxPageTableGrowthMiB);
+        if (count > 0 && size_t(count) < sizeof line) log->diagnostics.record(line, count);
         if (const auto *h = cache_text::history) {
             const int size = snprintf(line, sizeof line, "host-text forks=%u copies=%u repeats=%u warmed=%u\n",
                 h->forks.load(), h->copies.load(), h->repeats.load(), h->warmed.load());
@@ -287,11 +287,15 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     Channel output, log;
     if (int error = output.openPipe()) return error;
     if (int error = log.openPipe()) return error;
-    pressure::Monitor monitor;
-    pressure::SessionBudget budget(request.mode == Mode::Desktop);
+    pressure::Monitor monitor{request.limits};
+    CacheTrim trim;
     if (request.mode == Mode::Desktop) {
-        if (!pressure::budget) return ENOMEM;
-        if (int error = desktopMemory(monitor, report, nullptr, false)) return error;
+        if (!request.limits.valid()) return EINVAL;
+        report.memory.limits = monitor.limits;
+#ifdef HONGUO_TEST_ROOT
+        log.diagnostics.beginTrace(std::string(dir) + "/honguo-boot.log");
+#endif
+        if (int error = desktopMemory(monitor, report, &log, true)) return error;
     }
     cache_text::Session textCache(request.mode == Mode::Desktop);
     const pid_t owner = getpid();
@@ -311,7 +315,6 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     log.closeWriter();
 #ifdef HONGUO_TEST_ROOT
     if (request.mode == Mode::Metal) log.diagnostics.beginTrace(std::string(dir) + "/honguo-metal.log");
-    if (request.mode == Mode::Desktop) log.diagnostics.beginTrace(std::string(dir) + "/honguo-boot.log");
 #endif
     report.pid = pid;
     report.stage = Stage::Running;
@@ -319,7 +322,6 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     using Clock = std::chrono::steady_clock;
     const auto deadline = Clock::now() + std::chrono::seconds(request.mode == Mode::Fixture ? 60 : 240);
     auto nextSample = Clock::now();
-    const auto initialLaunch = nextSample + std::chrono::seconds(60);
     auto nextTrace = nextSample;
 #ifdef HONGUO_TEST_ROOT
     auto nextReport = Clock::now() + std::chrono::seconds(2);
@@ -340,10 +342,26 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         if (ready < 0) error = errno;
         if (events[1].revents) output.drain(report.output);
         if (events[2].revents) log.drain(report.diagnostic);
+        if (events[0].revents) {
+#ifdef HONGUO_TEST_ROOT
+            LimitsUpdate change;
+            if (request.mode == Mode::Desktop && events[0].revents == POLLIN &&
+                recv(fd, &change, sizeof change, MSG_TRUNC | MSG_DONTWAIT) == sizeof change &&
+                change.revision > 0 && change.limits.valid()) {
+                monitor.limits = change.limits;
+                report.memory = change;
+                publish(fd, report);
+                nextSample = nextTrace = Clock::now();
+            } else
+#endif
+            {
+                error = ECANCELED;
+            }
+        }
         if (!error && request.mode == Mode::Desktop && Clock::now() >= nextSample) {
             const auto now = Clock::now();
-            if (now >= initialLaunch) pressure::budget->starting.store(false);
             error = desktopMemory(monitor, report, &log, now >= nextTrace);
+            if (!error && cache_text::history) trim.tick(dir, cache_text::history->copies.load(), now);
             if (now >= nextTrace) nextTrace = now + std::chrono::seconds(1);
             nextSample = now + std::chrono::milliseconds(50);
         }
@@ -353,7 +371,6 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
             nextReport = Clock::now() + std::chrono::seconds(2);
         }
 #endif
-        if (events[0].revents) error = ECANCELED;
         if (request.mode != Mode::Desktop && Clock::now() > deadline) error = ETIMEDOUT;
         if (error) break;
     }

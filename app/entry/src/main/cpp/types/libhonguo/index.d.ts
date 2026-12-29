@@ -1,4 +1,12 @@
-export interface SessionReport {
+export interface MemoryLimits {
+  minFreeMiB?: number;
+  minAvailableMiB?: number;
+  maxPageTablesMiB?: number;
+  maxPageTableGrowthMiB?: number;
+}
+
+export interface SessionReport extends MemoryLimits {
+  limitRevision?: number;
   available: boolean;
   connected: boolean;
   frames: number;
@@ -19,7 +27,8 @@ export interface SessionReport {
   signal: number;
 }
 
-export const start: (filesDir: string, mode: number, width: number, height: number) => number;
+export const start: (filesDir: string, mode: number, width: number, height: number, limits?: MemoryLimits) => number;
+export const setLimits: (limits: MemoryLimits) => number;
 export const install: (filesDir: string, imageFD: number) => number;
 export const installed: (filesDir: string) => boolean;
 export const stop: () => number;

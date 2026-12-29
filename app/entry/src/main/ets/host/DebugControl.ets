@@ -2,13 +2,13 @@ import { Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BUILD_MODE_NAME, DEBUG, VERSION_NAME } from 'BuildProfile';
 import fixture from 'libdarwin_fixture.so';
-import mac from 'libhonguo.so';
+import mac, { MemoryLimits, SessionReport } from 'libhonguo.so';
 import { installMac, isActive, MacOperation } from './MacSession';
 
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
 type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc' | 'ikernel-host' |
-  'ikernel-cli' | 'ikernel-gpu' | 'macos-echo' | 'macos-shell' | 'macos-metal' | 'macos-install' | 'macos-desktop' | 'macos-stop';
+  'ikernel-cli' | 'ikernel-gpu' | 'macos-echo' | 'macos-shell' | 'macos-metal' | 'macos-install' | 'macos-desktop' | 'macos-limits' | 'macos-stop';
 type DebugLaunch = 'cold' | 'hot';
 
 interface DebugRequest {
@@ -16,6 +16,21 @@ interface DebugRequest {
   command: DebugCommand;
   launch: DebugLaunch;
   trace: boolean;
+  limits?: MemoryLimits;
+}
+
+function limitValue(raw: Object | undefined): number | undefined {
+  if (raw === undefined) return undefined;
+  if (typeof raw !== 'string' && typeof raw !== 'number') return -1;
+  const text = String(raw);
+  if (!/^(0|[1-9][0-9]{0,9})$/.test(text)) return -1;
+  const n = Number(text);
+  return n <= 2147483647 ? n : -1;
+}
+
+function describeLimits(report: SessionReport): string {
+  return `revision=${report.limitRevision} minFreeMiB=${report.minFreeMiB} minAvailableMiB=${report.minAvailableMiB}` +
+    ` maxPageTablesMiB=${report.maxPageTablesMiB} maxPageTableGrowthMiB=${report.maxPageTableGrowthMiB}`;
 }
 
 export class DebugControl {
@@ -23,6 +38,7 @@ export class DebugControl {
   private windowStatus?: number;
   private filesDir: string = '';
   private running: boolean = false;
+  private adjusting: boolean = false;
 
   accept(want: Want, launch: DebugLaunch): void {
     if (!DEBUG_CONTROL_ENABLED) {
@@ -42,7 +58,7 @@ export class DebugControl {
       rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc' &&
       rawCommand !== 'ikernel-host' && rawCommand !== 'ikernel-cli' && rawCommand !== 'ikernel-gpu' && rawCommand !== 'macos-echo' &&
       rawCommand !== 'macos-install' && rawCommand !== 'macos-shell' && rawCommand !== 'macos-metal' &&
-      rawCommand !== 'macos-desktop' && rawCommand !== 'macos-stop')) {
+      rawCommand !== 'macos-desktop' && rawCommand !== 'macos-limits' && rawCommand !== 'macos-stop')) {
       hilog.warn(0x0, 'HonguoDebug',
         'id=%{public}s command=- launch=%{public}s phase=result status=-22 stage=unknown-command', id, launch);
       return;
@@ -54,6 +70,29 @@ export class DebugControl {
       launch: launch,
       trace: want.parameters?.honguoDarlingTrace === true
     };
+    const free = limitValue(want.parameters?.honguoMinFreeMiB);
+    const available = limitValue(want.parameters?.honguoMinAvailableMiB);
+    const tables = limitValue(want.parameters?.honguoMaxPageTablesMiB);
+    const growth = limitValue(want.parameters?.honguoMaxPageTableGrowthMiB);
+    if (free !== undefined || available !== undefined || tables !== undefined || growth !== undefined) {
+      if (free === -1 || available === -1 || tables === -1 || growth === -1 ||
+        (request.command !== 'macos-desktop' && request.command !== 'macos-limits')) {
+        this.log(request, 'result', -22, 'memory-limits', '');
+        return;
+      }
+      request.limits = { minFreeMiB: free, minAvailableMiB: available,
+        maxPageTablesMiB: tables, maxPageTableGrowthMiB: growth };
+    }
+    if (request.command === 'macos-limits') {
+      if (!request.limits) {
+        this.log(request, 'result', -22, 'memory-limits', '');
+      } else if (this.adjusting) {
+        this.log(request, 'result', -16, 'busy', '');
+      } else {
+        this.adjust(request, request.limits);
+      }
+      return;
+    }
     if (request.command === 'macos-stop' && this.windowStatus === 0) {
       const session = mac.status();
       const rc = session.mode === MacOperation.Desktop && isActive(session) ? mac.stop() : -2;
@@ -66,6 +105,32 @@ export class DebugControl {
     }
     this.pending = request;
     this.dispatch();
+  }
+
+  private async adjust(request: DebugRequest, limits: MemoryLimits): Promise<void> {
+    this.adjusting = true;
+    try {
+      const generation = mac.status().generation;
+      const revision = mac.setLimits(limits);
+      if (revision < 0) {
+        this.log(request, 'result', revision, 'set-limits', '');
+        return;
+      }
+      const deadline = Date.now() + 3000;
+      let report = mac.status();
+      while (report.generation === generation && report.limitRevision !== revision &&
+        isActive(report) && Date.now() < deadline) {
+        await new Promise<void>((resolve) => { setTimeout(resolve, 25); });
+        report = mac.status();
+      }
+      const applied = report.generation === generation && report.limitRevision === revision;
+      this.log(request, 'result', applied ? 0 : (report.generation !== generation ? -125 : -110),
+        applied ? 'limits-applied' : 'limits-unconfirmed', `pid=${report.pid} ` + describeLimits(report));
+    } catch (error) {
+      this.log(request, 'result', -1, 'exception', String(error));
+    } finally {
+      this.adjusting = false;
+    }
   }
 
   setupWindow(status: number, filesDir: string): void {
@@ -147,7 +212,8 @@ export class DebugControl {
           const refresh = desktop || mode === MacOperation.Metal;
           const id = installing ?
             await installMac(this.filesDir, this.filesDir + '/UniversalMac_27.2.1_26B131_Restore.ipsw') :
-            mac.start(this.filesDir, mode, refresh ? 1280 : 0, refresh ? 800 : 0);
+            request.limits ? mac.start(this.filesDir, mode, 1280, 800, request.limits) :
+              mac.start(this.filesDir, mode, refresh ? 1280 : 0, refresh ? 800 : 0);
           if (id < 0) {
             this.log(request, 'result', id, 'start-session', '');
             break;
@@ -155,9 +221,14 @@ export class DebugControl {
           let report = mac.status();
           let lastPhase = '';
           let lastLog = 0;
+          let reportedLimits = false;
           const frameDeadline = Date.now() + 600000;
           while (report.generation === id && isActive(report)) {
             if (desktop) {
+              if (!reportedLimits && report.stage === 'running') {
+                this.log(request, 'progress', 0, 'limits-applied', `pid=${report.pid} ` + describeLimits(report));
+                reportedLimits = true;
+              }
               if ((report.firstVariedFrame > 0 && report.connected && !report.displayError) ||
                 Date.now() >= frameDeadline) break;
               if (Date.now() - lastLog >= 10000) {
@@ -189,7 +260,7 @@ export class DebugControl {
             `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim().replace(/[\r\n]+/g, ' / ')}` +
             ` frames=${report.frames} firstVariedFrame=${report.firstVariedFrame} displayError=${report.displayError}` +
             ` installed=${mac.installed(this.filesDir)} peakRssKiB=${report.peakRssKiB} step=${report.phase} ` +
-            `bytes=${report.bytes} files=${report.files} ${diagnostic}`);
+            (desktop ? describeLimits(report) + ' ' : '') + `bytes=${report.bytes} files=${report.files} ${diagnostic}`);
           break;
         }
         case 'darling':

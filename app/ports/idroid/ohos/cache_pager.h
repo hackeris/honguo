@@ -161,6 +161,9 @@ struct Producer {
         if (offset >= r.length) return false;
         const size_t n = r.length - offset < block ? r.length - offset : block;
         memcpy(output, r.raw + offset, n);
+        // This alias is used just once per block. Release the producer's
+        // file PTEs so clean source pages can be reclaimed immediately.
+        (void)madvise(r.raw + offset, n, MADV_DONTNEED);
         if (!r.slide.empty() &&
             cache::relocatePages(output, r.address + offset, offset / page, n / page,
                                  r.slide.data(), r.base, r.extent)) return false;

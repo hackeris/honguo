@@ -1,5 +1,6 @@
 #pragma once
 
+#include "memory_limits.h"
 #include <cstdint>
 
 namespace honguo {
@@ -35,6 +36,7 @@ struct Request {
     Mode mode;
     uint32_t width;
     uint32_t height;
+    MemoryLimits limits{};
 };
 
 struct GraphicsRequest {
@@ -55,6 +57,7 @@ struct Report {
     char output[128]{};
     // Preserve the syscall immediately preceding a full guest register dump.
     char diagnostic[2560]{};
+    LimitsUpdate memory{};
 };
 
 // A fresh process is required for each entry into the kernel.

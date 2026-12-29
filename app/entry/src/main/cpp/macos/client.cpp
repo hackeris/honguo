@@ -201,20 +201,70 @@ int begin(const std::string &dir, Request request, int image = -1)
     return error ? -error : generation;
 }
 
+#ifdef HONGUO_TEST_ROOT
+bool readLimits(napi_env env, napi_value obj, MemoryLimits &limits)
+{
+    napi_valuetype type;
+    if (napi_typeof(env, obj, &type) != napi_ok || type != napi_object) return false;
+    bool changed = false;
+    const auto field = [&](const char *name, uint32_t &dest) {
+        napi_value value;
+        if (napi_get_named_property(env, obj, name, &value) != napi_ok ||
+            napi_typeof(env, value, &type) != napi_ok) return false;
+        if (type == napi_undefined) return true;
+        double x;
+        if (type != napi_number || napi_get_value_double(env, value, &x) != napi_ok ||
+            !(x >= 0 && x <= INT32_MAX) || x != static_cast<uint32_t>(x)) return false;
+        dest = static_cast<uint32_t>(x);
+        changed = true;
+        return true;
+    };
+    return field("minFreeMiB", limits.minFreeMiB) && field("minAvailableMiB", limits.minAvailableMiB) &&
+        field("maxPageTablesMiB", limits.maxPageTablesMiB) &&
+        field("maxPageTableGrowthMiB", limits.maxPageTableGrowthMiB) && changed && limits.valid();
+}
+
+napi_value setLimits(napi_env env, napi_callback_info info)
+{
+    napi_value values[2];
+    size_t argc = 2;
+    if (napi_get_cb_info(env, info, &argc, values, nullptr, nullptr) != napi_ok || argc != 1)
+        return number(env, -EINVAL);
+    std::lock_guard guard(lock);
+    update();
+    if (control < 0 || activeMode != Mode::Desktop || !pendingDir.empty() || latest.stage != Stage::Running)
+        return number(env, -ENOENT);
+    LimitsUpdate change = latest.memory;
+    if (!readLimits(env, values[0], change.limits)) return number(env, -EINVAL);
+    change.revision = change.revision == INT32_MAX ? 1 : change.revision + 1;
+    if (send(control, &change, sizeof change, MSG_NOSIGNAL | MSG_DONTWAIT) != sizeof change)
+        return number(env, errno ? -errno : -EIO);
+    return number(env, change.revision);
+}
+#endif
+
 napi_value start(napi_env env, napi_callback_info info)
 {
-    napi_value values[4];
-    size_t argc = 4;
+    napi_value values[6];
+    size_t argc = 6;
     std::string dir;
     int32_t mode;
     Request request{};
-    if (napi_get_cb_info(env, info, &argc, values, nullptr, nullptr) != napi_ok || argc != 4 ||
+    if (napi_get_cb_info(env, info, &argc, values, nullptr, nullptr) != napi_ok || (argc != 4 && argc != 5) ||
         !readDir(env, values[0], dir) ||
         napi_get_value_int32(env, values[1], &mode) != napi_ok ||
         !isSessionMode(static_cast<Mode>(mode)) ||
         napi_get_value_uint32(env, values[2], &request.width) != napi_ok ||
         napi_get_value_uint32(env, values[3], &request.height) != napi_ok) return number(env, -EINVAL);
     request.mode = static_cast<Mode>(mode);
+    if (argc == 5) {
+#ifdef HONGUO_TEST_ROOT
+        if (request.mode != Mode::Desktop || !readLimits(env, values[4], request.limits))
+            return number(env, -EINVAL);
+#else
+        return number(env, -ENOTSUP);
+#endif
+    }
     return number(env, begin(dir, request));
 }
 
@@ -284,6 +334,14 @@ napi_value status(napi_env env, napi_callback_info)
     napi_set_named_property(env, out, "signal", number(env, latest.signal));
     napi_set_named_property(env, out, "pid", number(env, latest.pid));
     napi_set_named_property(env, out, "mode", number(env, static_cast<int>(activeMode)));
+#ifdef HONGUO_TEST_ROOT
+    const auto &limits = latest.memory.limits;
+    napi_set_named_property(env, out, "limitRevision", number(env, latest.memory.revision));
+    napi_set_named_property(env, out, "minFreeMiB", number(env, limits.minFreeMiB));
+    napi_set_named_property(env, out, "minAvailableMiB", number(env, limits.minAvailableMiB));
+    napi_set_named_property(env, out, "maxPageTablesMiB", number(env, limits.maxPageTablesMiB));
+    napi_set_named_property(env, out, "maxPageTableGrowthMiB", number(env, limits.maxPageTableGrowthMiB));
+#endif
     napi_value bytes, files, peak;
     napi_create_double(env, static_cast<double>(latest.peakRssKiB), &peak);
     napi_set_named_property(env, out, "peakRssKiB", peak);
@@ -315,6 +373,9 @@ napi_value init(napi_env env, napi_value exports)
         {"install", nullptr, install, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"installed", nullptr, installed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, start, nullptr, nullptr, nullptr, napi_default, nullptr},
+#ifdef HONGUO_TEST_ROOT
+        {"setLimits", nullptr, setLimits, nullptr, nullptr, nullptr, napi_default, nullptr},
+#endif
         {"stop", nullptr, stop, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"status", nullptr, status, nullptr, nullptr, nullptr, napi_default, nullptr}
     };

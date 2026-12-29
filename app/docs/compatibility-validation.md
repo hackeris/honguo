@@ -24,18 +24,35 @@ WindowServer 被 OOM 回收。此时 `MemAvailable` 仍有数 GiB。尚未证实
 | 测量 | 数据与边界 |
 | --- | --- |
 | 整个应用 | 一次 `hidumper --mem` 采样匹配到 36 个应用进程，合计 1,490,276 KiB，含 13,773 KiB SwapPss。采样时进程集合在变化，不能据此确定峰值或触发线。 |
-| 数据页 | 缓存模板仅在本次会话内存在。分块转移并跳过全零页后，系统 `Shmem` 在该阶段的增量从约 568 MiB 降至约 439 MiB。 |
-| 页表 | 同一版本镜像，比较 `host-loader ready` 的 `launchd` 指标。原始头扫描为 5,320 KiB，完整索引优先为 1,228 KiB，`9d1f170` 用临时映射校验后为 640 KiB。服务运行后会继续分配页表。 |
+| 数据页 | 缓存模板仅在本次会话内存在。分块转移并跳过全零页后，系统 `Shmem` 在该阶段的增量从约 568 MiB 降至约 439 MiB。`d6c9891` 引入按需重定位后，约 30 个客体进程时增量约 71 MiB，约 45 个时为 100 MiB 左右。 |
+| 页表 | 同一版本镜像，比较 `host-loader ready` 的 `launchd` 指标。原始头扫描为 5,320 KiB，完整索引优先为 1,228 KiB，`9d1f170` 用临时映射校验后为 640 KiB，按需加载后一次测到 556 KiB。服务运行后会继续分配页表。 |
 
 调试日志中的 `peakRssKiB` 取自单个等待结果。不能将所有进程的 RSS 直接相加，
 否则共享缓存会重复计算。汇总应用内存时记录采样进程数、PSS 和 SwapPss，
 另列系统页表与 GPU 统计。图形内存可能与进程统计重叠。启动时同步记录
-`host-memory`、`host-text`、`host-loader`。内存保护主动停止会话记为 `memory-guard`，
-内存压力持续阻止创建新进程记为 `memory-stalled`。判定系统回收需要核对内核事件。
+`host-memory`、`host-text`、`host-loader`、`host-data` 和 `host-limits`。
+`host-memory` 的 `stopped=1` 和 `reason` 字段记录监督进程主动停止的依据。
+判定系统回收需要核对内核事件，单凭 signal 9 无法区分。
 
-诊断时曾临时限制并发进程数，旧日志中的 `memory-fork-limit` 包含触及该限制的情况。
-一次复测在仍有约 1.25 GiB 空闲内存时触及 42 个来宾进程的限制，导致登录服务启动失败。
-Honguo 已去除这个额外上限。`peak` 包括尚在创建的来宾进程，不能用它判断是否内存不足。
+诊断时的进程数上限曾在约 1.25 GiB 空闲时拦截第 43 个来宾进程。改为内存压力判断后，
+单项空闲内存阈值又在 `MemFree` 约 847 MiB、`MemAvailable` 约 4.5 GiB 时中止启动。
+去掉单项判断后，旧的派生暂停仍在约 45 个来宾进程时拒绝了 87 次启动请求。
+这些旧版本的 `memory-fork-limit`、`memory-guard`、`memory-stalled`、`denied` 和
+`hold` 字段只用于复查历史记录。已删除派生限制、服务名单和启动间隔补丁，
+`kernel/proc.cpp` 与锁定的 iDroid 源文件逐字节相同。
+[调试版桌面内存参数](../README.md#调试版桌面内存参数)可按会话调整。
+
+## Ability 启动和运行中改值
+
+2026-12-29 调试包 SHA-256 `dc7253ced1e96e1537333a653bdbfd884e02169d2e75836d81395a3ec952f674`。
+同一份签名 HAP 安装后依次实测，镜像和已装系统保留。
+
+| 场景 | 结果 |
+| --- | --- |
+| 冷启动 | 测试刻意将 `honguoMinAvailableMiB` 设为 16384，四项数值回显正确，`memory-available` 在创建 launchd 前返回 -12，PID 为 -1。 |
+| 异常调用 | 非法字符串返回 -22。没有桌面时修改阈值返回 -2。 |
+| 热启动和会话内更新 | 同一个桌面 PID，监督进程确认的 revision 从 0 依次变为 1、2、3，单项更新保留另外三项。最后的 420、1450、408、184 MiB 成为后续默认值。 |
+| 桌面 | 外部首轮 123 次采样，应用 UID 下最多 72 个有驻留内存的进程，系统 `GpuTotalUsed` 最高约 253 MiB。约 3 分钟时有首帧，仍无颜色变化。随后观察到 82 个进程，已启动 MenuBarAgent 和 PreloginSystemBannerRenderer。 |
 
 ## iDroid 移植的调试包安装
 

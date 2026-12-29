@@ -26,15 +26,11 @@ fwprep-guest-assets.patch
 ohos-gpu-region-fd.patch
 ohos-share-hot-cache.patch
 ohos-lazy-thread-reads.patch
-ohos-session-budget.patch
 ohos-loader-footprint.patch
 ohos-index-first.patch
 ohos-cache-index-window.patch
 ohos-cache-source-release.patch
-ohos-service-budget-log.patch
-ohos-launchd-pacing.patch
 ohos-release-index-reads.patch
-ohos-login-admission.patch
 ohos-cache-metadata.patch
 arm64-signal-record-bytes.patch
 ohos-cache-data-usage.patch

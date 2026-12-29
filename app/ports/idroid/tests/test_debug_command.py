@@ -1,0 +1,64 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+import os
+from pathlib import Path
+import subprocess
+import tempfile
+import unittest
+
+
+COMMAND = Path(__file__).resolve().parents[3] / 'tools/run-debug-command.sh'
+
+
+class DebugCommand(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.log = Path(tmp.name) / "calls"
+        hdc = Path(tmp.name) / "hdc"
+        hdc.write_text("""#!/bin/bash
+set -eu
+echo "$4" >> "$LOG"
+case "$4" in
+    "aa start "*)
+        echo 'start ability successfully' ;;
+    "hilog "*)
+        id=$(awk '/aa start / {for (i=1;i<NF;i++) if ($i=="honguoRequestId") print $(i+1)}' "$LOG")
+        echo "id=$id launch=cold phase=result status=0 stage=limits-applied" ;;
+esac
+""")
+        hdc.chmod(0o700)
+        self.env = dict(os.environ, HDC=str(hdc), LOG=str(self.log))
+
+    def invoke(self, args):
+        return subprocess.run(["bash", COMMAND, "test-device", *args], env=self.env,
+                              timeout=5, capture_output=True, text=True)
+
+    def test_cold(self):
+        proc = self.invoke(["macos-desktop", "--cold", "--min-free-mib", "0",
+                            "--min-available-mib=1275", "--max-page-tables-mib", "432",
+                            "--max-page-table-growth-mib=155"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        stop, start, _ = self.log.read_text().splitlines()
+        self.assertTrue(stop.startswith("aa force-stop "))
+        self.assertIn(" --ps honguoCommand macos-desktop ", start)
+        self.assertTrue(start.endswith(" --ps honguoMinFreeMiB 0 --ps honguoMinAvailableMiB 1275"
+                                       " --ps honguoMaxPageTablesMiB 432 --ps honguoMaxPageTableGrowthMiB 155"))
+
+    def test_live_changes_only_requested_fields(self):
+        proc = self.invoke(["macos-limits", "--max-page-tables-mib", "405"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        start, _ = self.log.read_text().splitlines()
+        self.assertIn(" --ps honguoCommand macos-limits ", start)
+        self.assertTrue(start.endswith(" --ps honguoMaxPageTablesMiB 405"))
+        self.assertEqual(start.count("MiB"), 1)
+
+    def test_invalid_before_device_access(self):
+        bad = [["macos-limits"], ["macos-limits", "--cold", "--min-free-mib", "1"],
+               ["macos-stop", "--min-free-mib", "1"], ["macos-desktop", "--min-free-mib"],
+               ["macos-desktop", "--min-free-mib=5", "--min-free-mib", "4"]]
+        for arg in ["", "-1", "0.5", "01", "1 --ps other 3", "2147483648", "99999999999999999999"]:
+            bad.append(["macos-limits", "--min-free-mib", arg])
+        for args in bad:
+            with self.subTest(args=args):
+                self.assertEqual(self.invoke(args).returncode, 2)
+                self.assertFalse(self.log.exists())

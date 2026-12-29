@@ -148,6 +148,37 @@ Metal 设备和队列，提交缓冲区写入并检查数据与边界。命令�
 [Pad 验收记录](docs/compatibility-validation.md)。`macos-desktop` 启动受内存保护的实验会话，
 `macos-stop` 关闭本次会话。收到一帧只能证明显示链路有输出，桌面验收还需要检查画面和实际操作。
 
+### 调试版桌面内存参数
+
+`macos-desktop` 在 `onCreate` 和 `onNewWant` 都读取下表参数。桌面正在运行时，
+用 `macos-limits` 修改一个或多个值。未传的字段沿用本次会话的值，下次新建会话用默认值。
+不写配置文件，无须重新打包。仅 Debug 版本接收这些命令。
+
+| 脚本参数 | Ability 参数名 | 默认 MiB | 含义 |
+| --- | --- | ---: | --- |
+| `--min-available-mib` | `honguoMinAvailableMiB` | 1450 | 系统 MemAvailable 低于该值时结束会话 |
+| `--min-free-mib` | `honguoMinFreeMiB` | 420 | 系统 MemFree 低于该值 |
+| `--max-page-tables-mib` | `honguoMaxPageTablesMiB` | 408 | 系统 PageTables 达到该值 |
+| `--max-page-table-growth-mib` | `honguoMaxPageTableGrowthMiB` | 184 | 系统 PageTables 相对启动时的增量达到该值 |
+
+后三项中同时满足两项才结束会话。修改阈值保留最初的页表基线。每项为非负整数 MiB，
+0 关闭该指标。降低可用内存门槛或提高页表门槛可能导致系统回收进程。
+Honguo 不拦截 `launchd` 的派生请求，也不按服务名延迟启动。
+
+```bash
+# 终端一启动桌面，脚本会等待画面
+tools/run-debug-command.sh "$target" macos-desktop --min-free-mib 600 --max-page-tables-mib 350
+# 终端二修改同一会话，回执包含 PID、revision 和四个生效值
+tools/run-debug-command.sh "$target" macos-limits --min-available-mib 1600
+# 也可直接传 Want 参数，每次用独立的 honguoRequestId 关联日志
+hdc -t "$target" shell "aa start -a EntryAbility -b app.hackeris.honguo --ps honguoCommand macos-limits --ps honguoRequestId live-1 --ps honguoMinFreeMiB 620"
+hdc -t "$target" shell "hilog -x -T HonguoDebug" | grep 'id=live-1 '
+```
+
+`stage=limits-applied` 由监督进程确认后返回。非法参数返回 -22，当前没有运行中的桌面时
+`macos-limits` 返回 -2。需要重新冷启动时先用 `macos-stop` 结束当前桌面，再对
+`macos-desktop` 加 `--cold`。脚本的画面等待超时只结束观测，不结束桌面。
+
 ## 代码组织
 
 Native 代码位于 `entry/src/main/cpp/`。
