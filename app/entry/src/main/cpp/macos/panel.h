@@ -5,9 +5,10 @@
 #include <string>
 
 namespace honguo::panel {
-void start(const std::string &path);
+void start(const std::string &home);
 void stop();
 void status(napi_env env, napi_value target);
 napi_value surface(napi_env env, napi_callback_info info);
 napi_value event(napi_env env, napi_callback_info info);
+napi_value menuHeight(napi_env env, napi_callback_info info);
 } // namespace honguo::panel

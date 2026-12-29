@@ -1,10 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { DesktopWindow } from '../host/DesktopWindow';
-import { Input, keyUsage } from '../host/DesktopInput';
+import { systemDateTime } from '@kit.BasicServicesKit';
+import { keyUsage } from '../host/DesktopInput';
+import { DesktopTouch, Input, Phase, Sample } from '../host/DesktopTouch';
 import { fitPanel, PanelSize } from '../host/DesktopGeometry';
 import { MacTools } from './MacTools';
 import { MacKeyboard } from './MacKeyboard';
 import mac from 'libhonguo.so';
+
+PersistentStorage.persistProp<number>('macos-touch-mode', Input.Touch);
+
+function nowNs(): number {
+  return systemDateTime.getUptime(systemDateTime.TimeType.ACTIVE, true);
+}
 
 class MacSurface extends XComponentController {
   onSurfaceCreated(id: string): void {
@@ -34,11 +42,15 @@ export struct MacPanel {
   @Prop displayError: number = 0;
   @State private widthVp: number = 1;
   @State private heightVp: number = 1;
-  @State private mode: Input = Input.Pointer;
+  @StorageLink('macos-touch-mode') private mode: Input = Input.Touch;
   @State private keyboard: boolean = false;
   private readonly surface: MacSurface = new MacSurface();
   private readonly pressed: Set<number> = new Set<number>();
-  private readonly contacts: number[] = new Array<number>(10).fill(-1);
+  private touchOffset: number = 0;
+  private readonly touchRouter: DesktopTouch = new DesktopTouch(
+    (kind: Input, a: number, b: number, x: number, y: number, ns: number) => {
+      mac.input(kind, a, b, x, y, ns, this.connection);
+    }, () => mac.menuHeight(this.connection));
   private buttons: number = 0;
   private pointerX: number = 0;
   private pointerY: number = 0;
@@ -61,7 +73,7 @@ export struct MacPanel {
     // stale button or key events into the next panel connection.
     this.pressed.clear();
     this.buttons = 0;
-    this.contacts.fill(-1);
+    this.touchRouter.reset();
     this.keyboard = false;
   }
 
@@ -69,60 +81,71 @@ export struct MacPanel {
     const usage = keyUsage(event.keyCode);
     if (!usage || !this.connected) return false;
     if (event.type === KeyType.Down) {
-      if (!this.pressed.has(usage) && mac.input(Input.Keyboard, usage, 1, 0, 0) === 0) this.pressed.add(usage);
+      if (!this.pressed.has(usage) && mac.input(Input.Keyboard, usage, 1, 0, 0, 0, this.connection) === 0) this.pressed.add(usage);
     } else if (this.pressed.delete(usage)) {
-      mac.input(Input.Keyboard, usage, 0, 0, 0);
+      mac.input(Input.Keyboard, usage, 0, 0, 0, 0, this.connection);
     }
     return true;
   }
 
   private mouse(event: MouseEvent): void {
+    if (!this.connected) return;
+    const time = nowNs();
+    this.touchRouter.pointerActivity(time);
     const bit: number = event.button === MouseButton.Left ? 1 : event.button === MouseButton.Right ? 2 :
-      event.button === MouseButton.Middle ? 4 : 0;
+      event.button === MouseButton.Middle ? 4 : event.button === MouseButton.Back ? 8 :
+        event.button === MouseButton.Forward ? 16 : 0;
     if (event.action === MouseAction.Press) this.buttons |= bit;
     if (event.action === MouseAction.Release) this.buttons &= ~bit;
     const picture = this.picture();
     this.pointerX = clamp(event.x / picture.width);
     this.pointerY = clamp(event.y / picture.height);
-    mac.input(Input.Pointer, this.buttons, 1, this.pointerX, this.pointerY);
+    mac.input(Input.Pointer, this.buttons, 1, this.pointerX, this.pointerY, time, this.connection);
+  }
+
+  private point(phase: Phase, point: TouchObject, stamp: number, size: PanelSize): void {
+    if (phase === Phase.Down && (point.x < 0 || point.y < 0 || point.x >= size.width || point.y >= size.height)) return;
+    const sample: Sample = {
+      id: point.id, time: Math.max(0, stamp + this.touchOffset), x: point.x, y: point.y,
+      u: clamp(point.x / size.width), v: clamp(point.y / size.height)
+    };
+    this.touchRouter.send(this.mode, phase, sample, this.buttons === 0);
   }
 
   private touch(event: TouchEvent): void {
     if (event.source === SourceType.Mouse || !this.connected) return;
     if (event.type === TouchType.Cancel) {
-      this.release();
+      this.touchRouter.cancel(nowNs());
       return;
     }
-    const phase = event.type === TouchType.Down ? 0 : event.type === TouchType.Move ? 1 : 2;
-    for (const point of event.changedTouches) {
-      let slot = this.contacts.indexOf(point.id);
-      if (phase === 0 && slot === -1) slot = this.contacts.indexOf(-1);
-      if (slot < 0) continue;
-      this.contacts[slot] = phase === 2 ? -1 : point.id;
-      const picture = this.picture();
-      const x = clamp(point.x / picture.width);
-      const y = clamp(point.y / picture.height);
-      if (this.mode === Input.Pointer) {
-        if (slot !== 0) continue;
-        this.pointerX = x;
-        this.pointerY = y;
-        this.buttons = phase === 2 ? 0 : 1;
-        mac.input(Input.Pointer, this.buttons, 1, x, y);
-      } else {
-        mac.input(this.mode, slot, phase, x, y);
+    const size = this.picture();
+    const phase = event.type === TouchType.Down ? Phase.Down : event.type === TouchType.Move ? Phase.Move : Phase.Up;
+    if (!canIUse('SystemCapability.ArkUI.ArkUI.Full')) {
+      // A reduced input API has no history or original sample clock.
+      this.touchOffset = 0;
+      const now = nowNs();
+      for (const point of event.changedTouches) this.point(phase, point, now, size);
+      return;
+    }
+    // IDTM uses CLOCK_MONOTONIC, excluding suspend. Anchor the first
+    // contact to host active time and preserve the original event spacing.
+    if (phase === Phase.Down && event.touches.length <= 1) {
+      this.touchOffset = nowNs() - event.timestamp;
+    }
+    if (phase !== Phase.Down) {
+      for (const old of event.getHistoricalPoints()) {
+        this.point(Phase.Move, old.touchObject, old.timestamp, size);
       }
     }
+    for (const point of event.changedTouches) this.point(phase, point, event.timestamp, size);
   }
 
   private release(): void {
-    this.pressed.forEach((usage: number) => { mac.input(Input.Keyboard, usage, 0, 0, 0); });
+    this.pressed.forEach((usage: number) => { mac.input(Input.Keyboard, usage, 0, 0, 0, 0, this.connection); });
     this.pressed.clear();
-    if (this.buttons) mac.input(Input.Pointer, 0, 1, this.pointerX, this.pointerY);
+    if (this.buttons) mac.input(Input.Pointer, 0, 1, this.pointerX, this.pointerY, 0, this.connection);
     this.buttons = 0;
-    for (let i = 0; i < this.contacts.length; ++i) {
-      if (this.contacts[i] >= 0 && this.mode !== Input.Pointer) mac.input(this.mode, i, 3, 0, 0);
-      this.contacts[i] = -1;
-    }
+    this.touchRouter.cancel(nowNs());
   }
 
   private focusPanel(): void {
@@ -150,7 +173,9 @@ export struct MacPanel {
             this.mouse(ev);
           })
           .onAxisEvent((ev: AxisEvent) => {
-            mac.input(Input.Scroll, 0, 0, ev.getHorizontalAxisValue(), ev.getVerticalAxisValue());
+            if (this.connected) {
+              mac.input(Input.Scroll, 0, 0, ev.getHorizontalAxisValue(), ev.getVerticalAxisValue(), nowNs(), this.connection);
+            }
           })
         if (!this.showing || !this.connected || this.displayError !== 0) {
           Column({ space: 16 }) {

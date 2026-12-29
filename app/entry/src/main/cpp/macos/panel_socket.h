@@ -30,7 +30,25 @@ inline int readPanel(int fd, Decoder &decoder)
     return 0;
 }
 
-inline int connectPanel(const std::string &path)
+// Keep IDTM and its first sample in one write. The receiver remembers the
+// time until the next IDTM, including zero for an event timed on arrival.
+inline bool sendInput(int fd, const Packet *events, size_t count, uint64_t ns, uint64_t &last)
+{
+    Packet time{tag("IDTM"), uint32_t(ns), uint32_t(ns >> 32), 0, 0};
+    iovec parts[] = {{time.data(), sizeof time}, {const_cast<Packet *>(events), count * sizeof(Packet)}};
+    msghdr message{};
+    const bool stamp = ns != last;
+    message.msg_iov = parts + (stamp ? 0 : 1);
+    message.msg_iovlen = stamp ? 2 : 1;
+    const ssize_t size = (count + (stamp ? 1 : 0)) * sizeof(Packet);
+    ssize_t n;
+    do n = sendmsg(fd, &message, MSG_NOSIGNAL | MSG_DONTWAIT); while (n < 0 && errno == EINTR);
+    if (n != size) return false;
+    last = ns;
+    return true;
+}
+
+inline int connectLocal(const std::string &path)
 {
     sockaddr_un address{};
     if (path.empty() || path.size() >= sizeof address.sun_path) return -ENAMETOOLONG;
@@ -44,11 +62,19 @@ inline int connectPanel(const std::string &path)
     socklen_t size = sizeof peer;
     if (!error && (getsockopt(fd, SOL_SOCKET, SO_PEERCRED, &peer, &size) ||
                    size != sizeof peer || peer.uid != geteuid())) error = EPERM;
-    const Packet cursor{tag("IDCU"), 1, kRows, 0, 0};
-    if (!error && send(fd, cursor.data(), sizeof cursor, MSG_NOSIGNAL) != sizeof cursor) error = EPIPE;
     if (!error) return fd;
     close(fd);
     return -error;
+}
+
+inline int connectPanel(const std::string &path)
+{
+    const int fd = connectLocal(path);
+    if (fd < 0) return fd;
+    const Packet cursor{tag("IDCU"), 1, kRows, 0, 0};
+    if (send(fd, cursor.data(), sizeof cursor, MSG_NOSIGNAL) == sizeof cursor) return fd;
+    close(fd);
+    return -EPIPE;
 }
 
 } // namespace honguo::panel

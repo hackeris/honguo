@@ -1,15 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { KeyCode } from '@kit.InputKit';
 
-export enum Input {
-  Touch = 1,
-  Pointer,
-  Keyboard,
-  Scroll,
-  Trackpad,
-  Stroke
-}
-
 // USB HID keyboard page 0x07, used by iDroid's IDKY records.
 const specialKeys: Map<number, number> = new Map<number, number>([
   [KeyCode.KEYCODE_ENTER, 0x28], [KeyCode.KEYCODE_ESCAPE, 0x29], [KeyCode.KEYCODE_DEL, 0x2a],

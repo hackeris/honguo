@@ -11,7 +11,7 @@ let barsSupported = true;
 const sdk = process.env.DEVECO_SDK_HOME || '/apps/harmony/sdk';
 const ts = require(path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
 const source = path.resolve(__dirname, '../../../entry/src/main/ets/host');
-function load(name, modules = {}) {
+function load(name, modules = {}, globals = {}) {
   const code = fs.readFileSync(path.join(source, name), 'utf8');
   const result = ts.transpileModule(code, {
     compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
@@ -21,6 +21,7 @@ function load(name, modules = {}) {
   const exports = {};
   vm.runInNewContext(result.outputText, {
     exports,
+    ...globals,
     canIUse: capability => capability === 'SystemCapability.Window.SessionManager' && barsSupported,
     AppStorage: { setOrCreate: (key, value) => storage.set(key, value) },
     require(id) {
@@ -174,4 +175,4 @@ async function checkWindow() {
   assert.deepEqual(next.log, ['status false', 'navigationIndicator false', 'navigationIndicator true', 'status true']);
   console.log('desktop: aspect, drag, tablet gestures and buttons, immersive toggle, split, system maximize, recovery and stage replacement OK');
 }
-checkWindow().catch(e => { console.error(e); process.exitCode = 1; });
+Promise.all([checkWindow(), require('./check-touch.cjs')(load)]).catch(e => { console.error(e); process.exitCode = 1; });

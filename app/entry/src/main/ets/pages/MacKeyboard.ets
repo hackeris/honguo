@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import mac from 'libhonguo.so';
-import { Input } from '../host/DesktopInput';
+import { Input } from '../host/DesktopTouch';
 import { dockOffset, movedCenter } from '../host/DesktopGeometry';
 
 interface Cap {

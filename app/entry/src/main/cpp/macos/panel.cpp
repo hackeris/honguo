@@ -1,11 +1,13 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "panel.h"
+#include "aqua.h"
 #include "panel_window.h"
 #include "panel_socket.h"
 #include "panel_wake.h"
 #include <atomic>
 #include <charconv>
 #include <functional>
+#include <memory>
 #include <mutex>
 #include <optional>
 #include <thread>
@@ -24,6 +26,8 @@ std::atomic<bool> running{false};
 std::mutex channel;
 int socketFd = -1;
 HeldKeys held;
+uint64_t lastSample = 0;
+std::string aquaPath;
 
 struct Worker {
     // Owned for the entire thread lifetime. Guard allocation, destruction
@@ -86,6 +90,7 @@ void listenPanel(std::string path, const PanelWake &wake)
                 std::lock_guard guard(channel);
                 socketFd = fd;
                 held.reset();
+                lastSample = 0;
                 ++connection;
                 panelSize.store(0);
                 presented.store(0);
@@ -114,7 +119,7 @@ napi_value result(napi_env env, int code)
 
 } // namespace
 
-void start(const std::string &path)
+void start(const std::string &home)
 {
     stop();
     panelSize.store(0);
@@ -122,9 +127,10 @@ void start(const std::string &path)
     presented.store(0);
     firstVariedFrame.store(0);
     std::lock_guard guard(channel);
+    aquaPath = home + "/root/Users/darwin/Library/.idroid-input";
     worker.wake.emplace();
     running.store(true);
-    worker.thread = std::thread(listenPanel, path, std::cref(*worker.wake));
+    worker.thread = std::thread(listenPanel, home + "/panel.sock", std::cref(*worker.wake));
 }
 
 void stop()
@@ -177,26 +183,29 @@ napi_value surface(napi_env env, napi_callback_info info)
 
 napi_value event(napi_env env, napi_callback_info info)
 {
-    napi_value values[5];
-    size_t count = 5;
+    napi_value values[7];
+    size_t count = 7;
     int32_t kind;
-    uint32_t a, b;
+    int64_t ns = 0;
+    uint32_t a, b, expected = 0;
     double x, y;
     Packet packet;
-    if (napi_get_cb_info(env, info, &count, values, nullptr, nullptr) != napi_ok || count != 5 ||
+    if (napi_get_cb_info(env, info, &count, values, nullptr, nullptr) != napi_ok || count < 5 ||
         napi_get_value_int32(env, values[0], &kind) != napi_ok ||
         napi_get_value_uint32(env, values[1], &a) != napi_ok ||
         napi_get_value_uint32(env, values[2], &b) != napi_ok ||
         napi_get_value_double(env, values[3], &x) != napi_ok ||
         napi_get_value_double(env, values[4], &y) != napi_ok ||
+        (count >= 6 && (napi_get_value_int64(env, values[5], &ns) != napi_ok || ns < 0)) ||
+        (count >= 7 && napi_get_value_uint32(env, values[6], &expected) != napi_ok) ||
         (kind != Stroke && !input(packet, kind, a, b, x, y))) return result(env, -EINVAL);
     std::lock_guard guard(channel);
     if (socketFd < 0) return result(env, -ENOTCONN);
+    if (count >= 7 && expected != connection) return result(env, -ESTALE);
     KeyStroke stroke;
     if (kind == Stroke && !stroke.build(a, b, held)) return result(env, -EINVAL);
     const Packet *events = kind == Stroke ? stroke.events.data() : &packet;
-    const size_t bytes = (kind == Stroke ? stroke.count : 1) * sizeof(Packet);
-    if (send(socketFd, events, bytes, MSG_NOSIGNAL) != static_cast<ssize_t>(bytes)) {
+    if (!sendInput(socketFd, events, kind == Stroke ? stroke.count : 1, ns, lastSample)) {
         // Reconnect on back pressure. The server releases the old contacts,
         // buttons and modifiers instead of losing only a key-up.
         shutdown(socketFd, SHUT_RDWR);
@@ -204,6 +213,45 @@ napi_value event(napi_env env, napi_callback_info info)
     }
     if (kind == Keyboard) held[a] = b != 0;
     return result(env, 0);
+}
+
+napi_value menuHeight(napi_env env, napi_callback_info info)
+{
+    struct Query {
+        napi_async_work work{};
+        napi_deferred deferred{};
+        uint32_t expected = 0;
+        int height = -1;
+    };
+    auto query = std::make_unique<Query>();
+    napi_value arg, promise, label;
+    size_t count = 1;
+    if (napi_get_cb_info(env, info, &count, &arg, nullptr, nullptr) != napi_ok || count != 1 ||
+        napi_get_value_uint32(env, arg, &query->expected) != napi_ok ||
+        napi_create_string_utf8(env, "HonguoMenu", NAPI_AUTO_LENGTH, &label) != napi_ok ||
+        napi_create_promise(env, &query->deferred, &promise) != napi_ok) return nullptr;
+    auto execute = [](napi_env, void *data) {
+        auto &q = *static_cast<Query *>(data);
+        std::string path;
+        {
+            std::lock_guard guard(channel);
+            if (socketFd < 0 || connection != q.expected) return;
+            path = aquaPath;
+        }
+        q.height = Aqua(path, 250).menuHeight();
+    };
+    auto complete = [](napi_env env, napi_status status, void *data) {
+        std::unique_ptr<Query> q(static_cast<Query *>(data));
+        if (q->work) napi_delete_async_work(env, q->work);
+        napi_resolve_deferred(env, q->deferred, result(env, status == napi_ok ? q->height : -1));
+    };
+    if (napi_create_async_work(env, nullptr, label, execute, complete, query.get(), &query->work) != napi_ok ||
+        napi_queue_async_work(env, query->work) != napi_ok) {
+        complete(env, napi_generic_failure, query.release());
+    } else {
+        query.release();
+    }
+    return promise;
 }
 
 } // namespace honguo::panel

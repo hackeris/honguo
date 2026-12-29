@@ -42,5 +42,7 @@ export const install: (filesDir: string, imageFD: number) => number;
 export const installed: (filesDir: string) => boolean;
 export const stop: () => number;
 export const surface: (id: string, attached: boolean) => number;
-export const input: (kind: number, a: number, b: number, x: number, y: number) => number;
+export const input: (kind: number, a: number, b: number, x: number, y: number,
+  monotonicNs?: number, connection?: number) => number;
+export const menuHeight: (connection: number) => Promise<number>;
 export const status: () => SessionReport;

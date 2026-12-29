@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { dockOffset, movedCenter } from '../host/DesktopGeometry';
-import { Input } from '../host/DesktopInput';
+import { Input } from '../host/DesktopTouch';
 
 interface Action {
   icon: Resource;
@@ -14,7 +14,7 @@ interface Action {
 export struct MacTools {
   @Prop areaWidth: number = 1;
   @Prop areaHeight: number = 1;
-  @Prop mode: Input = Input.Pointer;
+  @Prop mode: Input = Input.Touch;
   @Prop keyboard: boolean = false;
   onMode: (mode: Input) => void = () => {};
   onKeyboard: () => void = () => {};

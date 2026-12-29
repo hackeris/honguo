@@ -164,7 +164,7 @@ int launch(std::string dir, Request request, int image, bool prepared)
     if (child <= 0 || child == getpid()) return EPROTO;
     if (!installing && send(control, &request, sizeof request, MSG_NOSIGNAL) != sizeof request)
         return errno ? errno : EIO;
-    if (request.mode == Mode::Desktop && prepared) panel::start(dir + "/macos/panel.sock");
+    if (request.mode == Mode::Desktop && prepared) panel::start(dir + "/macos");
     return 0;
 #else
     (void)dir;
@@ -440,6 +440,7 @@ napi_value init(napi_env env, napi_value exports)
     const napi_property_descriptor props[] = {
         {"surface", nullptr, panel::surface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"input", nullptr, panel::event, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"menuHeight", nullptr, panel::menuHeight, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"install", nullptr, install, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"installed", nullptr, installed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, start, nullptr, nullptr, nullptr, napi_default, nullptr},
