@@ -1,0 +1,44 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#version 460
+#extension GL_EXT_buffer_reference : require
+#extension GL_EXT_shader_explicit_arithmetic_types_int64 : require
+layout(local_size_x = 32) in;
+layout(buffer_reference, std430, buffer_reference_align = 8) buffer Array {
+    uint64_t data[];
+};
+layout(push_constant, std430) uniform Input {
+    uint64_t address;
+} params;
+
+void main() {
+    uint i = gl_GlobalInvocationID.x;
+    Array a = Array(params.address + uint64_t(i) * 16ul);
+    Array b = Array(uint64_t(a) + 4096ul + uint64_t(i) * (24ul - 2ul) * 8ul);
+    uint64_t x = a.data[0], y = a.data[1];
+    int64_t s = int64_t(x), t = int64_t(y);
+    uint n = i % 64u;
+    b.data[0] = uint64_t(a) - params.address;
+    b.data[1] = x + y;
+    b.data[2] = x - y;
+    b.data[3] = x * y;
+    b.data[4] = ~x;
+    b.data[5] = x & y;
+    b.data[6] = x | y;
+    b.data[7] = x ^ y;
+    b.data[8] = x << n;
+    b.data[9] = x >> n;
+    b.data[10] = uint64_t(s >> n);
+    b.data[11] = uint64_t(-s);
+    b.data[12] = uint64_t(int64_t(int(y)));
+    b.data[13] = uint64_t(uint(y));
+    b.data[14] = x == y ? x : y;
+    b.data[15] = x != y ? x : y;
+    b.data[16] = x < y ? x : y;
+    b.data[17] = x >= y ? x : y;
+    b.data[18] = s <= t ? x : y;
+    b.data[19] = s > t ? x : y;
+    b.data[20] = min(x, y);
+    b.data[21] = uint64_t(max(s, t));
+    b.data[22] = s < t ? x + 1ul : y - 1ul;
+    b.data[23] = ((x << 32) | y) >> 7;
+}

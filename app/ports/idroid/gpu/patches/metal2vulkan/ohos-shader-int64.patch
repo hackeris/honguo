@@ -1,0 +1,162 @@
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index 4e432d9c9e2f40a51da0588362c49ff3fefacdb6..67b21d137a0c8bc0fbdcf56bf3e6de21b33f2395 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -2323,6 +2323,9 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
+     for feature in REQUIRED.iter().chain(portability) {
+         if *(feature.field)(&mut reported) == vk::TRUE {
+             *(feature.field)(&mut features) = vk::TRUE;
++        } else if cfg!(target_env = "ohos") && vulkan_name(feature.member) == "shaderInt64" {
++            // Leave the Vulkan feature disabled. Only legalized modules may reach the driver.
++            continue;
+         } else if !(small && vulkan_name(feature.member) == SMALL_WITHOUT) {
+             missing.push(Missing::Feature {
+                 structure: feature.structure,
+diff --git a/crates/metal2vulkan-runtime/src/own.rs b/crates/metal2vulkan-runtime/src/own.rs
+index b3ad8e4052ff07ad4de35e3aa4dcbf252a2c460a..63741ab1337fd50c16f34f874840b214a8b9e15d 100644
+--- a/crates/metal2vulkan-runtime/src/own.rs
++++ b/crates/metal2vulkan-runtime/src/own.rs
+@@ -262,11 +262,39 @@ impl Reads {
+     }
+ }
+
++#[cfg(target_env = "ohos")]
++mod portable {
++    include!(env!("HONGUO_SPIRV"));
++}
++
++/// # Safety
++///
++/// The caller passes the translator's specialized SPIR-V for this core.
++pub(crate) unsafe fn shader_module(
++    core: &Core,
++    words: &[u32],
++) -> Result<vk::ShaderModule, vk::Result> {
++    #[cfg(target_env = "ohos")]
++    let legal;
++    #[cfg(target_env = "ohos")]
++    let words = if core.capabilities.features.core.shader_int64 == vk::FALSE {
++        legal = portable::lower(words).map_err(|error| {
++            eprintln!("metal2vulkan: Int64 lowering refused: {error}");
++            vk::Result::ERROR_FEATURE_NOT_PRESENT
++        })?;
++        legal.as_ref()
++    } else {
++        words
++    };
++    let info = vk::ShaderModuleCreateInfo::default().code(words);
++    // SAFETY: as required by this function. An unhandled wide operation is an error above.
++    unsafe { core.device.create_shader_module(&info, None) }
++}
++
+ /// `words` as a shader module of `core`'s device.
+ fn module(core: &Core, words: &[u32]) -> Result<vk::ShaderModule, Error> {
+-    let info = vk::ShaderModuleCreateInfo::default().code(words);
+     // SAFETY: the words are the translator's SPIR-V for the device's profile.
+-    unsafe { core.device.create_shader_module(&info, None) }.map_err(|result| Error::Vulkan {
++    unsafe { crate::own::shader_module(core, words) }.map_err(|result| Error::Vulkan {
+         call: "vkCreateShaderModule",
+         result,
+     })
+diff --git a/crates/metal2vulkan-runtime/src/pipeline.rs b/crates/metal2vulkan-runtime/src/pipeline.rs
+index 3b8b9714fcaec3cf5a428601cedd68ad5fc86f88..a63a5aba49d8fbb097f749736174fa694c9d8827 100644
+--- a/crates/metal2vulkan-runtime/src/pipeline.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline.rs
+@@ -4084,10 +4084,9 @@ impl Kernel {
+             };
+         match &self.code {
+             Code::Module(_) => {
+-                let info = vk::ShaderModuleCreateInfo::default().code(&words);
+                 // SAFETY: the words are the translator's SPIR-V with its specialization constants
+                 // fixed, for the features device creation enabled.
+-                let module = unsafe { core.device.create_shader_module(&info, None) }
++                let module = unsafe { crate::own::shader_module(core, &words) }
+                     .map_err(Error::vulkan("vkCreateShaderModule"))?;
+                 let call = "vkCreateComputePipelines";
+                 let key = self.key(&words);
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index 2cb5e404cc49578f55dc3be7e1591e391abdfe45..1d07d10168c3e281f85ac6da17a19be2af718df5 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -3138,7 +3138,9 @@ fn unbuilt(
+             matches!(slot, SlotInterface::Buffer(buffer) if buffer.kind != BufferKind::Buffer)
+         });
+     let synthesized = (pipeline.stages.iter()).any(|stage| !stages.contains(&stage.stage));
+-    let unenabled = !(requirements.features).is_subset(&enabled.features)
++    let unenabled = requirements.features.difference(&enabled.features).any(|&feature| {
++        !(cfg!(target_env = "ohos") && feature == metal2vulkan::device::VkFeature::ShaderInt64)
++    })
+         || !(requirements.extensions).is_subset(&enabled.extensions);
+     let separate = matches!(
+         (g.depth_format, g.stencil_format),
+@@ -5368,10 +5370,9 @@ fn stage_module(
+         // The module for draws of points differs from the other in those constants alone, and a
+         // pipeline's key holds the draws' class.
+         key.get_or_insert_with(|| Key::of(&words));
+-        let info = vk::ShaderModuleCreateInfo::default().code(&words);
+         // SAFETY: the words are the translator's SPIR-V with its constants fixed, valid where the
+         // translator's are, for the features device creation enabled.
+-        let module = unsafe { core.device.create_shader_module(&info, None) }
++        let module = unsafe { crate::own::shader_module(core, &words) }
+             .map_err(Error::vulkan("vkCreateShaderModule"))?;
+         // The module's words, by its handle, where a directory is named to keep them in.
+         if let Some(dir) = spirv_dump_dir() {
+diff --git a/crates/metal2vulkan-runtime/src/stage.rs b/crates/metal2vulkan-runtime/src/stage.rs
+index c6205f17a8ec12b7f0e25d8e070d476c819171f7..da39311ff863bd591be7601026ee237bf5a971d2 100644
+--- a/crates/metal2vulkan-runtime/src/stage.rs
++++ b/crates/metal2vulkan-runtime/src/stage.rs
+@@ -704,10 +704,9 @@ pub(crate) fn made(
+             result,
+         }
+     })?;
+-    let info = vk::ShaderModuleCreateInfo::default().code(&words);
+     // SAFETY: the words are the translator's SPIR-V with its specialization constants fixed, for
+     // the features device creation enabled.
+-    let module = match unsafe { core.device.create_shader_module(&info, None) } {
++    let module = match unsafe { crate::own::shader_module(core, &words) } {
+         Ok(module) => module,
+         Err(result) => {
+             // SAFETY: the cache is the device's, and nothing uses it.
+@@ -1017,9 +1016,8 @@ unsafe fn compile_through(
+     cache: vk::PipelineCache,
+ ) -> Result<u64, vk::Result> {
+     let device = &core.device;
+-    let info = vk::ShaderModuleCreateInfo::default().code(words);
+     // SAFETY: the caller's contract.
+-    let module = unsafe { device.create_shader_module(&info, None) }?;
++    let module = unsafe { crate::own::shader_module(core, words) }?;
+     let mut required = (request.subgroup).map(|size| {
+         vk::PipelineShaderStageRequiredSubgroupSizeCreateInfo::default()
+             .required_subgroup_size(size)
+diff --git a/crates/metal2vulkan/src/device/check.rs b/crates/metal2vulkan/src/device/check.rs
+index 1d088f16954e8b6d7fe9a170bb4e4776b764ed5e..b25eb2ef3030b5838e5e5ddabdc5344ab0f42791 100644
+--- a/crates/metal2vulkan/src/device/check.rs
++++ b/crates/metal2vulkan/src/device/check.rs
+@@ -39,7 +39,11 @@ impl DeviceProfile {
+                 return Err(Capability::ApiVersion(v));
+             }
+         }
+-        if let Some(&x) = req.features.difference(&f.enabled.features).next() {
++        // The intermediate module can still contain Int64. It never goes to a
++        // device without shaderInt64 until the runtime has lowered it.
++        if let Some(&x) = req.features.difference(&f.enabled.features).find(|&&feature| {
++            !(cfg!(target_env = "ohos") && feature == crate::device::VkFeature::ShaderInt64)
++        }) {
+             return Err(Capability::Feature(x));
+         }
+         for (capability, feature) in WITHOUT_FORMAT_CAPABILITIES {
+diff --git a/crates/metal2vulkan/src/device/derive.rs b/crates/metal2vulkan/src/device/derive.rs
+index 6b3a64a40d9112ec7999773690672c3146112fb3..851dd593c286c34fb41e0fed6fb3eb63688a8956 100644
+--- a/crates/metal2vulkan/src/device/derive.rs
++++ b/crates/metal2vulkan/src/device/derive.rs
+@@ -127,6 +127,10 @@ impl Device {
+ /// The identity domains need device addresses and 64-bit integers: a pointer is a 64-bit device
+ /// address.
+ fn identity_domains(desc: &DeviceDescription) -> Result<(), Error> {
++    // On OHOS the runtime legalizes Int64 to two words before vkCreateShaderModule.
++    #[cfg(target_env = "ohos")]
++    let needs = [VkFeature::BufferDeviceAddress];
++    #[cfg(not(target_env = "ohos"))]
+     let needs = [VkFeature::BufferDeviceAddress, VkFeature::ShaderInt64];
+     if !needs.iter().all(|&f| desc.has(f)) {
+         let all = needs.iter().map(|&f| Capability::Feature(f)).collect();

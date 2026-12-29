@@ -1,0 +1,71 @@
+diff --git a/crates/reims-vgpu-c/src/graphics.rs b/crates/reims-vgpu-c/src/graphics.rs
+index 45abd316aa13730b0b63116509fcaef2eb0d625a..e728857fca27b4227b1d13602b8701b2e7b1c6e9 100644
+--- a/crates/reims-vgpu-c/src/graphics.rs
++++ b/crates/reims-vgpu-c/src/graphics.rs
+@@ -1104,6 +1104,24 @@ pub unsafe extern "C" fn rvg_graphics_device_region(
+     })
+ }
+
++/// A new, owned descriptor for the device's region; -1 for a region without
++/// a single backing file. The caller closes the duplicate.
++///
++/// # Safety
++/// `device` is a live graphics device handle.
++#[cfg(target_env = "ohos")]
++#[unsafe(no_mangle)]
++pub unsafe extern "C" fn honguo_graphics_region_fd(device: *const RvgGraphicsDevice) -> i32 {
++    use std::os::fd::IntoRawFd as _;
++    use reims_vgpu_vulkan::os::RegionMemory;
++    ffi::export(|| {
++        // SAFETY: the caller's contract.
++        let d = unsafe { live(device, "honguo_graphics_region_fd") };
++        RegionMemory::duplicate_file(d.device.region_base(), d.device.region_size())
++            .map_or(-1, |file| file.into_raw_fd())
++    })
++}
++
+ /// The device's scanouts, those of displays 1 and up on a device whose displays have a connected
+ /// state (RvgGraphicsDeviceConfig's `connected_displays`): their first byte, page-aligned, right
+ /// past the region's last (rvg_graphics_device_region), and, through `size` where it is not NULL,
+diff --git a/crates/reims-vgpu-vulkan/src/os/linux/vm.rs b/crates/reims-vgpu-vulkan/src/os/linux/vm.rs
+index 2577cea43d93ed2e5a6f29bdc478f031bf474b34..8ca21b3c7020c3c1a3bcf6d9e4d4234c7b615062 100644
+--- a/crates/reims-vgpu-vulkan/src/os/linux/vm.rs
++++ b/crates/reims-vgpu-vulkan/src/os/linux/vm.rs
+@@ -639,6 +639,20 @@ impl RegionMemory {
+         })
+     }
+
++    /// An independent descriptor for a whole registered region at file offset
++    /// zero. Mapping identity comes from the VM registration, not procfs.
++    #[cfg(any(target_env = "ohos", test))]
++    pub fn duplicate_file(base: *mut u8, length: u64) -> Option<OwnedFd> {
++        let spans = files::pieces(base.addr().to_u64(), length)?;
++        let [span] = spans.as_slice() else {
++            return None;
++        };
++        if (span.at, span.length, span.backing.offset) != (0, length, 0) {
++            return None;
++        }
++        span.backing.file.try_clone().ok()
++    }
++
+     /// Its first byte.
+     pub fn base(&self) -> *mut u8 {
+         ptr(self.first).cast()
+@@ -2180,11 +2194,16 @@ pub(crate) mod tests {
+         assert_eq!(perms_at(first).as_deref(), Some("rw-s"));
+         assert_eq!(perms_at(first + len - 1).as_deref(), Some("rw-s"));
+
++        let other = RegionMemory::duplicate_file(memory.base(), len).expect("duplicate region");
++        assert!(RegionMemory::duplicate_file(memory.base().wrapping_add(page().to_usize()), page()).is_none());
++        assert!(RegionMemory::duplicate_file(memory.base(), len + page()).is_none());
+         let pieces = files::pieces(first, len).expect("the region's pages registered");
+         assert_eq!(pieces.len(), 1);
+         let piece = &pieces[0];
+         assert_eq!((piece.at, piece.length, piece.backing.offset), (0, len, 0));
+         assert_eq!(files::writable(first, len), Some(true));
++        assert_ne!(other.as_raw_fd(), piece.backing.file.as_raw_fd());
++        drop(other);
+         let fd = piece.backing.file.as_raw_fd();
+         // SAFETY: a query of an open descriptor.
+         let seals = unsafe { libc::fcntl(fd, libc::F_GET_SEALS) };

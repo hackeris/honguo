@@ -1,0 +1,33 @@
+diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
+index 17878694b93a035e5bf6a6458d265fdbd26efe60..0f7b2328cb473a769977339588241ba9b7b01c34 100644
+--- a/gpu/host/gpu-host.cpp
++++ b/gpu/host/gpu-host.cpp
+@@ -108,6 +108,7 @@
+ #include "display_events.hpp"
+ #ifdef __OHOS__
+ #include "ohos/panel_output.h"
++extern "C" int honguo_graphics_region_fd(const RvgGraphicsDevice* device);
+ #else
+ #include "display_out.hpp"
+ #endif
+@@ -1283,6 +1284,12 @@ class Host {
+   // The region's file: the library maps a memfd of its own and hands out the mapping alone,
+   // so it is found among this process's files by the mapping's inode.
+   int find_region_file() {
++#ifdef __OHOS__
++    // memfd metadata is not always available to an application child. Obtain
++    // an owned duplicate from the region's VM registration, then check that
++    // writing the control ring is visible in the host's second mapping.
++    int found = honguo_graphics_region_fd(device_);
++#else
+     FILE* maps = fopen("/proc/self/maps", "r");
+     if (!maps) return -1;
+     unsigned long long inode = 0;
+@@ -1314,6 +1321,7 @@ class Host {
+       }
+     }
+     closedir(dir);
++#endif
+     if (found < 0) return -1;
+     void* probe = mmap(nullptr, 4096, PROT_READ, MAP_SHARED, found, RGFX_CONTROL_COMPLETE_OFFSET);
+     if (probe == MAP_FAILED) {

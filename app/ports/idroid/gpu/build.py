@@ -19,6 +19,7 @@ STORE = upstream.DEFAULT_STORE / "gpu"
 TARGET = "aarch64-unknown-linux-ohos"
 LIB = "libreims_vgpu.so"
 REPOS = ("reims-vgpu", "metal2vulkan")
+SPIRV = HERE / "spirv.rs"
 
 
 def inputs():
@@ -27,7 +28,7 @@ def inputs():
         raise ValueError("expected reims-vgpu and metal2vulkan")
     digest = hashlib.sha256()
     patches = {}
-    for path in (Path(__file__), HERE / "trees.json", HERE.parent / "upstream.lock"):
+    for path in (Path(__file__), SPIRV, HERE / "trees.json", HERE.parent / "upstream.lock"):
         digest.update(path.read_bytes())
     for name in REPOS:
         for side in ("idroid", "honguo"):
@@ -82,6 +83,7 @@ def build(stage, native, key):
     env = {
         **os.environ, "PATH": str(tools) + os.pathsep + os.environ["PATH"],
         "CARGO_TARGET_DIR": str(STORE / "target"),
+        "HONGUO_SPIRV": str(SPIRV),
         "CARGO_BUILD_JOBS": os.environ.get("CARGO_BUILD_JOBS", "6"),
         "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_LINKER": clang,
         "CARGO_TARGET_AARCH64_UNKNOWN_LINUX_OHOS_RUSTFLAGS": "--cfg aes_armv8",
