@@ -41,6 +41,25 @@ inline int save(int fd, const void *bytes, uint64_t length, off_t offset)
     return 0;
 }
 
+// Commit each chunk to the new mapping before copying the next one.
+// The old, already relocated private pages can then be freed immediately.
+// No guest can run during this pass. A later error still leaves every
+// successfully replaced chunk private and byte-identical to its input.
+inline int transfer(int fd, uint64_t addr, uint64_t length, int protection)
+{
+    constexpr uint64_t chunk = 2 * 1024 * 1024;
+    while (length) {
+        const uint64_t size = length < chunk ? length : chunk;
+        void *at = reinterpret_cast<void *>(addr);
+        if (const int error = save(fd, at, size, static_cast<off_t>(addr))) return error;
+        if (mmap(at, size, protection, MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(addr)) == MAP_FAILED)
+            return errno;
+        addr += size;
+        length -= size;
+    }
+    return 0;
+}
+
 // The supplied mappings have just been validated, mapped and relocated
 // by the loader. They contain data only. Offsets are sparse so no address
 // translation table or new fields in upstream WrMap are needed.
@@ -53,11 +72,12 @@ template<class Mapping> int prepare(const Mapping *maps, int count, int firstPri
     for (int i = 0; i < count; ++i) {
         const auto &m = maps[i];
         if (!(m.init_prot & PROT_READ) || (m.init_prot & PROT_EXEC) || !m.size ||
+            (m.addr | m.size) % 16384 ||
             m.addr > INT64_MAX || m.size > INT64_MAX - m.addr) {
             error = EINVAL;
             break;
         }
-        error = save(temp, reinterpret_cast<void *>(m.addr), m.size, static_cast<off_t>(m.addr));
+        error = transfer(temp, m.addr, m.size, m.init_prot & (PROT_READ | PROT_WRITE));
         if (error) break;
     }
     const int seals = F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_WRITE | F_SEAL_SEAL;

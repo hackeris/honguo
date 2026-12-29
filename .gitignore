@@ -34,3 +34,6 @@ __pycache__/
 *.dmg
 *.hap
 *.macho
+
+# Local crash dumps from native and QEMU tests
+*.core
