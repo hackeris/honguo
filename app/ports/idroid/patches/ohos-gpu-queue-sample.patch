@@ -1,0 +1,89 @@
+diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
+index 0f7b2328cb473a769977339588241ba9b7b01c34..100cef0056c9123b65dade527d1056d604cbb540 100644
+--- a/gpu/host/gpu-host.cpp
++++ b/gpu/host/gpu-host.cpp
+@@ -108,6 +108,9 @@
+ #include "display_events.hpp"
+ #ifdef __OHOS__
+ #include "ohos/panel_output.h"
++#ifdef HONGUO_TEST_ROOT
++#include "ohos/gpu_control.h"
++#endif
+ extern "C" int honguo_graphics_region_fd(const RvgGraphicsDevice* device);
+ #else
+ #include "display_out.hpp"
+@@ -1125,6 +1128,42 @@ class Host {
+     return all;
+   }
+
++#if defined(__OHOS__) && defined(HONGUO_TEST_ROOT)
++  // Match a guest stack sample with the host counters. Do not walk command
++  // payloads, wait on a busy client map or write to stderr holding its mutex.
++  void sample_queues() {
++    using Count = unsigned long long;
++    const Count ms = record_now_ns() / 1000000;
++    const auto counters = [](volatile uint8_t* s, volatile uint8_t* c, Count capacity) {
++      return format_log("submit=%llu/%llu size=%llu idle=%u waiting=%u reply=%llu/%llu armed=%u done=%llu",
++                        Count(load64(s + kProducer)), Count(load64(s + kConsumer)), capacity,
++                        load32(s + kConsumerIdle), load32(s + offsetof(RgfxRingHeader, producer_waiting)),
++                        Count(load64(c + kProducer)), Count(load64(c + kConsumer)), load32(c + kArmed),
++                        Count(load64(c + kCompletedSeqno)));
++    };
++    say("queues ms=%llu control %s", ms,
++        counters(ring0_submit(), ring0_complete(), RGFX_CONTROL_RING_DATA_SIZE).c_str());
++    std::vector<std::string> lines;
++    {
++      std::unique_lock<std::mutex> hold(lock_, std::try_to_lock);
++      if (!hold) {
++        say("queues ms=%llu clients busy", ms);
++        return;
++      }
++      for (const auto& [id, client] : clients_) {
++        for (const Queue& q : client->queues) {
++          const auto& create = q.create;
++          lines.push_back(format_log("client=%llu (%s) queue=%#llx %s seen=%llu wakes=%llu calls=%d",
++              Count(id), client->name.c_str(), Count(create.obj_id),
++              counters(region_ + create.submit_offset, region_ + create.complete_offset,
++                       create.submit_data_size).c_str(), Count(q.last_producer), Count(client->wakes), client->calls));
++        }
++      }
++    }
++    for (const auto& line : lines) say("queues ms=%llu %s", ms, line.c_str());
++  }
++#endif
++
+   // SIGUSR1: where every client's rings stand, for a guest that waits and is not answered.
+   void dump() {
+     {
+@@ -5839,7 +5878,7 @@ class Host {
+ #ifdef __OHOS__
+ // The IPC native child only uses the system Vulkan loader. Its owner
+ // provides a private socket and controls the service lifetime by fd.
+-int honguo_gpu_run(const char* path, void (*ready)()) {
++int honguo_gpu_run(const char* path, void (*ready)(), int owner) {
+   constexpr uint64_t surface_ram_mib = 1024;
+   g_frame_hint = false;
+ #else
+@@ -6114,13 +6153,20 @@ int main(int argc, char** argv) {
+ #endif
+   say("listening on %s", path);
+   // A missing eventfd leaves the original startup and QueueCreate scans in place.
+-  pollfd wake[] = {{listener, POLLIN, 0}, {host.placement_fd(), POLLIN, 0}};
++  pollfd wake[] = {{listener, POLLIN, 0}, {host.placement_fd(), POLLIN, 0},
++#if defined(__OHOS__) && defined(HONGUO_TEST_ROOT)
++                   {owner, POLLIN, 0},
++#endif
++  };
+   for (;;) {
+-    if (poll(wake, 2, -1) < 0) {
++    if (poll(wake, sizeof wake / sizeof *wake, -1) < 0) {
+       if (errno == EINTR) continue;
+       say("poll: %s", strerror(errno));
+       return 1;
+     }
++#if defined(__OHOS__) && defined(HONGUO_TEST_ROOT)
++    if (honguo::gpu::takeRequest(wake[2])) host.sample_queues();
++#endif
+     if (wake[1].revents & POLLIN) host.refresh_placement();
+     if (wake[1].revents & (POLLERR | POLLHUP | POLLNVAL)) wake[1].fd = -1;
+     if (!wake[0].revents) continue;

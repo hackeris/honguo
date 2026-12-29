@@ -129,6 +129,27 @@ iDroid 本地测试用户的登录信息。第一次看到圆点前，SecurityAg
 此阶段仍观察到启动其他应用时的内核回收，Dock 的 TextEdit 图标曾变为问号。
 启动应用、通过面板保存并重开文档需要在同一构建中复验。
 
+### 系统回收与登录过渡中的队列等待
+
+2026-12-30 对上述版本的后续复查中，计算器窗口可以出现，启动缓慢。00:52:24
+系统内核记录 TextEdit 被 OOM 回收，当时其宿主进程的调整值为 200。单个进程的
+RSS、同 UID 合计 PSS、系统可用内存和页表是不同指标，这条记录不能推出固定的应用内存上限。
+后续已把普通、非挂起的系统应用主程序纳入前台优先级，仍须复验应用启动和文档保存。
+
+重启 Pad 后，有一次登录过渡长时间停在原画面。再次测试时已看到计算器进程恢复，
+未观察到客体进程被杀，WindowServer 仍长时间停在同一类调用。依据本次构建的开源
+`gpu/bundle-mac/reims-graphics.bundle` 中 ARM64e 符号，两个版本的线程栈如下。
+
+| 样本 | WindowServer 主线程的调用顺序 |
+| --- | --- |
+| 重启后 | `commitAndWaitUntilSubmitted → rgfxPost → RgfxEncoder::postMessage → RgfxRingWriter::post → RgfxRingRoomEvents::waitPast` |
+| 前台优先级实验 | `bufferDidModifyRange → RgfxOwedTakes::settle → rgfxWaitTaken → rgfxPostScheduledAsk → RgfxRingWriter::post → RgfxRingRoomEvents::waitPast` |
+
+两者都在等待提交环的可用空间。完成线程同时停在 `rgfxKextWaitCompletions`，
+这也可能是正常的空闲等待。两次样本缺少宿主环计数，无法据此判定驱动、通知或命令执行哪一段阻塞。
+后续调试包在 [抓栈时](../README.md) 同步请求计数，至少比较两次同一队列的读写位置和完成序号。
+上述结论来自暂停使用设备前留存的日志，新增采样功能尚未在 Pad 实测。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含

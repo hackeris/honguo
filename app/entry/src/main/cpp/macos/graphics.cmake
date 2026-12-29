@@ -13,6 +13,7 @@ if(gpu_active OR CMAKE_BUILD_TYPE STREQUAL "Debug")
 endif()
 
 if(gpu_active)
+  target_include_directories(honguo PRIVATE "${port}")
   file(GLOB_RECURSE gpu_patches CONFIGURE_DEPENDS "${port}/gpu/patches/*")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
     "${gpu_active}" "${port}/gpu/trees.json" "${port}/gpu/build.py" "${port}/gpu/spirv.rs" ${gpu_patches})

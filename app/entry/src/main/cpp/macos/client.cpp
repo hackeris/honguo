@@ -15,6 +15,9 @@
 #ifdef HONGUO_TEST_ROOT
 #include <hilog/log.h>
 #include <csignal>
+#ifdef HONGUO_VGPU
+#include "ohos/gpu_control.h"
+#endif
 #endif
 
 namespace honguo {
@@ -282,7 +285,13 @@ napi_value guestStacks(napi_env env, napi_callback_info info)
     fclose(status);
     if (uid != getuid() || target != tgid || (target != latest.pid && parent != latest.pid) ||
         !(caught & (1ull << (SIGPWR - 1)))) return number(env, -EPERM);
-    return number(env, kill(target, SIGPWR) == 0 ? 0 : -errno);
+    if (kill(target, SIGPWR)) return number(env, -errno);
+#ifdef HONGUO_VGPU
+    // The stack request has succeeded. The matching host counters are best
+    // effort and must neither block this callback nor change its result.
+    if (graphics >= 0) (void)gpu::requestCounters(graphics);
+#endif
+    return number(env, 0);
 }
 
 napi_value setLimits(napi_env env, napi_callback_info info)

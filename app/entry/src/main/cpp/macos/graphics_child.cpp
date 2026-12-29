@@ -22,7 +22,7 @@
 #ifdef HONGUO_TEST_ROOT
 #include "debug_trace.h"
 #endif
-int honguo_gpu_run(const char *path, void (*ready)());
+int honguo_gpu_run(const char *path, void (*ready)(), int owner);
 #endif
 
 int honguo_graphics_probe(honguo::Report &report);
@@ -48,7 +48,9 @@ void ready()
 
 void watchOwner()
 {
-    pollfd pfd{control, POLLIN, 0};
+    // The host's listener handles debug packets. Hangup is always reported,
+    // even if the listener or the driver is busy when the owner goes away.
+    pollfd pfd{control, 0, 0};
     while (poll(&pfd, 1, -1) < 0 && errno == EINTR) {}
     if (running.load()) rvg_quiesce_for_exit(2500);
     // gpu-host has detached driver workers. Keep the runtime mapped until
@@ -92,7 +94,7 @@ int runHost(const honguo::GraphicsRequest &request)
     std::thread(watchOwner).detach();
     const auto path = probe ? home + "/probe.sock" : dir + "/macos/gpu.sock";
     snprintf(report.phase, sizeof report.phase, "gpu-start");
-    return honguo_gpu_run(path.c_str(), ready) ? ENODEV : EPIPE;
+    return honguo_gpu_run(path.c_str(), ready, control) ? ENODEV : EPIPE;
 }
 #endif
 
