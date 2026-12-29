@@ -39,6 +39,22 @@ int main()
     put<uint32_t>(&slide[8], 2);
     assert(fix() == ENOEXEC);
     assert(relocate(data.data(), data.size(), slide.data(), 0, base, 0x4000) == ENOEXEC);
+    // Moving a fixup to scratch storage must preserve its final slot address.
+    std::array<uint8_t, 2 * pageSize> whole{};
+    std::array<uint8_t, 28> split{};
+    memcpy(split.data(), slide.data(), slide.size());
+    put<uint16_t>(&split[24], 0xffff);
+    put<uint16_t>(&split[26], 48);
+    const uint64_t authenticated = (1ULL << 63) | (1ULL << 50) | (5ULL << 34);
+    put<uint64_t>(&whole[pageSize + 48], authenticated | (1ULL << 52) | 0x88);
+    put<uint64_t>(&whole[pageSize + 56], authenticated | (1ULL << 51) | 0x120);
+    memcpy(data.data(), whole.data() + pageSize, pageSize);
+    assert(relocate(whole.data(), whole.size(), split.data(), split.size(), base, 0x4000) == 0);
+    auto final = reinterpret_cast<uintptr_t>(whole.data()) + pageSize;
+    assert(relocatePages(data.data(), final, 1, 1, split.data(), base, 0x4000) == 0);
+    assert(!memcmp(data.data(), whole.data() + pageSize, pageSize));
+    assert(relocatePages(data.data(), final, 2, 1, split.data(), base, 0x4000) == 0);
+    assert(!memcmp(data.data(), whole.data() + pageSize, pageSize));
     void *page = mmap(reinterpret_cast<void *>(base), 16384, PROT_NONE,
         MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
     assert(page == reinterpret_cast<void *>(base));
