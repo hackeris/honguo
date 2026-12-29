@@ -359,6 +359,44 @@ macOS 关闭文档时仍提示卷不支持永久保存版本。需要单独验�
   同名进程也可能处于不同阶段。启动顺序、恢复的窗口、文件缓存和截图耗时不同，
   无法由此证明总体耗时或宿主回收频率降低。
 
+### 菜单栏与 ActivityKit
+
+标准服务，`c6f7815`。登录后只恢复 Finder，双击 `ime42.rtf`，等到文字出现。
+两次请求 MenuBarAgent 主线程回溯，间隔约 16 秒，前 11 帧相同，经过
+`ActivityKit+0x13120`、BoardServices 和 libxpc。到第二次采样时已经记录
+11 次 liveactivitiesd 被信号 9 终止。随后切回 Finder，菜单栏左侧过一段时间才出现。
+TextEdit 可以通过 ⌘Q 正常退出，`host-exit status=0`。
+
+本地实验分支 `qa/pad-menu-activity`（`79d8bfa`）试过仅提高 liveactivitiesd 的
+优先级。两次均看到它存活，MenuBarAgent 主线程在 AppKit 的事件循环。首轮打开
+TextEdit 后菜单栏和时钟可见。但两轮均先后丢失 Finder 与 launchd，末次内存采样分别为
+`tables=367872 available=3769344` 和 `tables=369868 available=4168704` KiB，
+均为 `stopped=0`。尚不能确认退出原因，未将该优先级改动纳入常规构建。
+第二轮恢复文稿还会等待 FileProvider。两轮捕获的 TextEdit 主线程在同一段
+libxpc 调用中，栈中含 FileProvider 与 CoreServicesInternal。
+
+### 文稿恢复与 FileProvider
+
+2026-12-30，本地实验分支 `qa/pad-fileprovider`（`7e262d4`）将 fileproviderd
+归入交互服务。HAP 的 SHA-256 为
+`cbb627a863161f1d9685e8a61fd52f2317133cfc638a5e4cef3890623278d711`。
+两次精简启动和一次标准启动均未观察到该服务被终止。
+
+1. 第三版精简服务。首次恢复只看到空白文稿。退出 TextEdit 后双击 `ime42.rtf`，
+   在约 8 秒的截图中看到先前保存的中文。新建文稿输入 `padcheck52`，⌘S 保存为
+   `Downloads/padcheck52.rtf`。⌘Q 退出，确认进程状态 0。Finder 中双击新文稿，
+   约 3 秒观察到进程，约 9 秒看到正文。文件 SHA-256 在重开及重启桌面后均为
+   `80f3188a902a158a3e9fd78d2c6362b38c28730ea8655f720ea90aa9cd6d46e8`。
+2. 重启精简桌面后，TextEdit 自动恢复 `padcheck52.rtf`。窗口被 Finder 遮挡，
+   顶部菜单栏空白。依次点 Finder 和 TextEdit 后菜单与正文可见，退出 TextEdit。
+   Terminal 中 `tty` 返回终端路径，`which afplay` 返回 `/usr/bin/afplay`，
+   `echo 42 | wc -c` 输出 3。
+3. 标准服务可恢复 Terminal 会话。退出 Terminal 后双击同一份 `padcheck52.rtf`，
+   约 11.5 秒观察到进程，约 40 秒的截图有正文。中途主线程的一次样本含
+   HIServices、HIToolbox 与 libxpc。之后 Finder 和 launchd 先后收到信号 9，
+   末次采样 `tables=366996 available=3960832 stopped=0`。该实验仍不能保证
+   稳定交互。为避免扩大高优先级范围，暂不合入。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含
