@@ -2,6 +2,7 @@
   "name": "entry",
   "version": "0.1.0",
   "dependencies": {
+    "libhonguo.so": "file:./src/main/cpp/types/libhonguo",
     "libdarwin_fixture.so": "file:./src/main/cpp/types/libdarwin_fixture"
   }
 }

@@ -1,4 +1,7 @@
 #include "bridges/mach_protocol.h"
+#ifdef HONGUO_IKERNEL_PROBE
+#include "ikernel_probe.h"
+#endif
 #ifdef HONGUO_MEMORY_PROBE
 #include "fixtures/memory_probe.h"
 #endif
@@ -8,6 +11,18 @@
 #include <string.h>
 #include <sys/socket.h>
 #include <unistd.h>
+
+#ifdef HONGUO_IKERNEL_PROBE
+void RunIkernelHostProbe(NativeChildProcess_Args args)
+{
+    const NativeChildProcess_Fd *fd = args.fdList.head;
+    if (fd == NULL || fd->fdName == NULL || strcmp(fd->fdName, IKERNEL_PROBE_FD_NAME) != 0 || fd->fd < 0) {
+        return;
+    }
+    ikernel_probe_run(fd->fd);
+    close(fd->fd);
+}
+#endif
 
 void RunMachFixtureService(NativeChildProcess_Args args)
 {

@@ -2,10 +2,12 @@ import { Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BUILD_MODE_NAME, DEBUG, VERSION_NAME } from 'BuildProfile';
 import fixture from 'libdarwin_fixture.so';
+import mac from 'libhonguo.so';
 
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
-type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc';
+type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc' | 'ikernel-host' |
+  'ikernel-cli' | 'macos-echo';
 type DebugLaunch = 'cold' | 'hot';
 
 interface DebugRequest {
@@ -36,7 +38,8 @@ export class DebugControl {
       return;
     }
     if (typeof rawCommand !== 'string' || (rawCommand !== 'status' && rawCommand !== 'cli' &&
-      rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc')) {
+      rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc' &&
+      rawCommand !== 'ikernel-host' && rawCommand !== 'ikernel-cli' && rawCommand !== 'macos-echo')) {
       hilog.warn(0x0, 'HonguoDebug',
         'id=%{public}s command=- launch=%{public}s phase=result status=-22 stage=unknown-command', id, launch);
       return;
@@ -93,7 +96,7 @@ export class DebugControl {
         case 'status':
           this.log(request, 'result', 0, 'ready',
             `build=${BUILD_MODE_NAME} version=${VERSION_NAME} memory=${fixture.isDarlingMemoryProbeEnabled()}` +
-            ` darling=${fixture.isDarlingBootEnabled()}`);
+            ` darling=${fixture.isDarlingBootEnabled()} ikernel=${mac.status().available}`);
           break;
         case 'cli': {
           const result = fixture.runBuiltInCli('Honguo CLI');
@@ -105,6 +108,35 @@ export class DebugControl {
           const result = await fixture.runDarlingMemoryProbe();
           this.log(request, 'result', result.status, result.stage,
             `checks=${result.checks} server=${result.serverPid} target=${result.targetPid}`);
+          break;
+        }
+        case 'ikernel-host': {
+          const result = await fixture.runIkernelHostProbe();
+          this.log(request, 'result', result.status, result.stage,
+            `checks=${result.checks} server=${result.serverPid} target=${result.targetPid}`);
+          break;
+        }
+        case 'ikernel-cli':
+        case 'macos-echo': {
+          const id = mac.start(this.filesDir, request.command === 'ikernel-cli' ? 1 : 2, 0, 0);
+          if (id < 0) {
+            this.log(request, 'result', id, 'start-session', '');
+            break;
+          }
+          let report = mac.status();
+          while (report.generation === id && (report.stage === 'preparing' || report.stage === 'running' ||
+            report.stage === 'stopping')) {
+            await new Promise<void>((resolve) => { setTimeout(resolve, 100); });
+            report = mac.status();
+          }
+          if (report.generation !== id) {
+            this.log(request, 'result', -125, 'session-replaced', '');
+            break;
+          }
+          const diagnostic = request.command === 'ikernel-cli' && report.status !== 0 ?
+            report.diagnostic.replace(/[\r\n]+/g, ' ') : '';
+          this.log(request, 'result', report.status, report.stage,
+            `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim()} ${diagnostic}`);
           break;
         }
         case 'darling':

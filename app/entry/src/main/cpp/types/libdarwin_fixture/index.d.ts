@@ -69,6 +69,7 @@ export interface MemoryProbeResult {
 
 export const runDarlingMemoryProbe: () => Promise<MemoryProbeResult>;
 export const isDarlingMemoryProbeEnabled: () => boolean;
+export const runIkernelHostProbe: () => Promise<MemoryProbeResult>;
 
 export interface DarlingBootResult {
   stage: string;

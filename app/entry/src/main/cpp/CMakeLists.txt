@@ -1,5 +1,7 @@
 cmake_minimum_required(VERSION 3.16)
-project(darwin_fixture LANGUAGES C ASM)
+project(honguo LANGUAGES C CXX ASM)
+
+add_subdirectory(macos)
 
 add_subdirectory(fixtures)
 
@@ -39,6 +41,13 @@ add_library(darwin_mach_service SHARED host/mach_service.c)
 target_include_directories(darwin_mach_service PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
 target_compile_features(darwin_mach_service PRIVATE c_std_11)
 target_compile_options(darwin_mach_service PRIVATE -Wall -Wextra)
+
+if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+  target_sources(darwin_mach_service PRIVATE host/ikernel_probe.c host/ikernel_probe_entry.S)
+  foreach(probe_target darwin_fixture darwin_mach_service)
+    target_compile_definitions("${probe_target}" PRIVATE HONGUO_IKERNEL_PROBE)
+  endforeach()
+endif()
 
 # prepare-memory-probe.sh stages the pinned Sandbox sources for this diagnostic.
 set(memory_probe_sandbox "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.local/darling-memory-probe/sandbox")

@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 4 ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc> [--cold] [--trace]\n' "$0" >&2
+    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|macos-echo> [--cold] [--trace]\n' "$0" >&2
     exit 2
 fi
 target=$1
@@ -23,7 +23,7 @@ if [[ -n "$trace" && "$command" != darling && "$command" != darling-ipc ]]; then
 fi
 
 case "$command" in
-    status|cli|memory|darling|darling-ipc) ;;
+    status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|macos-echo) ;;
     *) printf 'Unknown command %s\n' "$command" >&2; exit 2 ;;
 esac
 
@@ -45,6 +45,8 @@ fi
 wait_seconds=20
 if [[ "$command" == darling || "$command" == darling-ipc ]]; then
     wait_seconds=150
+elif [[ "$command" == ikernel-cli || "$command" == macos-echo ]]; then
+    wait_seconds=85
 fi
 deadline=$((SECONDS + wait_seconds))
 while ((SECONDS < deadline)); do

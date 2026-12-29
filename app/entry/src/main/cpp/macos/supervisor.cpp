@@ -1,0 +1,216 @@
+#include "session.h"
+#include "fixtures/ikernel_root.h"
+
+#include <algorithm>
+#include <cerrno>
+#include <chrono>
+#include <csignal>
+#include <cstdio>
+#include <cstdlib>
+#include <cstring>
+#include <dirent.h>
+#include <fcntl.h>
+#include <ftw.h>
+#include <poll.h>
+#include <string>
+#include <sys/prctl.h>
+#include <sys/socket.h>
+#include <sys/stat.h>
+#include <sys/wait.h>
+#include <unistd.h>
+#include <vector>
+
+namespace honguo {
+namespace {
+
+struct Scratch {
+    std::string path;
+    ~Scratch()
+    {
+        if (!path.empty()) {
+            nftw(path.c_str(), [](const char *p, const struct stat *, int, struct FTW *) {
+                return remove(p);
+            }, 16, FTW_DEPTH | FTW_PHYS | FTW_MOUNT);
+        }
+    }
+};
+
+int arguments(const Request &request, const char *dir, Scratch &scratch, std::vector<std::string> &args)
+{
+    const std::string system = std::string(dir) + "/macos";
+    std::string root = system + "/root";
+    if (request.mode != Mode::Desktop) {
+        std::string path = std::string(dir) + "/ikernel-XXXXXX";
+        if (!mkdtemp(path.data())) return errno;
+        scratch.path = path;
+    }
+    if (request.mode == Mode::Fixture) {
+#ifdef HONGUO_TEST_ROOT
+        root = scratch.path + "/root";
+        if (mkdir(root.c_str(), 0700)) return errno;
+        if (int error = honguo_make_test_root(root.c_str())) return error;
+#else
+        return ENOTSUP;
+#endif
+    }
+    args = {"ikernel", "--root", root, "--panel-port", "0"};
+    if (access((root + "/usr/lib/dyld").c_str(), R_OK)) return errno;
+    if (request.mode == Mode::Desktop) {
+        if (request.width < 800 || request.height < 600 || request.width > 4096 ||
+            request.height > 4096 || request.width * request.height > 8294400) return EINVAL;
+        if (system.size() + 12 >= 108) return ENAMETOOLONG;
+        args.insert(args.end(), {"--panel-socket", system + "/panel.sock", "--audio-socket",
+            system + "/audio.sock", "--panel", std::to_string(request.width) + "x" +
+            std::to_string(request.height) + "@113", "--touch-rotate", "0", "/sbin/launchd"});
+    } else {
+        args.insert(args.end(), {"--scratch", scratch.path, "--log", "load",
+            request.mode == Mode::Fixture ? HONGUO_GUEST_PROGRAM : "/bin/echo", HONGUO_GUEST_ARGUMENT});
+    }
+    return 0;
+}
+
+// The app's IPC and ability descriptors must not become guest descriptors.
+void closeInherited()
+{
+    DIR *dir = opendir("/proc/self/fd");
+    if (dir) {
+        while (dirent *item = readdir(dir)) {
+            const int fd = atoi(item->d_name);
+            if (fd > 2 && fd != dirfd(dir)) close(fd);
+        }
+        closedir(dir);
+    } else {
+        const long limit = sysconf(_SC_OPEN_MAX);
+        for (long fd = 3; fd < limit; ++fd) close(static_cast<int>(fd));
+    }
+}
+
+struct Channel {
+    int fds[2] = {-1, -1};
+    int openPipe()
+    {
+        if (pipe2(fds, O_CLOEXEC)) return errno;
+        if (fcntl(fds[0], F_SETFL, O_NONBLOCK) == -1) return errno;
+        return 0;
+    }
+    void closeWriter()
+    {
+        if (fds[1] >= 0) close(fds[1]);
+        fds[1] = -1;
+    }
+    ~Channel()
+    {
+        closeWriter();
+        if (fds[0] >= 0) close(fds[0]);
+    }
+    template <size_t N> void drain(char (&tail)[N])
+    {
+        // Bound each pass so continuously writing guests cannot delay a stop.
+        for (int i = 0; i < 16; ++i) {
+            char data[4096];
+            ssize_t n = read(fds[0], data, sizeof data);
+            if (n < 0 && errno == EINTR) continue;
+            if (n <= 0) {
+                if (!n) {
+                    close(fds[0]);
+                    fds[0] = -1;
+                }
+                break;
+            }
+            const size_t count = std::min(static_cast<size_t>(n), N - 1);
+            const size_t old = strlen(tail);
+            const size_t keep = std::min(old, N - 1 - count);
+            memmove(tail, tail + old - keep, keep);
+            memcpy(tail + keep, data + n - count, count);
+            tail[keep + count] = 0;
+        }
+    }
+};
+
+void publish(int fd, const Report &report)
+{
+    send(fd, &report, sizeof report, MSG_NOSIGNAL | MSG_DONTWAIT);
+}
+
+int run(int fd, const Request &request, const char *dir, Entry entry, Report &report)
+{
+    Scratch scratch;
+    std::vector<std::string> args;
+    if (int error = arguments(request, dir, scratch, args)) return error;
+    std::vector<char *> argv;
+    for (auto &arg : args) argv.push_back(arg.data());
+    argv.push_back(nullptr);
+    Channel output, log;
+    if (int error = output.openPipe()) return error;
+    if (int error = log.openPipe()) return error;
+    const pid_t owner = getpid();
+    const pid_t pid = fork();
+    if (pid < 0) return errno;
+    if (pid == 0) {
+        int input = open("/dev/null", O_RDONLY);
+        if (setpgid(0, 0) || dup2(input, 0) < 0 || dup2(output.fds[1], 1) < 0 ||
+            dup2(log.fds[1], 2) < 0) _exit(125);
+        prctl(PR_SET_PDEATHSIG, SIGKILL);
+        if (getppid() != owner) _exit(125);
+        closeInherited();
+        _exit(entry(static_cast<int>(args.size()), argv.data()));
+    }
+    output.closeWriter();
+    log.closeWriter();
+    report.pid = pid;
+    report.stage = Stage::Running;
+    publish(fd, report);
+    using Clock = std::chrono::steady_clock;
+    const auto deadline = Clock::now() + std::chrono::seconds(60);
+    int error = 0;
+    int status = 0;
+    while (true) {
+        pid_t ended = waitpid(pid, &status, WNOHANG);
+        if (ended == pid) break;
+        if (ended < 0 && errno != EINTR) return errno;
+        pollfd events[] = {{fd, POLLIN, 0}, {output.fds[0], POLLIN, 0}, {log.fds[0], POLLIN, 0}};
+        int ready = poll(events, 3, 100);
+        if (ready < 0 && errno == EINTR) continue;
+        if (ready < 0) error = errno;
+        if (events[1].revents) output.drain(report.output);
+        if (events[2].revents) log.drain(report.diagnostic);
+        if (events[0].revents) error = ECANCELED;
+        if (request.mode != Mode::Desktop && Clock::now() > deadline) error = ETIMEDOUT;
+        if (error) {
+            // Only the session's own process group. The leader is still an unreaped child.
+            kill(-pid, SIGKILL);
+            kill(pid, SIGKILL);
+            while (waitpid(pid, &status, 0) < 0) {
+                if (errno != EINTR) return errno;
+            }
+            break;
+        }
+    }
+    if (output.fds[0] >= 0) output.drain(report.output);
+    if (log.fds[0] >= 0) log.drain(report.diagnostic);
+    if (WIFEXITED(status)) report.exitCode = WEXITSTATUS(status);
+    if (WIFSIGNALED(status)) report.signal = WTERMSIG(status);
+    if (error) return error;
+    if (report.signal) return EINTR;
+    if (request.mode == Mode::Fixture)
+        return report.exitCode == HONGUO_GUEST_EXIT && !strcmp(report.output, HONGUO_GUEST_ARGUMENT) ? 0 : EPROTO;
+    if (request.mode == Mode::Echo && strcmp(report.output, HONGUO_GUEST_ARGUMENT "\n")) return EPROTO;
+    return report.exitCode == 0 ? 0 : EIO;
+}
+
+} // namespace
+
+void supervise(int fd, const char *filesDir, Entry entry)
+{
+    Request request{};
+    Report report;
+    pollfd control{fd, POLLIN, 0};
+    if (poll(&control, 1, 10000) <= 0 ||
+        recv(fd, &request, sizeof request, MSG_TRUNC | MSG_DONTWAIT) != sizeof request ||
+        request.mode < Mode::Fixture || request.mode > Mode::Desktop) return;
+    report.error = run(fd, request, filesDir, entry, report);
+    report.stage = report.error ? Stage::Failed : Stage::Exited;
+    publish(fd, report);
+}
+
+} // namespace honguo
