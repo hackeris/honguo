@@ -282,7 +282,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     if (int error = output.openPipe()) return error;
     if (int error = log.openPipe()) return error;
     pressure::Monitor monitor;
-    pressure::SessionBudget budget(request.mode == Mode::Desktop ? 12 : 0);
+    pressure::SessionBudget budget(request.mode == Mode::Desktop ? 24 : 0);
     if (request.mode == Mode::Desktop) {
         if (!pressure::budget) return ENOMEM;
         if (int error = desktopMemory(monitor, report, nullptr, false)) return error;

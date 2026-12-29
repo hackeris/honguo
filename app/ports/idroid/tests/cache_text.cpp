@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ohos/cache_text.h"
+#include "ohos/index_window.h"
 #include <cassert>
 #include <cstdio>
+#include <cstdlib>
 #include <fcntl.h>
 #include <pthread.h>
 #include <sys/wait.h>
@@ -14,8 +16,30 @@ static void *fetch(void *)
     return nullptr;
 }
 
+static void checkIndexWindow()
+{
+    char path[] = "/tmp/honguo-index-XXXXXX";
+    int fd = mkstemp(path);
+    assert(fd >= 0);
+    const uint32_t word = 0xd53bd063;
+    assert(pwrite(fd, &word, sizeof word, page) == sizeof word);
+    struct stat st{};
+    assert(!fstat(fd, &st));
+    close(fd);
+    uint32_t other = 42;
+    const auto pc = reinterpret_cast<uintptr_t>(&other);
+    IndexWindow valid, stale, truncated;
+    valid.inspect(path, st.st_dev, st.st_ino, page, pc, 4);
+    stale.inspect(path, st.st_dev, st.st_ino + 1, page, pc, 4);
+    truncated.inspect(path, st.st_dev, st.st_ino, page, pc, 8);
+    assert(!unlink(path));
+    assert(valid.word(pc) == word);
+    assert(stale.word(pc) == 42 && truncated.word(pc) == 42);
+}
+
 int main()
 {
+    checkIndexWindow();
     reset();
     assert(!eligible(base - page, page) && !eligible(base + extent, page));
     assert(!eligible(base, UINT64_MAX) && !eligible(base + 1, page));

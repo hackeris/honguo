@@ -29,3 +29,4 @@ ohos-lazy-thread-reads.patch
 ohos-session-budget.patch
 ohos-loader-footprint.patch
 ohos-index-first.patch
+ohos-cache-index-window.patch

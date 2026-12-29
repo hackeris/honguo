@@ -1,0 +1,75 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index b9e6c742c696fd2edea89970e3fb91d8818151e8..532e2a3e38766daf61dcf15be37cf9bcf6a04525 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -9,6 +9,7 @@
+ #include "ohos/cache_text.h"
+ #include "ohos/cache_image.h"
+ #include "ohos/footprint.h"
++#include "ohos/index_window.h"
+ #include "mac_allocator.h"
+ #include "fileport.h"
+ #endif
+@@ -87,6 +88,10 @@ struct ExecSource {
+   uint8_t uuid[16];
+   uint64_t file_off;
+   std::string host_path;
++#ifdef __OHOS__
++  dev_t device;
++  ino_t inode;
++#endif
+ };
+ ExecSource g_exec_sources[kMaxExecMaps];
+ int g_nexec_maps;
+@@ -398,6 +403,10 @@ void map_cache_file(const char* host_path, bool first) {
+       memcpy(src.uuid, hdr + 0x58, 16);
+       src.file_off = cm.file_off;
+       src.host_path = host_path;
++#ifdef __OHOS__
++      src.device = cache_st.st_dev;
++      src.inode = cache_st.st_ino;
++#endif
+       g_exec_maps[g_nexec_maps++] = {cm.addr, cm.addr + cm.size};
+     }
+     if (first && (!g_cache.base || cm.addr < g_cache.base)) g_cache.base = cm.addr;
+@@ -832,7 +841,7 @@ using TSDSites = std::vector<std::pair<uint64_t, uint32_t>>;
+ // fwprep's writeTSDIndex records (PC << 5 | Rd) before rewriting the MRS.
+ // Validate the entire index before using any entry. An empty index is
+ // authoritative too: an ordinary mov from x18 must stay a mov.
+-bool read_tsd_index(int dir, int map, TSDSites& sites) {
++bool read_tsd_index(int dir, int map, TSDSites& sites, [[maybe_unused]] bool original = false) {
+   const vm::Range r = g_exec_maps[map];
+   char name[40];
+   snprintf(name, sizeof name, "idroid-tsd-%llx", (unsigned long long)r.lo);
+@@ -861,6 +870,13 @@ bool read_tsd_index(int dir, int map, TSDSites& sites) {
+     if ((entry & 31) == 31 || (pc & 3) || pc < r.lo || pc + 4 > r.hi || pc <= prev) return false;
+     prev = pc;
+   }
++#ifdef __OHOS__
++  honguo::cache_text::IndexWindow view;
++  if (original && count && identity::mac()) {
++    const auto& src = g_exec_sources[map];
++    view.inspect(src.host_path.c_str(), src.device, src.inode, src.file_off, r.lo, r.hi - r.lo);
++  }
++#endif
+   for (uint64_t entry : entries) {
+     const uint64_t pc = entry >> 5;
+     const uint32_t reg = entry & 31;
+@@ -868,7 +884,7 @@ bool read_tsd_index(int dir, int map, TSDSites& sites) {
+     // Cache overlays may have replaced a site since preparation.
+ #ifdef __OHOS__
+     if (identity::mac()) {
+-      if (*reinterpret_cast<const uint32_t*>(pc) != (0xD53BD060u | reg)) {
++      if (view.word(pc) != (0xD53BD060u | reg)) {
+         sites.clear();
+         return false;
+       }
+@@ -1363,7 +1379,7 @@ void map_shared_cache(const char* guest_dir) {
+     g_corecrypto = image_text(kCoreCrypto);
+     indexed.resize(g_nexec_maps);
+     for (int i = 0; i < g_nexec_maps; ++i) {
+-      if (!read_tsd_index(dirfd(d), i, indexed[i])) {
++      if (!read_tsd_index(dirfd(d), i, indexed[i], true)) {
+         indexed.clear();
+         break;
+       }

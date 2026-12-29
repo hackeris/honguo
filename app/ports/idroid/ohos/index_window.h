@@ -1,0 +1,51 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <cstdint>
+#include <fcntl.h>
+#include <sys/mman.h>
+#include <sys/stat.h>
+#include <unistd.h>
+
+namespace honguo::cache_text {
+
+// Scattered reads from the permanent guest mapping would leave its page
+// tables in every child. Use a short-lived private, non-executable view
+// of the same subcache for index validation before applying any overlays.
+struct IndexWindow {
+    void *alias = MAP_FAILED;
+    uintptr_t base = 0;
+    size_t size = 0;
+
+    IndexWindow() = default;
+    IndexWindow(const IndexWindow &) = delete;
+    IndexWindow &operator=(const IndexWindow &) = delete;
+    ~IndexWindow() { if (alias != MAP_FAILED) munmap(alias, size); }
+
+    void inspect(const char *path, dev_t device, ino_t inode, uint64_t offset, uintptr_t lo, size_t length)
+    {
+        if (alias != MAP_FAILED || !length || length > UINTPTR_MAX - lo || (lo | length) % 4) return;
+        const int fd = open(path, O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+        if (fd < 0) return;
+        struct stat st{};
+        if (!fstat(fd, &st) && S_ISREG(st.st_mode) && st.st_dev == device && st.st_ino == inode &&
+            st.st_size >= 0 && offset <= uint64_t(st.st_size) && length <= uint64_t(st.st_size) - offset) {
+            base = lo;
+            size = length;
+            alias = mmap(nullptr, size, PROT_READ, MAP_PRIVATE, fd, static_cast<off_t>(offset));
+        }
+        close(fd);
+    }
+
+    // The loader has already checked that the PC is a complete aligned
+    // instruction in this guest mapping. Fall back to that mapping if the
+    // original file could not be reopened or its identity changed.
+    uint32_t word(uintptr_t pc) const
+    {
+        if (alias != MAP_FAILED && pc - base <= size - 4)
+            return static_cast<const uint32_t *>(alias)[(pc - base) / 4];
+        return *reinterpret_cast<const uint32_t *>(pc);
+    }
+};
+
+} // namespace honguo::cache_text
