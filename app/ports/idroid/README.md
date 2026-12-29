@@ -76,7 +76,14 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 标准描述符。文件操作前恢复空位，关闭或覆盖连接前复核对端，普通管道可以复用旧编号。
 合并时检查 `fork_guest`、spawn 文件动作和 CLOEXEC、execve、BSD 入口和 fileport
 的保留描述符判断。若系统改变日志连接类型或路径，需在实机重新验证。
-运行 `tests/runtime_fd.cpp` 后，还要在 Pad 上验证 `print -u2 stderr`、管道和 Ctrl+C。
+关闭继承的描述符后，个别原生库仍会在下一次派生时操作已缓存的编号。
+`ohos/runtime_probe.h` 在桌面与 shell 的首个来宾运行前，用一次性子进程和私有
+套接字对检测关闭、替换和写入。探测范围为 3 到 63，受当前软限制约束。只保存
+命中的编号，跳过已打开的描述符。调试日志 `host-runtime` 的 `reserved` 是位图，
+不同启动可得到零或不同位图，不能写死设备测到的编号。命中的空位用无读写权限的
+占位符隔离，来宾显式 `dup2` 到这些位置仍有差异，完整语义需要独立的描述符表。
+运行 `tests/runtime_fd.cpp` 后，还要在 Pad 上验证 `print -u2 stderr`、管道和 Ctrl+C，
+包括同一会话内第二次打开 Terminal 与恢复多个窗口。
 
 鸿蒙的 macOS 路径沿用硬件的 arm64e C 函数指针认证。`macos-pthread.patch`
 和 `ohos-signal-actions.patch` 对应两个转为程序计数器的位置。遵循

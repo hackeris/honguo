@@ -2,7 +2,7 @@
 #include "fixtures/ikernel_root.h"
 #include "pressure.h"
 #include "ohos/cache_history.h"
-#include "ohos/runtime_fd.h"
+#include "ohos/runtime_probe.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -325,6 +325,17 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         if (getppid() != owner) _exit(125);
         textCache.child();
         closeInherited();
+        if (request.mode == Mode::Desktop || request.mode == Mode::Shell) {
+            if (int error = runtime_fd::probeCallbacks()) {
+                dprintf(2, "native descriptor setup failed (%d)\n", error);
+                _exit(125);
+            }
+#ifdef HONGUO_TEST_ROOT
+            dprintf(2, "host-runtime reserved=%llx connectedHints=%llx\n",
+                    static_cast<unsigned long long>(runtime_fd::callbackSlots),
+                    static_cast<unsigned long long>(runtime_fd::candidates.load()));
+#endif
+        }
         _exit(entry(static_cast<int>(args.size()), argv.data()));
     }
     output.closeWriter();

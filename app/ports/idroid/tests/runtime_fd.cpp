@@ -1,11 +1,67 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "ohos/runtime_fd.h"
+#include "ohos/runtime_probe.h"
 #include <cassert>
 #include <cstdio>
 #include <fcntl.h>
+#include <pthread.h>
 #include <sys/wait.h>
 
 using namespace honguo::runtime_fd;
+
+// Simulate two independent runtime clients in a disposable process.
+static int writer = -1, closer = -1;
+
+static void nativeChild()
+{
+    const ssize_t result = write(writer, "native", 6);
+    if (result != 6 && !(result < 0 && errno == EBADF)) _exit(2);
+    close(closer);
+}
+
+static void checkCallbacks()
+{
+    int ordinary[2];
+    assert(!pipe(ordinary));
+    assert(!probeCallbacks() && !callbackSlots);
+    for (int fd = 7; fd < probeLimit; ++fd) {
+        if (fcntl(fd, F_GETFD) >= 0 || errno != EBADF) continue;
+        if (writer < 0) writer = fd;
+        else if (fd >= writer + 4) { closer = fd; break; }
+    }
+    assert(writer > 0 && closer > writer);
+    assert(!pthread_atfork(nullptr, nullptr, nativeChild));
+    rlimit initial{};
+    assert(!getrlimit(RLIMIT_NOFILE, &initial));
+    const rlimit small = {static_cast<rlim_t>(2 * (closer + 1)), initial.rlim_max};
+    assert(!setrlimit(RLIMIT_NOFILE, &small));
+    assert(!probeCallbacks());
+    assert(!setrlimit(RLIMIT_NOFILE, &initial));
+    assert(callbackSlots == (hint(writer) | hint(closer)));
+    assert(owns(writer) && owns(closer) && !owns(ordinary[0]) && !owns(ordinary[1]));
+    assert(write(writer, "unused", 6) == -1 && errno == EBADF);
+    assert(!owns(writer + 64));
+    pid_t pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        assert(owns(writer) && !owns(closer));
+        beginTransition();
+        finishTransition();
+        assert(owns(writer) && owns(closer));
+        assert(write(ordinary[1], "guest", 5) == 5);
+        _exit(0);
+    }
+    close(ordinary[1]);
+    char data[32]{};
+    assert(read(ordinary[0], data, sizeof data) == 5 && !memcmp(data, "guest", 5));
+    assert(read(ordinary[0], data, sizeof data) == 0);
+    int status;
+    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    // Unrelated occupied slots must never be replaced or hidden.
+    assert(dup2(ordinary[0], writer) == writer && !protectCallbacks() && !owns(writer));
+    close(writer);
+    close(closer);
+    close(ordinary[0]);
+}
 
 int main()
 {
@@ -78,5 +134,6 @@ int main()
     close(pipefd[0]);
     int status;
     assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
+    checkCallbacks();
     puts("OHOS runtime fds: peer, stale slot, first open, stdio replacement and pipe inheritance OK");
 }

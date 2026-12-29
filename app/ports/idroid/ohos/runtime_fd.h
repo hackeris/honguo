@@ -55,8 +55,58 @@ inline bool connected(int fd)
 inline std::atomic<uint64_t> candidates{0};
 inline uint64_t hint(int fd) { return uint64_t{1} << (fd & 63); }
 
+// A native child may have inherited *no* socket but still have an
+// atfork callback writing through a cached number. Keep only the slots
+// touched by that callback during startup (see runtime_probe.h). O_PATH
+// reproduces EBADF on read/write without redirecting native diagnostics
+// into the guest. A guest dup2 to such a slot is currently unavailable:
+// supporting that case needs separate guest and host descriptor tables.
+inline constexpr int probeLimit = 64;
+inline uint64_t callbackSlots = 0;
+inline struct stat marker{};
+
+inline bool placeholder(int fd)
+{
+    const int saved = errno;
+    const int flags = fcntl(fd, F_GETFL);
+    struct stat now{};
+    const bool same = flags >= 0 && (flags & O_PATH) && !fstat(fd, &now) &&
+                      marker.st_dev == now.st_dev && marker.st_ino == now.st_ino;
+    errno = saved;
+    return same;
+}
+
+inline bool reserved(int fd)
+{
+    return fd >= 3 && fd < probeLimit && (callbackSlots & hint(fd)) && placeholder(fd);
+}
+
+// Run single-threaded. Some callbacks also close their slot on the
+// first fork. Never overwrite an fd already occupied in the child.
+inline int protectCallbacks()
+{
+    const int saved = errno;
+    int error = 0;
+    for (uint64_t set = callbackSlots; set; set &= set - 1) {
+        int fd = __builtin_ctzll(set);
+        if (fcntl(fd, F_GETFD) >= 0 || errno != EBADF) continue;
+        int tmp = open("/dev/null", O_PATH | O_CLOEXEC);
+        if (tmp < 0) { error = errno; break; }
+        if (fstat(tmp, &marker)) { error = errno; close(tmp); break; }
+        if (tmp == fd) continue;
+        const int copy = fcntl(tmp, F_DUPFD_CLOEXEC, fd);
+        if (copy < 0) error = errno;
+        else if (copy != fd) close(copy);
+        close(tmp);
+        if (error) break;
+    }
+    errno = saved;
+    return error;
+}
+
 inline bool remember(int fd)
 {
+    if (reserved(fd)) return true;
     if (!connected(fd)) return false;
     candidates.fetch_or(hint(fd), std::memory_order_relaxed);
     return true;
@@ -64,7 +114,8 @@ inline bool remember(int fd)
 
 inline bool owns(int fd)
 {
-    return fd >= 0 && (candidates.load(std::memory_order_relaxed) & hint(fd)) && connected(fd);
+    return reserved(fd) ||
+           (fd >= 0 && (candidates.load(std::memory_order_relaxed) & hint(fd)) && connected(fd));
 }
 
 inline void discover()
@@ -87,10 +138,10 @@ inline void discover()
 // of the host allocator for the transition only. O_PATH gives the
 // placeholders no read or write access. Existing guest fds are untouched.
 inline std::atomic<unsigned> temporary{0};
-inline struct stat marker{};
 
 inline void beginTransition()
 {
+    if (callbackSlots) (void)protectCallbacks();
     const int saved = errno;
     unsigned held = 0;
     for (int fd = 0; fd < 3; ++fd) {
@@ -119,11 +170,7 @@ inline void finishTransition()
     discover();
     for (int fd = 0; fd < 3; ++fd) {
         if (!(held & (1u << fd))) continue;
-        const int flags = fcntl(fd, F_GETFL);
-        struct stat now{};
-        if (flags >= 0 && (flags & O_PATH) && !fstat(fd, &now) &&
-            marker.st_dev == now.st_dev && marker.st_ino == now.st_ino)
-            close(fd);
+        if (placeholder(fd)) close(fd);
     }
     errno = saved;
 }
