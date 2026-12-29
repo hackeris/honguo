@@ -148,6 +148,39 @@ func TestHonguoDiagnostic(t *testing.T) {
 	}
 }
 
+func TestGuestLaunchProgram(t *testing.T) {
+	dir := t.TempDir()
+	root := filepath.Join(dir, "root")
+	base := filepath.Join(root, "Framework")
+	program := filepath.Join(base, "Versions/A/Resources/Server")
+	if err := os.MkdirAll(filepath.Dir(program), 0755); err != nil {
+		t.Fatal(err)
+	}
+	for _, path := range []string{program, filepath.Join(dir, "outside")} {
+		if err := os.WriteFile(path, []byte("fixture"), 0555); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for name, target := range map[string]string{
+		"Resources": "Versions/Current/Resources", "Versions/Current": "A",
+		"start": "/Framework/Resources/Server", "cycle": "cycle", "escape": "../../outside",
+	} {
+		if err := putLink(target, filepath.Join(base, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, name := range []string{"Resources/Server", "start", "Resources/../Resources/Server"} {
+		if !programExists(root, "/Framework/"+name) {
+			t.Fatalf("missing program through %s", name)
+		}
+	}
+	for _, name := range []string{"Resources", "Resources/Missing", "start/nested", "escape", "cycle"} {
+		if programExists(root, "/Framework/"+name) {
+			t.Fatalf("invalid program through %s", name)
+		}
+	}
+}
+
 func TestGuestLinks(t *testing.T) {
 	dir := t.TempDir()
 	p := filepath.Join(dir, "guest")

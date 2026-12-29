@@ -1,0 +1,46 @@
+diff --git a/tools/fwprep/macos.go b/tools/fwprep/macos.go
+index bd586fcf6a622c9f033cc583ed994c7f25533bb3..4c3c76dbb0681c4423b39ec6e6cb892a1e89d6ad 100644
+--- a/tools/fwprep/macos.go
++++ b/tools/fwprep/macos.go
+@@ -1591,6 +1591,13 @@ func ensureMacGuestJobs(root string) error {
+ 	return nil
+ }
+
++// An embedded installer can resolve program names through the guest's own
++// symbolic links when host filesystems cannot represent them.
++var macProgramExists = func(root, prog string) bool {
++	_, err := os.Stat(filepath.Join(root, strings.TrimPrefix(prog, "/")))
++	return err == nil
++}
++
+ // pruneMacLaunchd trims hardware- and cloud-only Apple daemons from the offline system
+ // image's launchd cache and LaunchDaemons/LaunchAgents directories so boot stays responsive.
+ func pruneMacLaunchd(root string) error {
+@@ -1636,11 +1643,9 @@ func pruneMacLaunchd(root string) error {
+ 				delete(lds, key)
+ 				continue
+ 			}
+-			if prog != "" {
+-				if _, err := os.Stat(filepath.Join(root, strings.TrimPrefix(prog, "/"))); err != nil {
+-					delete(lds, key)
+-					continue
+-				}
++			if prog != "" && !macProgramExists(root, prog) {
++				delete(lds, key)
++				continue
+ 			}
+ 			if label == "com.apple.WindowServer" {
+ 				env, _ := job["EnvironmentVariables"].(map[string]any)
+@@ -1811,10 +1816,8 @@ func pruneMacLaunchDir(root, relDir string, core map[string]bool, reabsorbDisabl
+ 		if macDisabledDaemons[label] || macDisabledAgents[label] {
+ 			continue
+ 		}
+-		if prog := macJobProgram(job); prog != "" {
+-			if _, err := os.Stat(filepath.Join(root, strings.TrimPrefix(prog, "/"))); err != nil {
+-				continue
+-			}
++		if prog := macJobProgram(job); prog != "" && !macProgramExists(root, prog) {
++			continue
+ 		}
+ 		dstPath := filepath.Join(dir, e.Name())
+ 		// Never suppress XProtect security scan definitions in the Library/Apple overlay.

@@ -4,6 +4,7 @@ package main
 import (
 	"errors"
 	"os"
+	"path/filepath"
 	"strings"
 	"syscall"
 
@@ -12,7 +13,7 @@ import (
 
 // NativeChildProcess cannot create symlinks in the application's private
 // storage. Store the target as an internal attribute on a zero-length file.
-// Only the Darwin resolver follows it, including absolute guest paths.
+// Absolute targets are always interpreted relative to the guest volume.
 const linkAttr = "user.idroid.symlink"
 const maxTarget = 4095
 
@@ -20,6 +21,65 @@ func installLinks() {
 	guestSymlink = putLink
 	guestReadlink = getLink
 	guestLinkStat = linkStat
+	macProgramExists = programExists
+}
+
+// The offline launchd pass has to traverse framework directory links too.
+// Keep ".." components until each preceding link has been followed. An
+// absolute target restarts at the guest root, never at the host's "/".
+func programExists(root, program string) bool {
+	if len(program) == 0 || len(program) > maxTarget {
+		return false
+	}
+	var names []string
+	links := 0
+	for program != "" {
+		var name string
+		name, program, _ = strings.Cut(program, "/")
+		switch name {
+		case "", ".":
+			continue
+		case "..":
+			if len(names) > 0 {
+				names = names[:len(names)-1]
+			}
+			continue
+		}
+		path := filepath.Join(root, filepath.Join(names...), name)
+		info, err := linkStat(path)
+		if err != nil {
+			return false
+		}
+		if info.Mode()&os.ModeSymlink != 0 {
+			links++
+			if links > 40 {
+				return false
+			}
+			target, err := getLink(path)
+			if err != nil {
+				return false
+			}
+			if filepath.IsAbs(target) {
+				names = nil
+			}
+			if program != "" {
+				target += "/" + program
+			}
+			if len(target) > maxTarget {
+				return false
+			}
+			program = target
+			continue
+		}
+		if program == "" {
+			return info.Mode().IsRegular()
+		}
+		if !info.IsDir() {
+			return false
+		}
+		names = append(names, name)
+	}
+	return false
 }
 
 func putLink(target, name string) error {
