@@ -44,3 +44,4 @@ ohos-application-link-flags.patch
 ohos-session-timing.patch
 ohos-exec-tables.patch
 ohos-gpu-control-header.patch
+ohos-gpu-region-position.patch
