@@ -1,0 +1,84 @@
+diff --git a/kernel/entry.S b/kernel/entry.S
+index e999f02213382cff7301732e54de9d825ca35b6b..70491a99137d75710e1d0c6db0f0eab83eebd137 100644
+--- a/kernel/entry.S
++++ b/kernel/entry.S
+@@ -39,7 +39,9 @@
+ idroid_enter_guest_regs:
+     mov x19, x0                         // preserve regs pointer across helper (noreturn)
+     bl  idroid_thread_host_for_enter    // x0 = ThreadHost* for this thread
++#ifndef __OHOS__
+     msr tpidr_el0, x0                   // guest TPIDR_EL0 = ThreadHost*
++#endif
+     mov x17, x19
+     ldr x16, [x17, #72]                 // pc
+     ldr x9, [x17, #64]                  // sp
+@@ -82,7 +84,9 @@ idroid_enter_guest_regs:
+ idroid_enter_guest_state:
+     mov x19, x0                         // preserve state pointer across helper (noreturn)
+     bl  idroid_thread_host_for_enter    // x0 = ThreadHost* for this thread
++#ifndef __OHOS__
+     msr tpidr_el0, x0                   // guest TPIDR_EL0 = ThreadHost*
++#endif
+     mov x17, x19
+     ldr w9, [x17, #264]                 // cpsr: its condition flags
+     and w9, w9, #0xf0000000
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index 43623a614e49c5b3c607703aeb0cef84a1da60c6..f5eb077d188358f3f89b97bafb8002c274bc2e9f 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -643,11 +643,18 @@ bool encode_b(uint64_t from, uint64_t to, uint32_t* out) {
+ }
+
+ bool is_safe_svc_next(uint32_t next) {
++#ifdef __OHOS__
++  // The HarmonyOS signal dispatcher uses host TLS before our SA_SIGINFO
++  // callback. Use the existing SIGSYS path while TPIDR_EL0 belongs to libc.
++  (void)next;
++  return false;
++#else
+   return next == 0xD65F03C0u ||                      // ret
+          next == 0xD65F0FFFu ||                      // retab
+          next == 0xD65F0BFFu ||                      // retaa
+          (next & 0xFF00001Fu) == 0x54000003u ||      // b.lo
+          (next & 0xFF00001Fu) == 0x54000002u;        // b.hs
++#endif
+ }
+
+ // Finds a free guest range of `len` bytes in the shared region within ARM64 `b` range
+@@ -791,7 +798,7 @@ using TSDSites = std::vector<std::pair<uint64_t, uint32_t>>;
+
+ // Builds the stubs for `sites` (PC and Rd, sorted), which load the ThreadHost field at `off`,
+ // and turns each Rd into the word that branches to its stub. False: none, `sites` as it was.
+-bool emit_host_reads(TSDSites& sites, uint32_t off) {
++[[maybe_unused]] bool emit_host_reads(TSDSites& sites, uint32_t off) {
+   // The first gap after a subcache can be over 120 MiB away. Check both
+   // branches before publishing any of this batch's sites.
+   const uint64_t len = vm::round_up(sites.size() * 12);
+@@ -947,10 +954,15 @@ void patch_tsd_branches(TSDSites& patches, vm::Range mapping) {
+ void patch_tsd_sites(TSDSites& patches, vm::Range mapping = {}) {
+   if (patches.empty()) return;
+   const uint64_t first = patches.front().first;
++#ifdef __OHOS__
++  // Same guest ABI as rewrite_thread_read in the main image.
++  for (auto& [_, word] : patches) word = kMovFromX18 | (word & 31u);
++#else
+   if (!emit_host_reads(patches, kOffTsd)) {
+     ILOG(kLoad, "no TSD stubs near %#llx", (unsigned long long)first);
+     return;
+   }
++#endif
+   const size_t count = patches.size();
+   patch_tsd_branches(patches, mapping);
+   ILOG(kLoad, "patched %zu TSD reads in shared cache at %#llx", count, (unsigned long long)first);
+@@ -1111,7 +1123,11 @@ void patch_cpu_reads(std::vector<TSDSites>& images) {
+   std::vector<std::pair<uint64_t, uint32_t>> word_patches;
+   size_t total = 0, zero = 0;
+   for (TSDSites& sites : images) {
++#ifdef __OHOS__
++    const bool stubs = false;  // Use the existing single-CPU fallback.
++#else
+     const bool stubs = emit_host_reads(sites, kOffCpuRegister);
++#endif
+     total += sites.size();
+     if (!stubs) zero += sites.size();
+     for (auto& [pc, word] : sites) word_patches.emplace_back(pc, stubs ? word : kMovFromXzr | word);

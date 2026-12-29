@@ -16,3 +16,4 @@ musl-event-only.patch
 ohos-thread-exit.patch
 fwprep-guest-links.patch
 ohos-guest-links.patch
+ohos-signal-tls.patch
