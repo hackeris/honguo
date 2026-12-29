@@ -155,6 +155,9 @@ func TestMacInputCallbacks(t *testing.T) {
 	if image.Type != macho.TypeExec || image.Cpu != macho.CpuArm64 || image.Section("__text") == nil {
 		t.Fatal("expected a Darwin arm64 executable")
 	}
+	if image.Section("__cfstring") != nil {
+		t.Fatal("input agent must construct strings through CoreFoundation on arm64")
+	}
 	code, err := image.Section("__text").Data()
 	if err != nil {
 		t.Fatal(err)

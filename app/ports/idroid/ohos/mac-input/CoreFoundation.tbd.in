@@ -14,5 +14,5 @@ exports:
                _CFNumberGetValue, _CFRelease, _CFRetain, _CFRunLoopAddSource,
                _CFRunLoopAddTimer, _CFRunLoopGetMain, _CFRunLoopRun, _CFRunLoopTimerCreate,
                _CFRunLoopTimerInvalidate, _CFStringCreateWithBytes,
-               ___CFConstantStringClassReference, _kCFRunLoopDefaultMode ]
+               _kCFRunLoopDefaultMode ]
 ...

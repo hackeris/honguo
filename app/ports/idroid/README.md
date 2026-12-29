@@ -108,6 +108,8 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 触发了 SIGILL。保留 `guest.lock` 的完整校验，随后用鸿蒙 SDK 的 Clang 和 LLD
 从对应的 `guest/panel/mac-input.c` 重建这一项。补丁 `ohos-mac-input.patch`
 只接入 ABI 声明和回调注册，菜单、剪贴板与输入源管理继续由上游实现。
+当前 SDK 的普通 arm64 `__cfstring` 对象缺少 arm64e 的类指针修正。三个
+字符串常量改由来宾 CoreFoundation 创建，保留到该服务进程退出。
 `ohos/mac-input/` 仅声明此程序需要的 Darwin LP64 类型和各框架的导入符号。
 合并时检查每个新增的框架回调、socket 常量、结构体布局和链接库。
 按 [Clang 对 arm64e 的说明](https://clang.llvm.org/docs/PointerAuthentication.html#the-arm64e-abi)

@@ -68,7 +68,6 @@ typedef void (*CFRunLoopTimerCallBack)(CFRunLoopTimerRef, void *);
 typedef void (*Notify)(CFNotificationCenterRef, void *, CFStringRef, const void *, CFDictionaryRef);
 typedef struct { CFIndex location, length; } CFRange;
 #define CFRangeMake(pos, size) ((CFRange){(pos), (size)})
-#define CFSTR(s) ((CFStringRef)__builtin___CFStringMakeConstantString(s))
 enum {
     kCFFileDescriptorReadCallBack = 1, CFNotificationSuspensionBehaviorDeliverImmediately = 4,
     kCFStringEncodingUTF8 = 0x08000100, kCFNumberIntType = 9
@@ -83,6 +82,15 @@ CFIndex CFArrayGetCount(CFArrayRef);
 const void *CFArrayGetValueAtIndex(CFArrayRef, CFIndex);
 const void *CFDictionaryGetValue(CFDictionaryRef, const void *);
 CFStringRef CFStringCreateWithBytes(void *, const uint8_t *, CFIndex, unsigned, uint8_t);
+// Clang's arm64 __cfstring has no arm64e class-pointer fixup. Ask the
+// guest framework to construct its own objects, keeping one reference per
+// literal for the agent lifetime. All three sites run on the main run loop.
+#define CFSTR(s) ({                                                               \
+    static CFStringRef literal;                                                   \
+    if (!literal) literal = CFStringCreateWithBytes(NULL, (const uint8_t *)(s),    \
+        sizeof(s) - 1, kCFStringEncodingUTF8, false);                              \
+    literal;                                                                      \
+})
 CFDataRef CFDataCreate(void *, const uint8_t *, CFIndex);
 CFIndex CFDataGetLength(CFDataRef);
 void CFDataGetBytes(CFDataRef, CFRange, uint8_t *);
