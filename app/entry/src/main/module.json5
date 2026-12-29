@@ -10,9 +10,9 @@
     "abilities": [{
       "name": "EntryAbility",
       "srcEntry": "./ets/entryability/EntryAbility.ets",
-      "icon": "$media:app_icon",
+      "icon": "$media:fruit_computer",
       "label": "$string:app_name",
-      "startWindowIcon": "$media:app_icon",
+      "startWindowIcon": "$media:fruit_computer",
       "startWindowBackground": "$color:start_window_background",
       "exported": true,
       "skills": [{

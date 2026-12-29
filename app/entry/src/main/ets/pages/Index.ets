@@ -73,7 +73,7 @@ struct Index {
       if (id < 0) this.error = failureText(id);
       else this.refresh();
     } catch {
-      this.error = '无法打开恢复镜像。请确认文件已下载到本机，并允许 Honguo 读取。';
+      this.error = '无法打开恢复镜像。请确认文件已下载到本机，并允许应用读取。';
     } finally {
       this.picking = false;
     }
@@ -116,8 +116,8 @@ struct Index {
   @Builder
   private Header() {
     Row({ space: 10 }) {
-      Image($r('app.media.app_icon')).width(36).height(36).borderRadius(10)
-      Text('Honguo').fontSize(22).fontWeight(FontWeight.Bold).fontColor(INK)
+      Image($r('app.media.fruit_computer')).width(36).height(36).borderRadius(10)
+      Text($r('app.string.app_name')).fontSize(22).fontWeight(FontWeight.Bold).fontColor(INK)
       Blank()
       if (DEBUG_CONTROL_ENABLED) {
         Button(this.diagnostics ? '返回系统' : '开发样例')
@@ -146,7 +146,7 @@ struct Index {
             .width('100%').color(PINE).backgroundColor('#DFEAE5')
         }
         Text(this.progressDetail()).id('install-progress').fontSize(14).fontColor(SECONDARY)
-        Text('安装期间请保持 Honguo 在前台。取消后再次安装将从头开始。')
+        Text('安装期间请保持应用在前台。取消后再次安装将从头开始。')
           .fontSize(14).fontColor(SECONDARY).lineHeight(22)
       }
     }
@@ -192,7 +192,7 @@ struct Index {
           this.CurrentTask()
         } else if (!this.ready) {
           Text('从本机安装系统').fontColor(INK).fontSize(20).fontWeight(FontWeight.Medium)
-          Text('选择完整的 IPSW 恢复镜像。Honguo 会在本机校验并安装系统，原文件保持不变。')
+          Text('选择完整的 IPSW 恢复镜像。系统将在本机校验并安装，原文件保持不变。')
             .fontColor(SECONDARY).fontSize(16).lineHeight(25)
           Text('镜像约 23.84 GiB，安装另需至少 35 GiB 可用空间。')
             .fontColor(SECONDARY).fontSize(14).lineHeight(22)
