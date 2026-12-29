@@ -11,11 +11,16 @@ inline constexpr char kInstaller[] = "libhonguo_installer.so:RunHonguoInstaller"
 enum class Mode : int32_t { Fixture = 1, Echo, Desktop, Install, Shell, Graphics };
 inline bool isGuestMode(Mode mode)
 {
+    return mode == Mode::Fixture || mode == Mode::Echo || mode == Mode::Desktop || mode == Mode::Shell;
+}
+inline bool isSessionMode(Mode mode)
+{
 #ifdef HONGUO_TEST_ROOT
     if (mode == Mode::Graphics) return true;
 #endif
-    return mode == Mode::Fixture || mode == Mode::Echo || mode == Mode::Desktop || mode == Mode::Shell;
+    return isGuestMode(mode);
 }
+int startGraphics(int fd); // takes ownership
 enum class Stage : int32_t { Preparing, Running, Stopping, Exited, Failed };
 
 struct Request {
@@ -35,7 +40,8 @@ struct Report {
     uint64_t files = 0;
     char phase[24]{};
     char output[128]{};
-    char diagnostic[512]{};
+    // Preserve the syscall immediately preceding a full guest register dump.
+    char diagnostic[2560]{};
 };
 
 // A fresh process is required for each entry into the kernel.

@@ -24,7 +24,6 @@
 
 #ifdef HONGUO_TEST_ROOT
 #include "ohos/fetch_stats.h"
-int honguo_graphics_probe(honguo::Report &report);
 #endif
 
 namespace honguo {
@@ -187,13 +186,6 @@ void publish(int fd, const Report &report)
 int run(int fd, const Request &request, const char *dir, Entry entry, Report &report)
 {
 #ifdef HONGUO_TEST_ROOT
-    // A GPU driver needs its platform IPC context. Probe before fork and
-    // never hand a live graphics context to the guest session.
-    if (request.mode == Mode::Graphics) {
-        report.pid = getpid();
-        report.exitCode = honguo_graphics_probe(report);
-        return report.exitCode ? EIO : 0;
-    }
     FaultStats faults;
 #endif
     Scratch scratch;
