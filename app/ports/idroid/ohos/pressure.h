@@ -1,13 +1,55 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
 
+#include <atomic>
 #include <cerrno>
 #include <cstdint>
 #include <cstring>
 #include <fcntl.h>
+#include <new>
+#include <sys/mman.h>
 #include <unistd.h>
 
 namespace honguo::pressure {
+
+// Account for reservations as well as live tasks. The caller holds the
+// shared process table lock from admission until the slot is marked used.
+struct Budget {
+    unsigned capacity;
+    std::atomic<unsigned> peak{}, denied{};
+};
+inline Budget *budget = nullptr;
+
+struct SessionBudget {
+    explicit SessionBudget(unsigned capacity)
+    {
+        if (!capacity) return;
+        void *p = mmap(nullptr, sizeof(Budget), PROT_READ | PROT_WRITE,
+                       MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        if (p != MAP_FAILED) budget = new (p) Budget{capacity};
+    }
+    SessionBudget(const SessionBudget &) = delete;
+    SessionBudget &operator=(const SessionBudget &) = delete;
+    ~SessionBudget()
+    {
+        if (budget) munmap(budget, sizeof(Budget));
+        budget = nullptr;
+    }
+};
+
+template<class Tasks> bool canSpawn(const Tasks &tasks)
+{
+    if (!budget) return true;
+    unsigned live = 0;
+    for (const auto &task : tasks)
+        if (task.used && !task.exited) ++live;
+    if (live >= budget->capacity) {
+        budget->denied.fetch_add(1);
+        return false;
+    }
+    if (budget->peak.load() <= live) budget->peak.store(live + 1);
+    return true;
+}
 
 // The tablet can fail order-zero allocations during fork while reporting
 // several GiB of MemAvailable. Track the immediately free pool separately.
@@ -32,10 +74,13 @@ struct Memory {
 
 struct Monitor {
     unsigned consecutive{};
+    uint64_t initialTables{};
 
     bool stop(const Memory &mem)
     {
         if (mem.low()) return true;
+        if (!initialTables) initialTables = mem.tables;
+        if (mem.tables > initialTables + 96 * 1024 || mem.tables >= 256 * 1024) return true;
         // Only treat the upper band as pressure when available memory
         // is also falling short, or page tables take a large fraction.
         if (mem.free < mem.reserve() &&

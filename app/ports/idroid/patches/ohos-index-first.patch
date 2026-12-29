@@ -1,0 +1,83 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index e5cb1b02fcfce4386bff1ab58e2806a76235bdcb..b9e6c742c696fd2edea89970e3fb91d8818151e8 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -970,10 +970,11 @@ void patch_tsd_sites(TSDSites& patches, vm::Range mapping = {}) {
+   ILOG(kLoad, "patched %zu TSD reads in shared cache at %#llx", count, (unsigned long long)first);
+ }
+
+-void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
++void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy, std::vector<TSDSites>& indexed) {
+   for (int i = 0; i < g_nexec_maps; ++i) {
+     TSDSites sites;
+-    if (read_tsd_index(dir, i, sites)) {
++    if (!indexed.empty()) sites.swap(indexed[i]);
++    if (!indexed.empty() || read_tsd_index(dir, i, sites)) {
+       // Share a stub allocation across the images of each executable mapping.
+ #ifdef __OHOS__
+       if (identity::mac()) {
+@@ -982,6 +983,10 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
+         sites.erase(std::remove_if(sites.begin(), sites.end(), [](const auto& site) {
+           return honguo::cache_text::deferThreadRead(site.first, site.second);
+         }), sites.end());
++        for (const auto& [pc, reg] : sites) {
++          if (*reinterpret_cast<const uint32_t*>(pc) != (0xD53BD060u | reg))
++            fatal("changed TSD read in shared cache");
++        }
+         patch_tsd_sites(sites);
+         const auto r = g_exec_maps[i];
+         honguo::cache_text::release_reads(r.lo, r.hi - r.lo);
+@@ -1010,7 +1015,8 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
+ // Redirects `svc #0x80` in libsystem_kernel.dylib and in-cache dyld to userspace trampolines,
+ // bypassing seccomp/SIGSYS on >99% of guest traps. On the same pass it finds what is patched
+ // after it: the code to search for TSD reads, and the reads of TPIDR_EL0, by image.
+-void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text, std::vector<TSDSites>& cpu_reads) {
++void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text, std::vector<TSDSites>& cpu_reads,
++                                 [[maybe_unused]] bool indexed) {
+   const uint64_t base = g_cache.base;
+   if (!base) return;
+   uint32_t images[2];  // imagesOffset, imagesCount
+@@ -1030,7 +1036,7 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text, std::vector<T
+                    strcmp(name, "/System/Library/Frameworks/IOKit.framework/IOKit") == 0);
+     const bool is_pthread = strcmp(name, "/usr/lib/system/libsystem_pthread.dylib") == 0;
+ #ifdef __OHOS__
+-    const bool do_tsd = identity::mac() ? strcmp(name, kCoreCrypto) != 0 : is_tsd_library(name);
++    const bool do_tsd = identity::mac() ? !indexed && strcmp(name, kCoreCrypto) != 0 : is_tsd_library(name);
+ #else
+     const bool do_tsd = is_tsd_library(name);
+ #endif
+@@ -1348,7 +1354,24 @@ void map_shared_cache(const char* guest_dir) {
+   if (identity::phone()) set_counter_rate();
+   std::vector<vm::Range> tsd_text;
+   std::vector<TSDSites> cpu_reads;
+-  patch_shared_cache_fast_svc(tsd_text, cpu_reads);
++  std::vector<TSDSites> indexed;
++#ifdef __OHOS__
++  if (identity::mac()) {
++    // A complete, validated index makes the legacy walk of every image
++    // redundant. Touching those scattered headers on OHOS leaves several
++    // MiB of page tables per process even after MADV_DONTNEED.
++    g_corecrypto = image_text(kCoreCrypto);
++    indexed.resize(g_nexec_maps);
++    for (int i = 0; i < g_nexec_maps; ++i) {
++      if (!read_tsd_index(dirfd(d), i, indexed[i])) {
++        indexed.clear();
++        break;
++      }
++    }
++    ILOG(kLoad, "validated %zu of %d TSD indexes before header scan", indexed.size(), g_nexec_maps);
++  }
++#endif
++  patch_shared_cache_fast_svc(tsd_text, cpu_reads, !indexed.empty());
+ #ifdef __OHOS__
+   honguo::traceFootprint("headers");
+ #endif
+@@ -1390,7 +1413,7 @@ void map_shared_cache(const char* guest_dir) {
+     ILOG(kLoad, "using alternate macOS allocator layout below %#llx", (unsigned long long)vm::guest_hi());
+   }
+ #endif
+-  patch_tsd_reads(dirfd(d), tsd_text);
++  patch_tsd_reads(dirfd(d), tsd_text, indexed);
+ #ifdef __OHOS__
+   honguo::cache_text::finishThreadReads();
+   honguo::traceFootprint("indexed");

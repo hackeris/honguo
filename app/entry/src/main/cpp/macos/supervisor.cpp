@@ -239,17 +239,20 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
         snprintf(report.phase, sizeof report.phase, "memory-sample");
         return error;
     }
-    const bool stop = monitor.stop(mem);
-    if (stop) snprintf(report.phase, sizeof report.phase, "memory-guard");
+    const auto *tasks = pressure::budget;
+    const bool full = tasks && tasks->denied.load();
+    const bool stop = full || monitor.stop(mem);
+    if (stop) snprintf(report.phase, sizeof report.phase, "%s", full ? "memory-fork-limit" : "memory-guard");
 #ifdef HONGUO_TEST_ROOT
     if (log && (trace || stop)) {
         char line[320];
         const int n = snprintf(line, sizeof line, "host-memory KiB free=%llu available=%llu anon=%llu "
-            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d\n",
+            "shmem=%llu tables=%llu kernel=%llu gpu=%llu cma=%llu stopped=%d peak=%u denied=%u\n",
             static_cast<unsigned long long>(mem.free), static_cast<unsigned long long>(mem.available),
             static_cast<unsigned long long>(mem.anon), static_cast<unsigned long long>(mem.shmem),
             static_cast<unsigned long long>(mem.tables), static_cast<unsigned long long>(mem.kernel),
-            static_cast<unsigned long long>(mem.gpu), static_cast<unsigned long long>(mem.cma), stop);
+            static_cast<unsigned long long>(mem.gpu), static_cast<unsigned long long>(mem.cma), stop,
+            tasks ? tasks->peak.load() : 0, tasks ? tasks->denied.load() : 0);
         if (n > 0 && size_t(n) < sizeof line) log->diagnostics.record(line, n);
         if (const auto *h = cache_text::history) {
             const int size = snprintf(line, sizeof line, "host-text forks=%u copies=%u repeats=%u warmed=%u\n",
@@ -279,7 +282,9 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     if (int error = output.openPipe()) return error;
     if (int error = log.openPipe()) return error;
     pressure::Monitor monitor;
+    pressure::SessionBudget budget(request.mode == Mode::Desktop ? 12 : 0);
     if (request.mode == Mode::Desktop) {
+        if (!pressure::budget) return ENOMEM;
         if (int error = desktopMemory(monitor, report, nullptr, false)) return error;
     }
     cache_text::Session textCache(request.mode == Mode::Desktop);

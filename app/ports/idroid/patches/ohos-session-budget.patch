@@ -1,0 +1,34 @@
+diff --git a/kernel/proc.cpp b/kernel/proc.cpp
+index 296c3356f71d28c9c3d6eacb82075433c0da895c..9d99e26569178986f0fe182f3d937b0c9fc86301 100644
+--- a/kernel/proc.cpp
++++ b/kernel/proc.cpp
+@@ -1,6 +1,9 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+
+ #include "proc.h"
++#ifdef __OHOS__
++#include "ohos/pressure.h"
++#endif
+
+ #include "battery.h"
+ #include "bluetooth.h"
+@@ -3845,6 +3848,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
+       if (spawn_parent_cred.euid != 0) return trap::Sys::fail(d::EPERM_);
+     }
+     pslot = -1;
++#ifdef __OHOS__
++    if (!honguo::pressure::canSpawn(g->procs)) return trap::Sys::fail(d::EAGAIN_);
++#endif
+     for (int k = 0; k < kMaxProcs; ++k)
+       if (!g->procs[k].used && !g->procs[k].cleanup_pending) { pslot = k; break; }
+     if (pslot < 0) return trap::Sys::fail(d::EAGAIN_);
+@@ -4188,6 +4194,9 @@ trap::Sys fork() {
+   Wakes fork_wakes;
+   {
+     shm::Hold h(g->lock);
++#ifdef __OHOS__
++    if (!honguo::pressure::canSpawn(g->procs)) return trap::Sys::fail(d::EAGAIN_);
++#endif
+     for (int k = 0; k < kMaxProcs; ++k)
+       if (!g->procs[k].used && !g->procs[k].cleanup_pending) { pslot = k; break; }
+     if (pslot < 0) return trap::Sys::fail(d::EAGAIN_);

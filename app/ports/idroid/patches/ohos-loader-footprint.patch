@@ -1,0 +1,89 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index 16c509ce78bd86a7bfe89f2fa7cc58937710dcff..e5cb1b02fcfce4386bff1ab58e2806a76235bdcb 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -8,6 +8,7 @@
+ #include "ohos/cache_rebase.h"
+ #include "ohos/cache_text.h"
+ #include "ohos/cache_image.h"
++#include "ohos/footprint.h"
+ #include "mac_allocator.h"
+ #include "fileport.h"
+ #endif
+@@ -1285,6 +1286,7 @@ void map_shared_cache(const char* guest_dir) {
+ #ifdef __OHOS__
+   honguo::cache_text::reset();
+   honguo::cache_image::reset();
++  honguo::traceFootprint("entry");
+ #endif
+   g_nknown = 0;
+   g_cache = SharedCache{};
+@@ -1313,6 +1315,7 @@ void map_shared_cache(const char* guest_dir) {
+     map_cache_file(p, false);
+   }
+ #ifdef __OHOS__
++  honguo::traceFootprint("relocate");
+   if (honguo::cache_image::enabled && !g_cache_overflow) {
+     if (int error = honguo::cache_image::prepare(g_wr_maps, g_nwr_maps, fileport::kPrivate)) {
+       ILOG(kLoad, "using per-process cache relocations: %s", strerror(error));
+@@ -1323,6 +1326,7 @@ void map_shared_cache(const char* guest_dir) {
+           fatal("cache template mapping: %s", strerror(errno));
+       }
+       ILOG(kLoad, "sharing %d private Mac cache data mappings", g_nwr_maps);
++      honguo::traceFootprint("template");
+     }
+   }
+ #endif
+@@ -1345,6 +1349,9 @@ void map_shared_cache(const char* guest_dir) {
+   std::vector<vm::Range> tsd_text;
+   std::vector<TSDSites> cpu_reads;
+   patch_shared_cache_fast_svc(tsd_text, cpu_reads);
++#ifdef __OHOS__
++  honguo::traceFootprint("headers");
++#endif
+   make_dynamic_region(guest_dir);
+   {
+     char soft_stamp[path::kMax];
+@@ -1386,6 +1393,7 @@ void map_shared_cache(const char* guest_dir) {
+   patch_tsd_reads(dirfd(d), tsd_text);
+ #ifdef __OHOS__
+   honguo::cache_text::finishThreadReads();
++  honguo::traceFootprint("indexed");
+   ILOG(kLoad, "deferred %zu indexed TSD reads", honguo::cache_text::readCount);
+ #endif
+   closedir(d);
+@@ -1413,6 +1421,9 @@ void map_shared_cache(const char* guest_dir) {
+       vm::set_ro_cache_ranges(g_ro_ranges, g_nro_ranges);
+       g_cache_ready = true;
+       build_cache_index();
++#ifdef __OHOS__
++      honguo::traceFootprint("ready");
++#endif
+     }
+   }
+   ILOG(kLoad, "shared cache base %#llx size %#llx dyld %#llx entry %#llx (ro %d ranges, wr %d maps/%d files)",
+diff --git a/kernel/main.cpp b/kernel/main.cpp
+index 3bc950d75ccd2265f7655cce365c2adc15256500..0ee6724f061652d2a987383158f5720e34c19475 100644
+--- a/kernel/main.cpp
++++ b/kernel/main.cpp
+@@ -18,6 +18,7 @@
+ #include "aks.h"
+ #ifdef __OHOS__
+ #include "ohos/cache_image.h"
++#include "ohos/footprint.h"
+ #endif
+ #include "amfi.h"
+ #include "avc.h"
+@@ -414,8 +415,12 @@ int main(int argc, char** argv) {
+   if (gpu_host ? !gpu::use_host(gpu_host) : gpu_record && !gpu::use_record(gpu_record)) exit(2);
+   // A boot: CoreVideo's rows at the alignment IOSurface's are, before cfprefsd starts.
+   if (first_pid == 1) gpu::write_corevideo_alignment();
++#ifdef __OHOS__
++  honguo::traceFootprint("host");
++#endif
+   vm::reserve_all();
+ #ifdef __OHOS__
++  honguo::traceFootprint("reserve");
+   honguo::cache_image::enabled = identity::mac() && !scratch;
+ #endif
+   if (wait_battery || wait_wifi) {

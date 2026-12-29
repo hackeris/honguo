@@ -22,7 +22,7 @@ int main()
     Monitor monitor;
     m.free = 748600;
     for (int i = 0; i < 10; ++i) assert(!monitor.stop(m));
-    m.tables = 360000;
+    m.available = 4320000;
     assert(!monitor.stop(m) && !monitor.stop(m));
     m.free = 900000;
     assert(!monitor.stop(m));
@@ -31,6 +31,21 @@ int main()
     m.free = 520000;
     assert(Monitor{}.stop(m));
     m.free = 1106540;
+    m.tables = 250000;
+    assert(monitor.stop(m));
+    m.tables = 360000;
+    assert(Monitor{}.stop(m));
+    struct Task { bool used, exited; };
+    Task tasks[] = {{true, false}, {false, false}, {true, true}};
+    {
+        SessionBudget session(2);
+        assert(budget && canSpawn(tasks) && budget->peak == 2);
+        tasks[1].used = true;
+        assert(!canSpawn(tasks) && budget->denied == 1);
+        tasks[0].exited = true;
+        assert(canSpawn(tasks));
+    }
+    assert(!budget && canSpawn(tasks));
     m.available = 1400000;
     assert(m.low());
     m.total = 32 * 1024 * 1024;
