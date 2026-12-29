@@ -32,3 +32,4 @@ ohos-index-first.patch
 ohos-cache-index-window.patch
 ohos-cache-source-release.patch
 ohos-service-budget-log.patch
+ohos-launchd-pacing.patch

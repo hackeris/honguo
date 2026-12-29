@@ -61,6 +61,17 @@ int main()
         assert(canSpawn(tasks));
     }
     assert(!budget && canSpawn(tasks));
+    Budget burst{42};
+    assert(delayMicros(burst, 0) == 0);
+    burst.peak = 12;
+    assert(delayMicros(burst, 100) == 0);
+    assert(delayMicros(burst, 100) == 95000);
+    assert(delayMicros(burst, 100) == 190000);
+    burst.peak = 31;
+    assert(delayMicros(burst, 1000000) == 0);
+    assert(delayMicros(burst, 1020000) == 160000);
+    burst.hold = true;
+    assert(delayMicros(burst, 1020000) == 0);
     char proxy[] = "/usr/libexec/xpcproxy", service[] = "com.apple.WindowServer", privateArg[] = "file name";
     char *args[] = {proxy, service, nullptr};
     assert(!strcmp(systemLabel(proxy, args), service));

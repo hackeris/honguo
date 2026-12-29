@@ -8,6 +8,7 @@
 #include <fcntl.h>
 #include <new>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 namespace honguo::pressure {
@@ -18,8 +19,35 @@ struct Budget {
     unsigned capacity;
     std::atomic<unsigned> peak{}, denied{};
     std::atomic<bool> hold{};
+    std::atomic<uint64_t> nextMicros{};
 };
 inline Budget *budget = nullptr;
+
+// Bound the concurrency of launchd's initial burst. A single service
+// after an idle period incurs no delay. This is only a pacing hint,
+// independent of admission and the supervisor's memory limits.
+inline unsigned delayMicros(Budget &tasks, uint64_t now)
+{
+    if (tasks.hold.load()) return 0;
+    const unsigned peak = tasks.peak.load();
+    if (peak < 10) return 0;
+    const unsigned interval = peak < 28 ? 95000 : 180000;
+    uint64_t next = tasks.nextMicros.load();
+    for (;;) {
+        const auto delay = next > now ? next - now : 0;
+        if (delay >= 2 * interval) return 2 * interval;
+        if (tasks.nextMicros.compare_exchange_weak(next, now + delay + interval)) return delay;
+    }
+}
+
+inline void pace()
+{
+    if (!budget) return;
+    timespec ts{};
+    if (clock_gettime(CLOCK_MONOTONIC, &ts)) return;
+    const unsigned us = delayMicros(*budget, uint64_t(ts.tv_sec) * 1000000 + ts.tv_nsec / 1000);
+    if (us) usleep(us);
+}
 
 // Log a fixed system service identifier only, never arbitrary arguments,
 // document names, or user application identifiers.
