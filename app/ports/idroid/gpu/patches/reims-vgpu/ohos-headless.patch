@@ -1,0 +1,414 @@
+diff --git a/crates/reims-vgpu-vulkan/src/os/linux.rs b/crates/reims-vgpu-vulkan/src/os/linux.rs
+index 23f024a1ad884cf223aaf08e1661a3140aff0097..d6d33dba82a6dcb44d816989a9d849eaf81a5cbd 100644
+--- a/crates/reims-vgpu-vulkan/src/os/linux.rs
++++ b/crates/reims-vgpu-vulkan/src/os/linux.rs
+@@ -13,6 +13,7 @@ mod code;
+ mod device_lend;
+ mod dma_buf;
+ #[cfg(not(target_os = "android"))]
++#[cfg(not(target_env = "ohos"))]
+ mod heap_trim;
+ mod hints;
+ mod import;
+@@ -78,6 +79,9 @@ pub(crate) const SHORT_WAITS: bool = true;
+ /// (`heap_trim.rs`), and what it ran of the libraries' code stays in memory (`code.rs`).
+ #[cfg(not(target_os = "android"))]
+ pub fn make_ended(took: Duration) {
++    #[cfg(target_env = "ohos")]
++    let _ = took; // HarmonyOS musl has no glibc arena trimming API.
++    #[cfg(not(target_env = "ohos"))]
+     heap_trim::make_ended(took);
+     code::compile_ended();
+ }
+diff --git a/crates/reims-vgpu-window/Cargo.toml b/crates/reims-vgpu-window/Cargo.toml
+index e51927207b9fc8161bf4d62ab053380673dd4e69..01a38ace492129509b7a68d7e9ff9e384ba5273e 100644
+--- a/crates/reims-vgpu-window/Cargo.toml
++++ b/crates/reims-vgpu-window/Cargo.toml
+@@ -18,10 +18,10 @@ ash.workspace = true
+ reims-vgpu-vulkan.workspace = true
+
+ # The window on Linux and Windows (`sdl`): SDL3 for the window, its input and its Vulkan surface.
+-[target.'cfg(any(target_os = "linux", target_os = "windows"))'.dependencies]
++[target.'cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))'.dependencies]
+ sdl3-sys.workspace = true
+
+-[target.'cfg(target_os = "linux")'.dependencies]
++[target.'cfg(all(target_os = "linux", not(target_env = "ohos")))'.dependencies]
+ # libwayland-client's calls, looked up in the library SDL opened (`native/linux/feedback.rs`).
+ libc.workspace = true
+
+diff --git a/crates/reims-vgpu-window/build.rs b/crates/reims-vgpu-window/build.rs
+index 95b464c149b79fa19adf58529b107b9d47cb1851..4218e14c313f8cfdc2589b6f6ff60ce0fa9262b5 100644
+--- a/crates/reims-vgpu-window/build.rs
++++ b/crates/reims-vgpu-window/build.rs
+@@ -13,6 +13,9 @@ use std::path::{Path, PathBuf};
+ fn main() -> Result<(), String> {
+     println!("cargo:rerun-if-changed=build.rs");
+     println!("cargo:rerun-if-changed=build/sdl_config.rs");
++    if std::env::var("CARGO_CFG_TARGET_ENV").as_deref() == Ok("ohos") {
++        return Ok(());
++    }
+     match std::env::var("CARGO_CFG_TARGET_OS").as_deref() {
+         Ok("linux") => sdl_has_what_the_window_needs(),
+         _ => Ok(()),
+diff --git a/crates/reims-vgpu-window/src/env.rs b/crates/reims-vgpu-window/src/env.rs
+index 3147f26362e9b32eba826792bb2554c437302f3d..40cebb719cbb347439ce951884b4510b39beb50b 100644
+--- a/crates/reims-vgpu-window/src/env.rs
++++ b/crates/reims-vgpu-window/src/env.rs
+@@ -177,7 +177,7 @@ pub fn settings() -> &'static Settings {
+         let drag_out = var(DRAG_OUT_DIR_VAR).filter(|value| !value.is_empty());
+         let drag_out_dir = drag_out_dir(
+             drag_out.as_deref(),
+-            cfg!(any(target_os = "windows", target_os = "linux")),
++            cfg!(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos")))),
+         );
+         if drag_out.is_some() && drag_out_dir.is_none() {
+             log::warn!(
+diff --git a/crates/reims-vgpu-window/src/handle.rs b/crates/reims-vgpu-window/src/handle.rs
+index e153b2969465447c679877e7cdbdb7a9d5ee8cf3..16b24faf7eb9fb687aad23701c644a99aeac5aca 100644
+--- a/crates/reims-vgpu-window/src/handle.rs
++++ b/crates/reims-vgpu-window/src/handle.rs
+@@ -804,7 +804,7 @@ impl Window {
+     }
+
+     /// Gives the window `sink`, with no opening of its own.
+-    #[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
++    #[cfg(all(test, any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows")))]
+     pub(crate) fn give_sink(&self, sink: Arc<dyn FrameSink>) {
+         *self.sink.lock() = Some(sink);
+     }
+diff --git a/crates/reims-vgpu-window/src/icon.rs b/crates/reims-vgpu-window/src/icon.rs
+index b946b13520a44c187ac0d1d3bf873d532ab36a7a..900ab004b50d3f0a237d29a29fa54dbe2c18b8ef 100644
+--- a/crates/reims-vgpu-window/src/icon.rs
++++ b/crates/reims-vgpu-window/src/icon.rs
+@@ -22,7 +22,7 @@
+ #[cfg(target_os = "macos")]
+ pub(crate) const PNG: &[u8] = include_bytes!("../icon/reims-vgpu-macos-512.png");
+ /// The icon's PNG on this OS (the module doc).
+-#[cfg(any(target_os = "linux", target_os = "windows"))]
++#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+ pub(crate) const PNG: &[u8] = include_bytes!("../icon/reims-vgpu-256.png");
+
+ /// The icon's width and height in pixels on this OS (the module doc).
+@@ -46,7 +46,7 @@ pub(crate) fn image() -> Option<objc2::rc::Retained<objc2_app_kit::NSImage>> {
+
+ /// The icon, decoded by SDL, as a surface the caller destroys; `None` where SDL cannot decode it,
+ /// SDL's error saying why.
+-#[cfg(any(target_os = "linux", target_os = "windows"))]
++#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+ pub(crate) fn surface() -> Option<std::ptr::NonNull<sdl3_sys::everything::SDL_Surface>> {
+     use sdl3_sys::everything::{SDL_IOFromConstMem, SDL_LoadPNG_IO};
+
+@@ -140,7 +140,7 @@ mod tests {
+     }
+
+     /// The decoded icon's size, and the alpha of its top-left pixel and of its centre's.
+-    #[cfg(any(target_os = "linux", target_os = "windows"))]
++    #[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+     fn decoded() -> ((usize, usize), u8, u8) {
+         use sdl3_sys::everything::{
+             SDL_ConvertSurface, SDL_DestroySurface, SDL_PIXELFORMAT_RGBA32,
+diff --git a/crates/reims-vgpu-window/src/input.rs b/crates/reims-vgpu-window/src/input.rs
+index 69a063a47ec719f701272843ff5c3853b1baabb6..b6a4c96c9657bef928d17e2eec64ff9e7f8ab778 100644
+--- a/crates/reims-vgpu-window/src/input.rs
++++ b/crates/reims-vgpu-window/src/input.rs
+@@ -169,7 +169,7 @@ impl Guest {
+
+     /// Whether a drag with the left button alone is under way over this window's display: not one
+     /// gone past the image's edge, nor in a game.
+-    #[cfg(any(target_os = "windows", target_os = "linux", test))]
++    #[cfg(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos")), test))]
+     pub(crate) fn drags(&self) -> bool {
+         self.buttons == crate::config::BUTTON_LEFT && !self.is_locked()
+     }
+@@ -177,7 +177,7 @@ impl Guest {
+     /// Whether the guest's pointer is at an edge of `image`, showing `mode`, that no other display
+     /// of the guest's meets: within one of the window's points of it, where a pointer past the
+     /// image is held too.
+-    #[cfg(any(target_os = "windows", target_os = "linux", test))]
++    #[cfg(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos")), test))]
+     pub(crate) fn at_outer_edge(&self, image: Rect, mode: (u16, u16)) -> bool {
+         let Some(at) = self.last.map(|last| last.at) else {
+             return false;
+@@ -198,7 +198,7 @@ impl Guest {
+     /// The host's own drag takes the guest's over: every key held is lifted, as the host's drag
+     /// takes the keys' ups, and Escape is pressed, which ends a drag in macOS with nothing dropped.
+     /// The button stays down until [`Self::drag_out_ended`].
+-    #[cfg(any(target_os = "windows", target_os = "linux", test))]
++    #[cfg(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos")), test))]
+     pub(crate) fn drag_out_starts(&mut self) {
+         self.lift_keys();
+         self.send_keys([
+@@ -209,7 +209,7 @@ impl Guest {
+
+     /// The host's own drag took the guest's over and ended: the button goes up where the guest
+     /// last had it.
+-    #[cfg(any(target_os = "windows", target_os = "linux", test))]
++    #[cfg(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos")), test))]
+     pub(crate) fn drag_out_ended(&mut self) {
+         self.lift_buttons();
+     }
+diff --git a/crates/reims-vgpu-window/src/lib.rs b/crates/reims-vgpu-window/src/lib.rs
+index 0fc6a6a2c25e2e9a825e5cb9b85e387bde299724..2da27c9cb04e8f5adb4fb0c4c923af669b88b62c 100644
+--- a/crates/reims-vgpu-window/src/lib.rs
++++ b/crates/reims-vgpu-window/src/lib.rs
+@@ -67,7 +67,7 @@ pub mod handle;
+ // Live host-drag events: a window with its own OS drop target (Windows' OLE target, Linux's
+ // X11 XDND target) reports enter/over/leave/drop through this client.
+ #[cfg_attr(
+-    not(any(target_os = "windows", target_os = "linux")),
++    not(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos")))),
+     allow(
+         dead_code,
+         reason = "only Windows and Linux (X11 or Wayland) have a live drop target of their own"
+@@ -78,13 +78,13 @@ pub(crate) mod host_drag;
+ // XDND's and Linux Wayland a wl_data_source (`native/windows/drag.rs`,
+ // `native/linux/x11_dnd/source.rs`, `native/linux/wayland_dnd/source.rs`). Its decisions are
+ // tested on every host.
+-#[cfg(any(target_os = "windows", target_os = "linux", test))]
++#[cfg(any(target_os = "windows", all(target_os = "linux", not(target_env = "ohos")), test))]
+ pub(crate) mod drag_out;
+ // The files of the drags of an X server and a Wayland compositor, tested on every host.
+-#[cfg(any(target_os = "linux", test))]
++#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), test))]
+ mod drag_uri;
+ // Android renders to the host's ANativeWindow and has no desktop icon decoder.
+-#[cfg(not(target_os = "android"))]
++#[cfg(not(any(target_os = "android", target_env = "ohos")))]
+ mod icon;
+ mod input;
+ pub mod keymap;
+@@ -111,7 +111,7 @@ mod touch;
+ pub mod winsys;
+
+ // The SDL3 window, Linux's and Windows's (`native/sdl_thread.rs`).
+-#[cfg(any(target_os = "linux", target_os = "windows"))]
++#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+ mod sdl;
+
+ /// Checks of a window that keeps a shape that need the process's main thread, which AppKit runs
+diff --git a/crates/reims-vgpu-window/src/native.rs b/crates/reims-vgpu-window/src/native.rs
+index aa31423fb7959592c3b17235a14c536879d37bdd..402e455f5714e897372050dd4d13a6789d142347 100644
+--- a/crates/reims-vgpu-window/src/native.rs
++++ b/crates/reims-vgpu-window/src/native.rs
+@@ -13,13 +13,20 @@
+ //!   ([`set_native_window`]), which a render thread of the library's draws into through a Vulkan
+ //!   swapchain over it; no UI thread, and no input.
+
++#[cfg(target_env = "ohos")]
++mod ohos;
++#[cfg(target_env = "ohos")]
++pub(crate) use ohos::{
++    Surface, close, cursor_changed, follow_video, guest_mode_changed, host_screens, now, open,
++    pointer_dropped, standing_changed,
++};
+ #[cfg(target_os = "android")]
+ mod android;
+-#[cfg(target_os = "linux")]
++#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+ mod linux;
+ #[cfg(target_os = "macos")]
+ mod macos;
+-#[cfg(any(target_os = "linux", target_os = "windows"))]
++#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+ mod sdl_thread;
+ #[cfg(target_os = "windows")]
+ mod windows;
+@@ -27,7 +34,7 @@ mod windows;
+ // What the OS adds under the SDL thread's windows: the window system they open through, the GPU
+ // its compositor composites on, its names for the release chord's keys in the title, and on Linux
+ // the rates a screen's DRM connector lists and an X11 window's resize steps.
+-#[cfg(target_os = "linux")]
++#[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+ use linux::{
+     HOST_OS, ask_x11_steps, compositor_device, connector_rates, direct_plane, fingers_lifted,
+     fingers_scrolled, listen_to_fingers, present_times, wayland_dnd_event, wayland_dnd_pass,
+@@ -53,9 +60,9 @@ pub(crate) use macos::{
+     is_iso_keyboard, monitored_events, now, open, pointer_dropped, quit_requested, screens_changed,
+     standing_changed,
+ };
+-#[cfg(all(test, any(target_os = "linux", target_os = "windows")))]
++#[cfg(all(test, any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows")))]
+ pub(crate) use sdl_thread::a_target;
+-#[cfg(any(target_os = "linux", target_os = "windows"))]
++#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+ pub(crate) use sdl_thread::{
+     Surface, close, cursor_changed, follow_video, guest_mode_changed, host_screens, now, open,
+     pointer_dropped, sdl as sdl_os, standing_changed,
+diff --git a/crates/reims-vgpu-window/src/native/ohos.rs b/crates/reims-vgpu-window/src/native/ohos.rs
+new file mode 100644
+index 0000000000000000000000000000000000000000..fa6ced16d45ff1b3e009534eb7c4080aeac5331f
+--- /dev/null
++++ b/crates/reims-vgpu-window/src/native/ohos.rs
+@@ -0,0 +1,48 @@
++// SPDX-License-Identifier: GPL-2.0-or-later OR LGPL-3.0-or-later
++
++//! Honguo uses the device without a second desktop window. The guest's
++//! IOSurface is presented through the ikernel panel, outside this crate.
++use crate::handle::Window;
++use crate::screens::HostScreen;
++use reims_vgpu_vulkan::core::platform::os::{Clock as _, MonoTime};
++use reims_vgpu_vulkan::core::sync::Mutex;
++use reims_vgpu_vulkan::os::OsClock;
++use std::sync::Arc;
++use std::time::Duration;
++
++#[derive(Debug, Default)]
++pub(crate) struct Surface {
++    refresh: Mutex<Option<Duration>>,
++}
++
++impl Surface {
++    pub(crate) fn new() -> Surface {
++        Surface::default()
++    }
++    pub(crate) fn request_draw(&self) {}
++    pub(crate) fn request_look(&self) {}
++    pub(crate) fn request_cursor_draw(&self) {}
++    pub(crate) fn set_refresh(&self, refresh: Duration) {
++        *self.refresh.lock() = Some(refresh);
++    }
++    pub(crate) fn refresh(&self) -> Duration {
++        self.refresh.lock().unwrap_or(crate::pace::DEFAULT_REFRESH)
++    }
++    pub(crate) fn close(&self) {}
++}
++
++pub(crate) fn open(_window: &Arc<Window>) {
++    crate::told::none("the HarmonyOS app owns its display through ikernel");
++}
++pub(crate) fn guest_mode_changed(_id: u64) {}
++pub(crate) fn follow_video() {}
++pub(crate) fn standing_changed(_id: u64) {}
++pub(crate) fn cursor_changed(_id: u64) {}
++pub(crate) fn pointer_dropped(_id: u64, _at: (u16, u16), _mode: (u16, u16)) {}
++pub(crate) fn close(_id: u64) {}
++pub(crate) fn now() -> MonoTime {
++    OsClock::new().now_mono()
++}
++pub(crate) fn host_screens() -> Vec<HostScreen> {
++    Vec::new()
++}
+diff --git a/crates/reims-vgpu-window/src/present.rs b/crates/reims-vgpu-window/src/present.rs
+index 2dcf6868ba94aa2b930fd9012977f0d153fd0689..1c4aac2e990d61e47974c72f7fc11040f63238ae 100644
+--- a/crates/reims-vgpu-window/src/present.rs
++++ b/crates/reims-vgpu-window/src/present.rs
+@@ -393,7 +393,7 @@ impl Presenting {
+     /// before a first frame, the sink made no presenter or the presenters ended too many times in a
+     /// row; or it showed, its surface is gone and the next is asked for only later ([`LATER`]).
+     #[cfg_attr(
+-        not(target_os = "linux"),
++        not(all(target_os = "linux", not(target_env = "ohos"))),
+         expect(
+             dead_code,
+             reason = "only Linux's window draws an overlay it must know shows"
+@@ -407,7 +407,7 @@ impl Presenting {
+     /// after its device was lost is still looked at, so what its look waits on goes before the
+     /// window's end (the module doc, "A lost device"), and a frame it asks is not asked, as it
+     /// can draw no more.
+-    #[cfg(any(target_os = "linux", target_os = "windows"))]
++    #[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+     pub(crate) fn look(&mut self) -> Look {
+         let Some(presenter) = self.presenter.as_mut() else {
+             return Look::default();
+@@ -769,7 +769,7 @@ mod tests {
+                     let wait = AGAIN.get(n).copied().unwrap_or(LATER);
+                     assert_eq!(draw(&mut p), Some(wait), "{makes:?}: try {n}");
+                     // A question asked in the window meanwhile would not be seen.
+-                    #[cfg(target_os = "linux")]
++                    #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+                     assert_eq!(p.is_still(), n >= RENEWALS as usize, "{makes:?}: try {n}");
+                     if n >= RENEWALS as usize {
+                         assert!(!p.needs_presenter(), "none is asked for within the second");
+@@ -781,7 +781,7 @@ mod tests {
+                 assert!(p.needs_presenter() && !p.ended);
+                 p.make(|| scripted(&[Drawn::Presented, Drawn::Ended]), || None);
+                 assert_eq!(draw(&mut p), None, "{makes:?}: it shows again");
+-                #[cfg(target_os = "linux")]
++                #[cfg(all(target_os = "linux", not(target_env = "ohos")))]
+                 assert!(!p.is_still(), "{makes:?}: it shows again");
+                 assert!(!p.is_gone());
+             }
+@@ -853,10 +853,10 @@ mod tests {
+
+     /// A presenter whose device is lost, and whose look waits on something of its own (a window's
+     /// direct route waiting on the compositor's release of a surface it showed).
+-    #[cfg(any(target_os = "linux", target_os = "windows"))]
++    #[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+     struct LostLooking;
+
+-    #[cfg(any(target_os = "linux", target_os = "windows"))]
++    #[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+     impl Presenter for LostLooking {
+         fn draw(
+             &mut self,
+@@ -881,7 +881,7 @@ mod tests {
+     /// waits on something of its own, so what it holds goes before the window's end (a window's
+     /// direct route lets go of a replaced surface's hold); a frame it asks is not asked of the
+     /// render thread, as the presenter can draw no more
+-    #[cfg(any(target_os = "linux", target_os = "windows"))]
++    #[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "windows"))]
+     #[test]
+     fn a_lost_device_s_presenter_still_looks_until_its_holds_go() {
+         let mut p = Presenting::default();
+diff --git a/crates/reims-vgpu-window/src/surface.rs b/crates/reims-vgpu-window/src/surface.rs
+index f9604f033f38974e670968787c703dcf86317f34..0c4a6e1389310ee5bd23d3a56c62021ccb6e7fd6 100644
+--- a/crates/reims-vgpu-window/src/surface.rs
++++ b/crates/reims-vgpu-window/src/surface.rs
+@@ -288,7 +288,7 @@ impl<T: Target> Surface<T> {
+ /// What SDL's windows alone ask of it: an exposure to draw again, an opening the render thread
+ /// waits for, and on Linux an overlay over the frame.
+ #[cfg_attr(
+-    not(target_os = "linux"),
++    not(all(target_os = "linux", not(target_env = "ohos"))),
+     allow(
+         dead_code,
+         reason = "SDL's windows ask these, and Linux's alone draws an overlay"
+@@ -377,7 +377,7 @@ mod tests {
+     use super::*;
+     use crate::geometry::{self, Insets};
+     use crate::present::RETRY;
+-    #[cfg(not(target_os = "android"))]
++    #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+     use crate::{handle::Window, native};
+
+     /// What a window draws on, for the state's logic.
+@@ -596,7 +596,7 @@ mod tests {
+     /// screen (60 Hz, where the window is told no other rate), where the window draws it: one
+     /// draw, at the last place, not one a move. A run whose moves took more than half a
+     /// refresh (a loaded host) is tried again
+-    #[cfg(not(target_os = "android"))]
++    #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+     #[test]
+     fn guest_cursor_moves_inside_one_refresh_are_drawn_once() {
+         const MOVES: u16 = 8;
+diff --git a/crates/reims-vgpu-window/src/touch.rs b/crates/reims-vgpu-window/src/touch.rs
+index 9f3a0689eec7102f78083c12c18e2b609cda4242..2255122c04bdbc8f8682a0c93c8d004caf532add 100644
+--- a/crates/reims-vgpu-window/src/touch.rs
++++ b/crates/reims-vgpu-window/src/touch.rs
+@@ -47,7 +47,7 @@ pub(crate) const REST_MS: u32 = 500;
+
+ /// How far apart a pinch's fingers begin on the guest's trackpad where the host tells only by how
+ /// much they have come apart ([`apart`]): it can go to four times that and an eighth of it.
+-#[cfg(any(target_os = "linux", target_os = "macos", test))]
++#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "macos", test))]
+ const PINCH: f64 = 4000.0;
+
+ /// What the guest knows of a touchpad of the host's.
+@@ -83,14 +83,14 @@ impl Touchpad {
+ /// The two fingers of a pinch that are `scale` times as far apart as they began. macOS zooms by about
+ /// how many times farther apart its trackpad's fingers are: 2.3 times where they went to 2.4 times as
+ /// far (measured, 14.8.9).
+-#[cfg(any(target_os = "linux", target_os = "macos", test))]
++#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "macos", test))]
+ pub(crate) fn apart(scale: f64) -> [GuestTouch; 2] {
+     turned(scale, 0.0)
+ }
+
+ /// [`apart`]'s two fingers, turned by `degrees` against the clock about the trackpad's middle since
+ /// they began beside each other. As far apart as they would leave the trackpad, they stay at its edge.
+-#[cfg(any(target_os = "linux", target_os = "macos", test))]
++#[cfg(any(all(target_os = "linux", not(target_env = "ohos")), target_os = "macos", test))]
+ fn turned(scale: f64, degrees: f64) -> [GuestTouch; 2] {
+     let (up, right) = if degrees.is_finite() { degrees } else { 0.0 }
+         .to_radians()
