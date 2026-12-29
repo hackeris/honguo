@@ -1,0 +1,36 @@
+diff --git a/kernel/isa_compat.cpp b/kernel/isa_compat.cpp
+index d9bf06f419313010273a3b659129cb8d22834967..6956ff7cd9af3eaac51372d0098e5939578c658b 100644
+--- a/kernel/isa_compat.cpp
++++ b/kernel/isa_compat.cpp
+@@ -39,7 +39,7 @@ bool g_soft_pacga = false;
+ std::array<uint64_t, 2> g_generic_key;
+
+ fpsimd_context* fp_context(mcontext_t& m) {
+-  auto* p = m.__reserved;
++  auto* p = reinterpret_cast<uint8_t*>(m.__reserved);
+   auto* end = p + sizeof m.__reserved;
+   while (static_cast<size_t>(end - p) >= sizeof(_aarch64_ctx)) {
+     auto* header = reinterpret_cast<_aarch64_ctx*>(p);
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index 9db296ac9b22609a35e3bcc0f1db7f4f80425585..3e7921a290f2492a417ebda069e83083da60dfcf 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -430,7 +430,8 @@ struct SigActHold {
+ };
+
+ fpsimd_context* find_fpsimd(mcontext_t& m) {
+-  auto* p = m.__reserved;
++  // Record lengths are bytes even when libc uses long double for alignment.
++  auto* p = reinterpret_cast<uint8_t*>(m.__reserved);
+   auto* end = p + sizeof m.__reserved;
+   while (static_cast<size_t>(end - p) >= sizeof(_aarch64_ctx)) {
+     auto* hdr = reinterpret_cast<_aarch64_ctx*>(p);
+@@ -444,7 +445,7 @@ fpsimd_context* find_fpsimd(mcontext_t& m) {
+
+ // The fault's syndrome (ESR_EL1), which Linux leaves in the frame of a memory fault; 0 without one.
+ uint32_t find_esr(const mcontext_t& m) {
+-  const auto* p = m.__reserved;
++  const auto* p = reinterpret_cast<const uint8_t*>(m.__reserved);
+   const auto* end = p + sizeof m.__reserved;
+   while (static_cast<size_t>(end - p) >= sizeof(_aarch64_ctx)) {
+     const auto* hdr = reinterpret_cast<const _aarch64_ctx*>(p);

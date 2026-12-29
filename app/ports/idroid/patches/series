@@ -36,3 +36,4 @@ ohos-launchd-pacing.patch
 ohos-release-index-reads.patch
 ohos-login-admission.patch
 ohos-cache-metadata.patch
+arm64-signal-record-bytes.patch
