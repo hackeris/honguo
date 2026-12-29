@@ -42,6 +42,9 @@ constexpr bool sessionUi(std::string_view executable)
         "/usr/libexec/syspolicyd",
         // LaunchServices, Finder and the menu bar synchronously wait
         // for these services before presenting the first window.
+        // On the Pad, losing the shared launch UI during an open request
+        // led to retries roughly ten seconds apart even for Calculator.
+        "/System/Library/CoreServices/CoreServicesUIAgent.app/Contents/MacOS/CoreServicesUIAgent",
         "/usr/libexec/secd",
         "/System/Library/CoreServices/talagentd",
         "/System/Library/CoreServices/sharedfilelistd",
