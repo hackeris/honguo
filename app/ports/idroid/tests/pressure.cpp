@@ -16,6 +16,12 @@ static_assert(honguo::sessionUi("/System/Library/CoreServices/talagentd"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/WallpaperAgent.app/Contents/MacOS/WallpaperAgent"));
 static_assert(!honguo::sessionUi("/usr/local/bin/authorizationhost"));
 static_assert(!honguo::sessionUi("/usr/local/bin/fontworker"));
+static_assert(honguo::sessionUi("/usr/libexec/wallpaperexportd"));
+static_assert(honguo::sessionUi("/System/Library/ExtensionKit/Extensions/"
+                                 "WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension"));
+static_assert(!honguo::sessionUi("/Applications/WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension"));
+static_assert(honguo::sessionUi("/usr/sbin/filecoordinationd"));
+static_assert(!honguo::sessionUi("/usr/sbin/filecoordinationd.backup"));
 static_assert(!honguo::sessionUi("/Applications/Other.app/Contents/MacOS/SecurityAgent"));
 static_assert(!honguo::sessionUi("/usr/libexec/storagekitd-helper"));
 static_assert(!honguo::sessionUi("/usr/libexec/other"));

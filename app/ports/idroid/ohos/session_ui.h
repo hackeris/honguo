@@ -25,6 +25,16 @@ constexpr bool sessionUi(std::string_view executable)
         // for these services before presenting the first window.
         "/usr/libexec/secd",
         "/System/Library/CoreServices/talagentd",
+        "/System/Library/CoreServices/sharedfilelistd",
+        "/System/Library/CoreServices/appleeventsd",
+        "/System/Library/Frameworks/InputMethodKit.framework/Versions/A/Resources/imklaunchagent",
+        "/System/Library/PrivateFrameworks/ViewBridge.framework/Versions/A/"
+        "XPCServices/ViewBridgeAuxiliary.xpc/Contents/MacOS/ViewBridgeAuxiliary",
+        "/System/Library/Frameworks/AppKit.framework/Versions/C/XPCServices/"
+        "com.apple.appkit.xpc.openAndSavePanelService.xpc/Contents/MacOS/com.apple.appkit.xpc.openAndSavePanelService",
+        "/usr/sbin/filecoordinationd",
+        "/usr/libexec/wallpaperexportd",
+        "/System/Library/ExtensionKit/Extensions/WallpaperImageExtension.appex/Contents/MacOS/WallpaperImageExtension",
         "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/"
         "Frameworks/ATS.framework/Versions/A/Support/fontd",
         "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/"
