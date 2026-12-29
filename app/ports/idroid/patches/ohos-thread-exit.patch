@@ -1,0 +1,67 @@
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index 20af680304b4a64808eac41a804a8a0c7258383c..c0f6ab1c145dc2fcb297cb0b9d20a1be9f6d10e6 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -59,6 +59,7 @@
+ #include "vm.h"
+ #ifdef __OHOS__
+ #include "ohos/cache_text.h"
++#include "ohos/thread_exit.h"
+ #endif
+
+ extern "C" void idroid_signal_entry(int, siginfo_t*, void*);
+@@ -298,7 +299,11 @@ int32_t load(const int32_t* w) { return __atomic_load_n(w, __ATOMIC_SEQ_CST); }
+     for (;;) sigsuspend(&set);
+   }
+   thread_retire();
++#ifdef __OHOS__
++  honguo::thread_exit::finish();
++#else
+   pthread_exit(nullptr);
++#endif
+ }
+
+ // Stands still with the guest registers `uc` while the thread is suspended. Where it would
+diff --git a/kernel/threads.cpp b/kernel/threads.cpp
+index e7869a5d79b15380f9fe8f158541e413fc8e4607..143d4e7e4c39489609a2bdede028f5da6e2799d0 100644
+--- a/kernel/threads.cpp
++++ b/kernel/threads.cpp
+@@ -22,6 +22,9 @@
+ #include "darwin.h"
+ #include "log.h"
+ #include "signals.h"
++#ifdef __OHOS__
++#include "ohos/thread_exit.h"
++#endif
+ #include "trap.h"
+ #include "vm.h"
+ #include "ipc.h"
+@@ -198,7 +201,16 @@ void fill_startup_state(ThreadHost* th, const GuestState& st) {
+   m.pstate = st.cpsr;
+ }
+
++#ifdef __OHOS__
++static void* run_guest_thread(void* arg);
+ void* host_thread_main(void* arg) {
++  return honguo::thread_exit::run(run_guest_thread, arg);
++}
++
++static void* run_guest_thread(void* arg) {
++#else
++void* host_thread_main(void* arg) {
++#endif
+   Start s = *static_cast<Start*>(arg);
+   delete static_cast<Start*>(arg);
+   ThreadHost* th = thread_prepare();
+@@ -986,7 +998,11 @@ trap::Sys bsdthread_terminate(trap::Ctx& c, const uint64_t* a) {
+     finish_exiting_worker(w);
+   }
+   thread_retire();
++#ifdef __OHOS__
++  honguo::thread_exit::finish();
++#else
+   pthread_exit(nullptr);
++#endif
+ }
+
+ // workq_kernreturn(options, item, affinity, prio)
