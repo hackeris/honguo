@@ -2,6 +2,7 @@
 #include "fixtures/ikernel_root.h"
 #include "pressure.h"
 #include "ohos/cache_history.h"
+#include "ohos/runtime_fd.h"
 
 #include <algorithm>
 #include <cerrno>
@@ -178,12 +179,13 @@ void closeInherited()
     if (dir) {
         while (dirent *item = readdir(dir)) {
             const int fd = atoi(item->d_name);
-            if (fd > 2 && fd != dirfd(dir)) close(fd);
+            if (fd > 2 && fd != dirfd(dir) && !runtime_fd::remember(fd)) close(fd);
         }
         closedir(dir);
     } else {
         const long limit = sysconf(_SC_OPEN_MAX);
-        for (long fd = 3; fd < limit; ++fd) close(static_cast<int>(fd));
+        for (long fd = 3; fd < limit; ++fd)
+            if (!runtime_fd::remember(static_cast<int>(fd))) close(static_cast<int>(fd));
     }
 }
 

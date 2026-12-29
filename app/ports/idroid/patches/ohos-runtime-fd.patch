@@ -1,0 +1,136 @@
+diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
+index f089a3bb98bdefe053c31361c76de84b034b9528..f12e365ea0a76b7c964362b5755e36e9c7e3fcb2 100644
+--- a/kernel/bsd.cpp
++++ b/kernel/bsd.cpp
+@@ -7,6 +7,7 @@
+ #ifdef __OHOS__
+ #include <linux/fs.h>
+ #include "ohos/code_pages.h"
++#include "ohos/runtime_fd.h"
+ #include "ohos/cache_data.h"
+ #endif
+ #include <linux/futex.h>
+@@ -3264,6 +3265,9 @@ void reset_fd_slots_after_fork() {
+ }
+
+ int close_guest_slot(int fd) {
++#ifdef __OHOS__
++  if (honguo::runtime_fd::remember(fd)) { errno = EBADF; return -1; }
++#endif
+   if (gpu::is_host_file(fd)) { errno = EBADF; return -1; }
+   Hold guard(fd_slot(fd));
+   fd_replaced(fd);
+@@ -3274,6 +3278,9 @@ int close_guest_slot(int fd) {
+ }
+
+ int replace_guest_slot(int from, int to, int flags) {
++#ifdef __OHOS__
++  if (honguo::runtime_fd::remember(from) || honguo::runtime_fd::remember(to)) { errno = EBADF; return -1; }
++#endif
+   if (gpu::is_host_file(from) || gpu::is_host_file(to)) { errno = EBADF; return -1; }
+   Hold guard(fd_slot(to));
+   if (!flags) {
+@@ -4044,6 +4051,10 @@ __attribute__((noinline)) static Sys readv_watcher(uint64_t watcher, int fd, con
+ }
+
+ Sys bsd(Ctx& c, int n, const uint64_t* a) {
++#ifdef __OHOS__
++  honguo::runtime_fd::finishTransition();
++  if (honguo::runtime_fd::owns(static_cast<int>(a[0])) && takes_fd(n)) return Sys::fail(d::EBADF_);
++#endif
+   if (static_cast<int>(a[0]) >= fileport::kPrivate && takes_fd(n) &&
+       (is_open_receiver(a[0]) || gpu::is_host_file(static_cast<int>(a[0]))))
+     return Sys::fail(d::EBADF_);
+diff --git a/kernel/fileport.cpp b/kernel/fileport.cpp
+index 4d113d36f6f7bb4826269754e3f28badceae168b..504ff3a5fe16ae22f810d64b86e05e5ac47acc11 100644
+--- a/kernel/fileport.cpp
++++ b/kernel/fileport.cpp
+@@ -3,6 +3,7 @@
+ #include "fileport.h"
+ #ifdef __OHOS__
+ #include "ohos/cache_image.h"
++#include "ohos/runtime_fd.h"
+ #include "ohos/terminal.h"
+ #endif
+
+@@ -308,6 +309,9 @@ bool raise_open_files(rlimit& was, rlimit& now) {
+ // All tasks must retain the same queue endpoints across forks. Only
+ // reserve descriptors actually allocated, not the entire high range.
+ bool is_endpoint(int fd) {
++#ifdef __OHOS__
++  if (honguo::runtime_fd::owns(fd)) return true;
++#endif
+   if (fd < kPrivate) return false;
+ #ifdef __OHOS__
+   if (honguo::terminal::reserved(fd)) return true;
+@@ -319,7 +323,7 @@ bool is_endpoint(int fd) {
+ }
+
+ bool is_internal_fd(int fd) {
+-  if (fd < kPrivate) return false;
++  if (fd < kPrivate) return is_endpoint(fd);
+ #ifdef __OHOS__
+   if (honguo::cache_image::owns(fd)) return true;
+ #endif
+diff --git a/kernel/proc.cpp b/kernel/proc.cpp
+index 44f0c27bf1c345d45b34f0ef4c3139fb2fddb077..9cace07fd8707902b74e0a0a598f729e0c5fea8e 100644
+--- a/kernel/proc.cpp
++++ b/kernel/proc.cpp
+@@ -14,6 +14,7 @@
+ #include "identity.h"
+ #ifdef __OHOS__
+ #include "ohos/session_ui.h"
++#include "ohos/runtime_fd.h"
+ #include "ohos/terminal.h"
+ #ifdef HONGUO_DEBUG_FAULTS
+ #include "ohos/launch_clock.h"
+@@ -149,6 +150,9 @@ pid_t fork_guest(int32_t inherit_shm_child_pid = 0) {
+     launch_boost::CloneGuard boost_guard;
+     child = ::fork();
+     saved_errno = errno;
++#ifdef __OHOS__
++    if (!child) honguo::runtime_fd::beginTransition();
++#endif
+     boost_guard.after_fork(child == 0);
+   }
+   vm::share_after_fork();
+@@ -4072,6 +4076,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
+     on_exit(127 << 8);
+     _exit(127);
+   };
++#ifdef __OHOS__
++  honguo::runtime_fd::finishTransition();
++#endif
+   // File actions (copied and validated in the parent before fork/exec).
+   bool keep[1025] = {};
+   std::vector<int> keep_high;
+@@ -4170,6 +4177,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
+   std::vector<uint8_t>().swap(fa_actions);
+   if (flags & 0x4000) {  // CLOEXEC_DEFAULT: descriptors no action named are closed
+     auto close_unlisted = [&](int fd) {
++#ifdef __OHOS__
++      if (fd < 0 || (fcntl(fd, F_GETFD) < 0 && errno == EBADF)) return;
++#endif
+       if (fd < 0 || trap::is_internal_exec_fd(fd)) return;
+       if (fd < 1024) {
+         if (keep[fd]) return;
+@@ -4224,6 +4234,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
+   if (setexec) kevent::reset_after_exec();  // retire old queues after file actions
+   if (spawn_proc_type) g_proc_type = spawn_proc_type;
+   trap::close_exec_pipes();
++#ifdef __OHOS__
++  honguo::runtime_fd::beginTransition();
++#endif
+   trap::necp_reset(trap::NecpReset::Exec);
+   // (A child's own was set as it was made.)
+   exec_image_impl(gpath, gpath, argv, envp, setexec, setexec && own_responsibility);
+@@ -4343,6 +4356,9 @@ static void prepare_exec_replace() {
+   iokit::reset_after_fork();
+   trap::reset_sync_after_fork(/*exec=*/true);
+   trap::close_exec_pipes();
++#ifdef __OHOS__
++  honguo::runtime_fd::beginTransition();
++#endif
+   trap::necp_reset(trap::NecpReset::Exec);
+ }
+

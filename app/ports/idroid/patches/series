@@ -48,3 +48,4 @@ ohos-gpu-region-position.patch
 ohos-gpu-region-private.patch
 ohos-macos-terminal.patch
 ohos-signal-actions.patch
+ohos-runtime-fd.patch

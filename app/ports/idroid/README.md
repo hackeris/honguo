@@ -67,6 +67,17 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 读端收不到 EOF。调用进程表的代码不得持有终端锁。用 `tests/terminal.cpp` 验证
 并发和退出，用实机的 Terminal 验证交互，尤其检查 shell 是否能执行第二条命令。
 
+升级后还要复查 `ohos-runtime-fd.patch`。鸿蒙运行库会按编号复用自己的日志连接，
+而模拟的 exec 保留了宿主进程。Pad 上实测子进程派生后，空缺的标准错误位置会被
+运行库先占用，随后 Terminal 又要往这里复制从端。参照
+[OpenHarmony 的 fork 生命周期](https://github.com/openharmony/third_party_musl/blob/master/src/process/_Fork.c)
+和 [HiLog 适配层](https://github.com/openharmony/third_party_musl/blob/master/src/hilog/linux/hilog_adapter.c)
+核对系统版本差异。`ohos/runtime_fd.h` 只在派生和换程序的过渡期间临时占用空缺的
+标准描述符。文件操作前恢复空位，关闭或覆盖连接前复核对端，普通管道可以复用旧编号。
+合并时检查 `fork_guest`、spawn 文件动作和 CLOEXEC、execve、BSD 入口和 fileport
+的保留描述符判断。若系统改变日志连接类型或路径，需在实机重新验证。
+运行 `tests/runtime_fd.cpp` 后，还要在 Pad 上验证 `print -u2 stderr`、管道和 Ctrl+C。
+
 鸿蒙的 macOS 路径沿用硬件的 arm64e C 函数指针认证。`macos-pthread.patch`
 和 `ohos-signal-actions.patch` 对应两个转为程序计数器的位置。遵循
 [XNU 的信号结构转换](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_sig.c)
