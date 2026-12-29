@@ -5,6 +5,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"crypto/x509"
+	"debug/macho"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
@@ -135,6 +136,41 @@ func TestHonguoInstallerPreflight(t *testing.T) {
 	}
 	if err := prepareMac(nil, dir, -1, 1280, 800); err == nil {
 		t.Fatal("service refresh accepted an incomplete root")
+	}
+}
+
+func TestMacInputCallbacks(t *testing.T) {
+	if _, err := guestFiles.ReadFile("honguo-guest/.empty"); err == nil {
+		t.Skip("no guest archive configured")
+	}
+	data, err := guestFiles.ReadFile("honguo-guest/usr/libexec/idroid-mac-input")
+	if err != nil {
+		t.Fatal(err)
+	}
+	image, err := macho.NewFile(bytes.NewReader(data))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer image.Close()
+	if image.Type != macho.TypeExec || image.Cpu != macho.CpuArm64 || image.Section("__text") == nil {
+		t.Fatal("expected a Darwin arm64 executable")
+	}
+	code, err := image.Section("__text").Data()
+	if err != nil {
+		t.Fatal(err)
+	}
+	// Test the embedded binary, including the linker and asset replacement.
+	// This checks the current SDK's arm64 bridge. Revisit when using a native
+	// arm64e compiler, which can also sign address constants at load time.
+	sites := 0
+	for len(code) >= 4 {
+		if image.ByteOrder.Uint32(code)&0xffffffe0 == 0xdac123e0 { // PACIZA Xd
+			sites++
+		}
+		code = code[4:]
+	}
+	if sites < 3 {
+		t.Fatalf("missing CoreFoundation callback registrations, found %d signed sites", sites)
 	}
 }
 

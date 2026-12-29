@@ -47,10 +47,12 @@ if(active)
 
   set(fwprep "${CMAKE_CURRENT_BINARY_DIR}/libhonguo_fwprep.a")
   file(GLOB guest_archive CONFIGURE_DEPENDS "${store}/guest.zip")
+  file(GLOB input_stubs CONFIGURE_DEPENDS "${port}/ohos/mac-input/*.tbd.in")
   add_custom_command(OUTPUT "${fwprep}"
     COMMAND "${CMAKE_COMMAND}" -E env "OHOS_SDK_NATIVE=${OHOS_SDK_NATIVE}"
             bash "${port}/build-installer.sh" "${ikernel_source}" "${fwprep}"
     DEPENDS "${active}" "${port}/build-installer.sh" "${port}/ohos/installer/adapter.go"
+            "${ikernel_source}/guest/panel/mac-input.c" "${port}/ohos/mac-input/mac_input_abi.h" ${input_stubs}
             "${port}/ohos/installer/links.go" "${port}/ohos/installer/tls_arm64.s"
             "${port}/ohos/installer/guest.go" "${port}/ohos/installer/services.go" "${port}/guest.py" "${port}/guest.lock" ${guest_archive}
             "${port}/macos.json" "${port}/upstream.lock" "${port}/patches/series" ${patches}

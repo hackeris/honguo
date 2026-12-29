@@ -50,3 +50,4 @@ ohos-macos-terminal.patch
 ohos-signal-actions.patch
 ohos-runtime-fd.patch
 ohos-cache-exec.patch
+ohos-mac-input.patch

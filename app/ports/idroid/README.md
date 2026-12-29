@@ -103,6 +103,17 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 应先于修改进程的信号设置。上游修改 `guest_sigaction` 或信号帧时，先核对是否已
 处理这一转换，避免重复认证。用 `tests/signal_frame.cpp` 复查范围边界和保留值。
 
+同一份缓存中的 CoreFoundation 对 C 回调也执行认证。锁定的上游归档里
+`idroid-mac-input` 以普通 arm64 编译，在这台 Pad 上第一次处理套接字事件时
+触发了 SIGILL。保留 `guest.lock` 的完整校验，随后用鸿蒙 SDK 的 Clang 和 LLD
+从对应的 `guest/panel/mac-input.c` 重建这一项。补丁 `ohos-mac-input.patch`
+只接入 ABI 声明和回调注册，菜单、剪贴板与输入源管理继续由上游实现。
+`ohos/mac-input/` 仅声明此程序需要的 Darwin LP64 类型和各框架的导入符号。
+合并时检查每个新增的框架回调、socket 常量、结构体布局和链接库。
+按 [Clang 对 arm64e 的说明](https://clang.llvm.org/docs/PointerAuthentication.html#the-arm64e-abi)
+保留函数指针认证。编译器原生支持时直接传入函数指针，避免重复签名。
+当上游制品可直接在 Pad 运行时，先逐项验证 M、P、G、U，再撤下此次重建。
+
 HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
 先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
 编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。

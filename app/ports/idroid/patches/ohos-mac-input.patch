@@ -1,0 +1,50 @@
+diff --git a/guest/panel/mac-input.c b/guest/panel/mac-input.c
+index 7a95358fb338102259e282ee67381ea6175c4e02..bee335a6c8b1fb0bbc5e92049b732737e2eeb3fe 100644
+--- a/guest/panel/mac-input.c
++++ b/guest/panel/mac-input.c
+@@ -1,6 +1,10 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ // Aqua LaunchAgent for the Mac key bar. Only explicit clipboard requests carry
+ // text here. The Android IME's commits stay on the panel's normal HID path.
++#ifdef HONGUO_MAC_INPUT
++#include "mac_input_abi.h"
++#else
++#define MAC_CF_CALLBACK(fn) (fn)
+ #include <ApplicationServices/ApplicationServices.h>
+ #include <Carbon/Carbon.h>
+ #include <CoreFoundation/CoreFoundation.h>
+@@ -13,6 +17,7 @@
+ #include <sys/time.h>
+ #include <sys/un.h>
+ #include <unistd.h>
++#endif
+
+ static CFFileDescriptorRef client;
+ enum { kPendingLimit = 3 };  // One each for input source, clipboard and menu queries.
+@@ -33,7 +38,7 @@ static bool selected(TISInputSourceRef source) {
+
+ // Keep the run loop available for TIS notifications and other clients.
+ static bool later(double delay, CFRunLoopTimerCallBack callback) {
+-  transition = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0, callback, NULL);
++  transition = CFRunLoopTimerCreate(NULL, CFAbsoluteTimeGetCurrent() + delay, 0, 0, 0, MAC_CF_CALLBACK(callback), NULL);
+   if (!transition) return false;
+   CFRunLoopAddTimer(CFRunLoopGetMain(), transition, kCFRunLoopDefaultMode);
+   return true;
+@@ -126,7 +131,7 @@ static void changed(CFNotificationCenterRef center, void *observer, CFStringRef
+ }
+
+ static CFFileDescriptorRef watch(int fd, CFFileDescriptorCallBack callback) {
+-  CFFileDescriptorRef ref = CFFileDescriptorCreate(NULL, fd, true, callback, NULL);
++  CFFileDescriptorRef ref = CFFileDescriptorCreate(NULL, fd, true, MAC_CF_CALLBACK(callback), NULL);
+   if (!ref) {
+     close(fd);
+     return NULL;
+@@ -278,7 +283,7 @@ int main(void) {
+   if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) ||
+       listen(fd, kPendingLimit) || !watch(fd, connected))
+     return 1;
+-  CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), &client, changed,
++  CFNotificationCenterAddObserver(CFNotificationCenterGetDistributedCenter(), &client, MAC_CF_CALLBACK(changed),
+                                   kTISNotifySelectedKeyboardInputSourceChanged, NULL,
+                                   CFNotificationSuspensionBehaviorDeliverImmediately);
+   CFRunLoopRun();

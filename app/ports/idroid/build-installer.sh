@@ -23,6 +23,19 @@ cp "$port/ohos/installer/services.go" "$work/module/honguo_services.go"
 cp "$port/ohos/installer/guest.go" "$work/module/honguo_guest.go"
 if [[ -e "$port/../../.generated/idroid/guest.zip" ]]; then
     python3 "$port/guest.py" --extract "$work/module/honguo-guest"
+    # The archive's plain arm64 helper passes raw function pointers to
+    # arm64e CoreFoundation. Rebuild only this LaunchAgent from the matching
+    # patched source. Leave all other upstream components byte-for-byte intact.
+    input="$port/ohos/mac-input"
+    llvm="$native/llvm/bin"
+    for stub in "$input"/*.tbd.in; do
+        cp "$stub" "$work/$(basename "$stub" .in)"
+    done
+    "$llvm/clang" --target=arm64-apple-macos14 -march=armv8.3-a -mbranch-protection=pac-ret+b-key \
+        -Os -Wall -Werror -fstack-protector-strong -ffreestanding -DHONGUO_MAC_INPUT -I"$input" \
+        -c "$1/guest/panel/mac-input.c" -o "$work/mac-input.o"
+    "$llvm/ld64.lld" -arch arm64 -platform_version macos 14.0 14.0 -adhoc_codesign \
+        -o "$work/module/honguo-guest/usr/libexec/idroid-mac-input" "$work/mac-input.o" "$work"/*.tbd
 else
     mkdir "$work/module/honguo-guest"
     touch "$work/module/honguo-guest/.empty"

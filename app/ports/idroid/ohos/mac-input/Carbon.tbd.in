@@ -1,0 +1,12 @@
+--- !tapi-tbd
+# SPDX-License-Identifier: GPL-3.0-or-later
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/System/Library/Frameworks/Carbon.framework/Versions/A/Carbon'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ _TISCopyCurrentKeyboardInputSource, _TISCreateInputSourceList,
+               _TISDisableInputSource, _TISEnableInputSource, _TISGetInputSourceProperty,
+               _TISSelectInputSource, _kTISNotifySelectedKeyboardInputSourceChanged,
+               _kTISPropertyInputSourceID, _kTISPropertyInputSourceIsEnabled ]
+...
