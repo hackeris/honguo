@@ -232,7 +232,10 @@ python3 tools/measure_macos.py "$target" --details
 `stableResidentPssKiB` 仅包含两次均在且同名的进程。比较 `before`、`after`、
 `pssSamples`、`stableSamples`、`changed` 判断覆盖情况。图形内存可能已经记入
 PSS，不能再加一次。`appPageTablesKiB` 单独汇总第二次进程表中能核对 UID 的
-`VmPTE`，覆盖数为 `pteSamples`。一次采样耗时数秒，无法据此推断精确峰值。
+`VmPTE`，覆盖数为 `pteSamples`。加 `--details` 可按 PID 对照常驻 PSS 与
+`pageTablesKiB`。只采到页表的进程没有 PSS 字段，只采到 PSS 的进程页表值为
+`null`。同一 PID 前后名称发生变化时，页表仍计入第二次的合计，明细不做匹配。
+一次采样耗时数秒，无法据此推断精确峰值。
 
 ### 定位桌面启动等待
 

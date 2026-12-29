@@ -83,6 +83,15 @@ def sample(shell):
     for i in range(0, len(ids), 80):
         paths = ' '.join(f'/proc/{pid}/status' for pid in ids[i:i + 80])
         ptes.update(process_tables(shell(f'cat {paths} 2>/dev/null | grep -E "^(Pid|Uid|VmPTE):"'), uid))
+    # hidumper can omit short-lived processes. Report the independently
+    # sampled page tables even where there was no matching PSS sample.
+    details = []
+    for pid in rows.keys() | ptes.keys():
+        if pid in changed or pid not in tasks:
+            continue
+        item = dict(rows.get(pid, {'name': tasks[pid]}), pid=pid,
+                    stable=pid in common, pageTablesKiB=ptes.get(pid))
+        details.append(item)
     return {
         'begin': first.splitlines()[0], 'end': last.splitlines()[0],
         'before': len(before), 'after': len(after), 'changed': len(changed),
@@ -94,14 +103,14 @@ def sample(shell):
         'pteSamples': len(ptes), 'appPageTablesKiB': sum(ptes.values()) if ptes else None,
         'systemBeforeKiB': {k: int(v) for k, v in VALUES.findall(first)},
         'systemAfterKiB': {k: int(v) for k, v in VALUES.findall(last)},
-        'processes': sorted(rows.values(), key=lambda row: row['residentPssKiB'], reverse=True)
+        'processes': sorted(details, key=lambda row: (-row.get('residentPssKiB', -1), row['pid']))
     }
 
 
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument('target', help='hdc target')
-    parser.add_argument('--details', action='store_true', help='include per-process PSS')
+    parser.add_argument('--details', action='store_true', help='include per-process PSS and page tables')
     options = parser.parse_args()
     sdk = Path(os.environ.get('DEVECO_SDK_HOME', '/apps/harmony/sdk'))
     hdc = os.environ.get('HDC', str(sdk / 'default/openharmony/toolchains/hdc'))

@@ -43,7 +43,26 @@ class MemorySample(unittest.TestCase):
         self.assertEqual(report['appPageTablesKiB'], 4)
         self.assertEqual(report['pteSamples'], 1)
         self.assertEqual(report['systemAfterKiB']['PageTables'], 19)
+        old, app = report['processes']
+        self.assertFalse(old['stable'])
+        self.assertIsNone(old['pageTablesKiB'])
+        self.assertTrue(app['stable'])
+        self.assertEqual((app['pid'], app['pageTablesKiB']), (22, 4))
         self.assertNotIn("unrelated", str(report))
+
+    def test_page_tables_without_pss(self):
+        raw = iter([
+            '{"uid": 55}', '10:01:01\n55 11 500 [front]',
+            '11 500(10 in SwapPss) kB 50 kB 0 front',
+            '10:01:03\n55 11 400 [front]\n55 12 100 [helper]',
+            'Pid: 12\nUid: 55 55 55 55\nVmPTE: 24 kB\n',
+        ])
+        report = measure.sample(lambda cmd: next(raw))
+        self.assertEqual((report['pssSamples'], report['pteSamples']), (1, 1))
+        self.assertEqual(report['residentPssKiB'], 490)
+        self.assertEqual(report['processes'][1], {
+            'name': 'helper', 'pid': 12, 'stable': False, 'pageTablesKiB': 24,
+        })
 
     def test_bad_output(self):
         with self.assertRaises(ValueError):
