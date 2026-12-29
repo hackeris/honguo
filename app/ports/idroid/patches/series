@@ -30,3 +30,4 @@ ohos-session-budget.patch
 ohos-loader-footprint.patch
 ohos-index-first.patch
 ohos-cache-index-window.patch
+ohos-cache-source-release.patch

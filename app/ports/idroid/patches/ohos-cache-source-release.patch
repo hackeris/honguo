@@ -1,0 +1,27 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index 532e2a3e38766daf61dcf15be37cf9bcf6a04525..4d769add87d5e45230406a4ea9a7b01782cacac5 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -1348,6 +1348,22 @@ void map_shared_cache(const char* guest_dir) {
+           fatal("cache template mapping: %s", strerror(errno));
+       }
+       ILOG(kLoad, "sharing %d private Mac cache data mappings", g_nwr_maps);
++      // Only the sealed template is used for these ranges on subsequent
++      // execs. The original clean pages are no longer needed for this boot.
++      for (int f = 0; f < g_nwr_files; ++f) {
++        int source = open(g_wr_files[f], O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
++        if (source < 0) continue;
++        for (int m = 0; m < g_nwr_maps; ++m) {
++          const WrMap& wm = g_wr_maps[m];
++          if (wm.file_idx != f) continue;
++          int e = posix_fadvise(source, wm.file_off, wm.size, POSIX_FADV_DONTNEED);
++          if (e) {
++            ILOG(kLoad, "cache data advisory release unavailable: %d", e);
++            break;
++          }
++        }
++        close(source);
++      }
+       honguo::traceFootprint("template");
+     }
+   }
