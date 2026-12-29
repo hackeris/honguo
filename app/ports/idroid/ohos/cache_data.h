@@ -97,17 +97,25 @@ template<class Mapping> bool begin(const Mapping *maps, int n, bool observe = di
     return true;
 }
 
-inline Region *find(uintptr_t address)
+// First region whose exclusive end is past address. begin() ensures the
+// ranges are sorted, non-overlapping and their ends cannot wrap.
+inline int firstAfter(uintptr_t address)
 {
+    if (!count || address >= regions[count - 1].base + regions[count - 1].length) return count;
+    if (address < regions[0].base) return 0;
     int lo = 0, hi = count;
     while (lo < hi) {
         const int mid = lo + (hi - lo) / 2;
-        if (address < regions[mid].base) hi = mid;
+        if (address < regions[mid].base + regions[mid].length) hi = mid;
         else lo = mid + 1;
     }
-    if (!lo) return nullptr;
-    auto *r = &regions[lo - 1];
-    return address - r->base < r->length ? r : nullptr;
+    return lo;
+}
+
+inline Region *find(uintptr_t address)
+{
+    const int i = firstAfter(address);
+    return i < count && regions[i].base <= address ? &regions[i] : nullptr;
 }
 
 // A new exec discards every process-private protection and dirty page.
@@ -164,10 +172,10 @@ inline void forget(uintptr_t base, size_t length)
 {
     if (!count || !length) return;
     const auto end = length > UINTPTR_MAX - base ? UINTPTR_MAX : base + length;
-    for (int i = 0; i < count; ++i) {
+    if (end <= regions[0].base) return;
+    for (int i = firstAfter(base); i < count; ++i) {
         const auto &r = regions[i];
         if (end <= r.base) break;
-        if (base >= r.base + r.length) continue;
         const auto lo = base <= r.base ? 0 : (base - r.base) / page;
         const auto hi = end >= r.base + r.length ? r.length / page : (end - r.base + page - 1) / page;
         Guard guard;
@@ -182,11 +190,11 @@ inline void forget(uintptr_t base, size_t length)
             if (mprotect(reinterpret_cast<void *>(r.base + first * page), (j - first) * page, r.current))
                 _exit(126);
         }
-        for (size_t j = lo; j < hi; ++j) {
-            auto &s = state[r.start + j];
-            if (s == Cold) account(r, r.start + j, true);
-            s = Off;
+        if (seen) {
+            for (size_t j = lo; j < hi; ++j)
+                if (state[r.start + j] == Cold) account(r, r.start + j, true);
         }
+        memset(state + r.start + lo, Off, hi - lo);
     }
 }
 

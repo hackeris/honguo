@@ -74,6 +74,47 @@ static void testAccess()
     assert(!munmap(p, n * data::page));
 }
 
+static void testRegionIndex()
+{
+    namespace data = honguo::cache_data;
+    constexpr size_t page = data::page;
+    constexpr int n = 256;
+    Mapping maps[n];
+    // Two pages followed by a hole, in reverse collection order.
+    for (int i = 0; i < n; ++i)
+        maps[i] = {(3 * (n - i) - 2) * page, 2 * page, PROT_READ};
+    assert(data::begin(maps, n, false));
+    for (const auto &m : maps) {
+        auto *r = data::find(m.addr);
+        assert(r && r->base == m.addr && data::find(m.addr + m.size - 1) == r);
+        assert(!data::find(m.addr - 1) && !data::find(m.addr + m.size));
+    }
+
+    // Compare state changes against a full scan. Mark pages live so the
+    // synthetic addresses never reach mprotect or the demand pager.
+    const auto check = [&](uintptr_t start, size_t length) {
+        memset(data::state, data::Live, n * 2);
+        data::forget(start, length);
+        for (int i = 0; i < n * 2; ++i) {
+            const uintptr_t at = maps[i / 2].addr + (i % 2) * page;
+            const bool overlaps = length && start < at + page && (at < start || at - start < length);
+            assert(data::state[i] == (overlaps ? data::Off : data::Live));
+        }
+    };
+    check(0, page);
+    check(maps[0].addr, 0);
+    check(UINTPTR_MAX - page, 2 * page);
+    check(maps[7].addr + page, UINTPTR_MAX);
+    for (const auto &m : maps) {
+        check(m.addr - 1, 2);
+        check(m.addr, m.size);
+        check(m.addr + m.size, page);
+        check(m.addr + page - 1, 7 * page + 2);
+    }
+    data::reset();
+    assert(!data::find(page));
+}
+
 int main()
 {
     namespace data = honguo::cache_data;
@@ -87,6 +128,7 @@ int main()
     data::reset();
     outOfOrder[0].addr = 5 * page;
     assert(!data::begin(outOfOrder, 2) && !data::seen && !data::find(page));
+    testRegionIndex();
     testAccess();
     constexpr size_t size = 4 * 1024 * 1024 + 16384;
     const int rw = PROT_READ | PROT_WRITE;

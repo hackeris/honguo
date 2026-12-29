@@ -3,6 +3,7 @@
 
 #include "cache_pending.h"
 #include "cache_rebase.h"
+#include <algorithm>
 #include <atomic>
 #include <climits>
 #include <fcntl.h>
@@ -153,9 +154,12 @@ struct Producer {
     bool publish(size_t index)
     {
         if (index >= next) return false;
-        unsigned i = 0;
-        while (i + 1 < count && ranges[i + 1].start <= index) ++i;
-        const auto &r = ranges[i];
+        // Block offsets increase in collect() order even for subcaches
+        // whose virtual addresses are out of order.
+        const auto *after = std::upper_bound(ranges, ranges + count, index,
+            [](size_t slot, const Source &r) { return slot < r.start; });
+        if (after == ranges) return false;
+        const auto &r = after[-1];
         const size_t offset = (index - r.start) * block;
         if (offset >= r.length) return false;
         const size_t n = r.length - offset < block ? r.length - offset : block;
