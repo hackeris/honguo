@@ -5,6 +5,7 @@
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
+#include <fcntl.h>
 #include <sys/resource.h>
 
 int main()
@@ -34,4 +35,11 @@ int main()
     assert(out[0] == 0xaaaaaaaaaaaaaaaaULL && out[19] == out[0]);
     assert(!memcmp(out + 1, expected, sizeof expected));
     puts("Darwin rusage: 144 bytes, counters and guard words OK");
+    namespace d = idroid::darwin;
+    const int watch = d::open_flags_to_linux(d::O_EVTONLY_ | d::O_CLOEXEC_);
+    assert((watch & O_PATH) && (watch & O_CLOEXEC) && !d::open_modifies(watch));
+    assert(!d::open_modifies(d::open_flags_to_linux(d::O_DIRECTORY_)));
+    const int writes[] = {d::O_WRONLY_, d::O_RDWR_, d::O_TRUNC_, d::O_APPEND_, d::O_CREAT_};
+    for (int flags : writes) assert(d::open_modifies(d::open_flags_to_linux(flags)));
+    puts("Darwin O_EVTONLY: event descriptors are read-only and writes stay restricted");
 }
