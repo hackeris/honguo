@@ -138,6 +138,44 @@ void closeInherited()
 
 struct Channel {
     int fds[2] = {-1, -1};
+#ifdef HONGUO_TEST_ROOT
+    // Keep the last boot diagnostics only in the app's private debug area.
+    // Guest processes receive a pipe, never the file or its directory.
+    int trace = -1;
+    std::string path;
+    size_t used = 0;
+    void beginTrace(const std::string &dir)
+    {
+        path = dir + "/honguo-boot.log";
+        unlink((path + ".previous").c_str());
+        unlink(path.c_str());
+        trace = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+    }
+    void record(const char *data, size_t size)
+    {
+        if (trace < 0) return;
+        if (used + size > 4 * 1024 * 1024) {
+            close(trace);
+            trace = -1;
+            if (rename(path.c_str(), (path + ".previous").c_str())) return;
+            trace = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
+            if (trace < 0) return;
+            used = 0;
+        }
+        while (size) {
+            const ssize_t written = write(trace, data, size);
+            if (written < 0 && errno == EINTR) continue;
+            if (written <= 0) {
+                close(trace);
+                trace = -1;
+                return;
+            }
+            used += written;
+            data += written;
+            size -= written;
+        }
+    }
+#endif
     int openPipe()
     {
         if (pipe2(fds, O_CLOEXEC)) return errno;
@@ -151,6 +189,9 @@ struct Channel {
     }
     ~Channel()
     {
+#ifdef HONGUO_TEST_ROOT
+        if (trace >= 0) close(trace);
+#endif
         closeWriter();
         if (fds[0] >= 0) close(fds[0]);
     }
@@ -168,6 +209,9 @@ struct Channel {
                 }
                 break;
             }
+#ifdef HONGUO_TEST_ROOT
+            record(data, n);
+#endif
             const size_t count = std::min(static_cast<size_t>(n), N - 1);
             const size_t old = strlen(tail);
             const size_t keep = std::min(old, N - 1 - count);
@@ -211,6 +255,9 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     }
     output.closeWriter();
     log.closeWriter();
+#ifdef HONGUO_TEST_ROOT
+    if (request.mode == Mode::Desktop) log.beginTrace(dir);
+#endif
     report.pid = pid;
     report.stage = Stage::Running;
     publish(fd, report);
@@ -223,9 +270,12 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     int status = 0;
     rusage usage{};
     while (true) {
-        pid_t ended = wait4(pid, &status, WNOHANG, &usage);
-        if (ended == pid) break;
-        if (ended < 0 && errno != EINTR) return errno;
+        siginfo_t ended{};
+        if (waitid(P_PID, pid, &ended, WEXITED | WNOHANG | WNOWAIT) < 0) {
+            if (errno == EINTR) continue;
+            return errno;
+        }
+        if (ended.si_pid == pid) break;
         pollfd events[] = {{fd, POLLIN, 0}, {output.fds[0], POLLIN, 0}, {log.fds[0], POLLIN, 0}};
         int ready = poll(events, 3, 100);
         if (ready < 0 && errno == EINTR) continue;
@@ -240,15 +290,14 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
 #endif
         if (events[0].revents) error = ECANCELED;
         if (request.mode != Mode::Desktop && Clock::now() > deadline) error = ETIMEDOUT;
-        if (error) {
-            // Only the session's own process group. The leader is still an unreaped child.
-            kill(-pid, SIGKILL);
-            kill(pid, SIGKILL);
-            while (wait4(pid, &status, 0, &usage) < 0) {
-                if (errno != EINTR) return errno;
-            }
-            break;
-        }
+        if (error) break;
+    }
+    // Clean up the session group before reaping its leader, even on a
+    // normal exit. The unreaped child keeps its PID from being reused.
+    kill(-pid, SIGKILL);
+    if (error) kill(pid, SIGKILL);
+    while (wait4(pid, &status, 0, &usage) < 0) {
+        if (errno != EINTR) return errno;
     }
     if (output.fds[0] >= 0) output.drain(report.output);
     if (log.fds[0] >= 0) log.drain(report.diagnostic);
