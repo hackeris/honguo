@@ -14,6 +14,7 @@
 #include <unistd.h>
 #ifdef HONGUO_TEST_ROOT
 #include <hilog/log.h>
+#include <csignal>
 #endif
 
 namespace honguo {
@@ -202,7 +203,7 @@ int begin(const std::string &dir, Request request, int image = -1)
 }
 
 #ifdef HONGUO_TEST_ROOT
-bool readLimits(napi_env env, napi_value obj, MemoryLimits &limits)
+bool readLimits(napi_env env, napi_value obj, MemoryLimits &limits, bool allowEmpty = false)
 {
     napi_valuetype type;
     if (napi_typeof(env, obj, &type) != napi_ok || type != napi_object) return false;
@@ -221,7 +222,59 @@ bool readLimits(napi_env env, napi_value obj, MemoryLimits &limits)
     };
     return field("minFreeMiB", limits.minFreeMiB) && field("minAvailableMiB", limits.minAvailableMiB) &&
         field("maxPageTablesMiB", limits.maxPageTablesMiB) &&
-        field("maxPageTableGrowthMiB", limits.maxPageTableGrowthMiB) && changed && limits.valid();
+        field("maxPageTableGrowthMiB", limits.maxPageTableGrowthMiB) && (changed || allowEmpty) && limits.valid();
+}
+
+bool desktopOptions(napi_env env, napi_value object, Request &request)
+{
+    napi_value trace;
+    napi_valuetype type;
+    if (napi_get_named_property(env, object, "traceGuest", &trace) != napi_ok ||
+        napi_typeof(env, trace, &type) != napi_ok) return false;
+    if (type != napi_undefined) {
+        size_t size = 0;
+        if (napi_get_value_string_utf8(env, trace, nullptr, 0, &size) != napi_ok || !size ||
+            size >= sizeof request.traceGuest || napi_get_value_string_utf8(env, trace, request.traceGuest,
+                sizeof request.traceGuest, &size) != napi_ok ||
+            strspn(request.traceGuest, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-,") != size)
+            return false;
+    }
+    return readLimits(env, object, request.limits, request.traceGuest[0] != 0);
+}
+
+// iDroid's kDumpSignal requests guest thread backtraces on its own log.
+// Accept only the current launchd or one of its live, same-UID children
+// which has already installed that handler. Never accept a signal number.
+napi_value guestStacks(napi_env env, napi_callback_info info)
+{
+    napi_value value;
+    size_t argc = 1;
+    double pid;
+    if (napi_get_cb_info(env, info, &argc, &value, nullptr, nullptr) != napi_ok || argc != 1 ||
+        napi_get_value_double(env, value, &pid) != napi_ok || !(pid > 1 && pid <= INT32_MAX) ||
+        static_cast<int>(pid) != pid) return number(env, -EINVAL);
+    std::lock_guard guard(lock);
+    update();
+    if (control < 0 || activeMode != Mode::Desktop || !pendingDir.empty() ||
+        latest.stage != Stage::Running || latest.pid <= 1) return number(env, -ENOENT);
+    const auto target = static_cast<pid_t>(pid);
+    const std::string path = "/proc/" + std::to_string(target) + "/status";
+    FILE *status = fopen(path.c_str(), "re");
+    if (!status) return number(env, -errno);
+    unsigned uid = UINT32_MAX;
+    int parent = -1, tgid = -1;
+    unsigned long long caught = 0;
+    char line[256];
+    while (fgets(line, sizeof line, status)) {
+        if (sscanf(line, "Tgid: %d", &tgid) == 1) continue;
+        if (sscanf(line, "PPid: %d", &parent) == 1) continue;
+        if (sscanf(line, "Uid: %u", &uid) == 1) continue;
+        (void)sscanf(line, "SigCgt: %llx", &caught);
+    }
+    fclose(status);
+    if (uid != getuid() || target != tgid || (target != latest.pid && parent != latest.pid) ||
+        !(caught & (1ull << (SIGPWR - 1)))) return number(env, -EPERM);
+    return number(env, kill(target, SIGPWR) == 0 ? 0 : -errno);
 }
 
 napi_value setLimits(napi_env env, napi_callback_info info)
@@ -259,7 +312,7 @@ napi_value start(napi_env env, napi_callback_info info)
     request.mode = static_cast<Mode>(mode);
     if (argc == 5) {
 #ifdef HONGUO_TEST_ROOT
-        if (request.mode != Mode::Desktop || !readLimits(env, values[4], request.limits))
+        if (request.mode != Mode::Desktop || !desktopOptions(env, values[4], request))
             return number(env, -EINVAL);
 #else
         return number(env, -ENOTSUP);
@@ -374,6 +427,7 @@ napi_value init(napi_env env, napi_value exports)
         {"installed", nullptr, installed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, start, nullptr, nullptr, nullptr, napi_default, nullptr},
 #ifdef HONGUO_TEST_ROOT
+        {"guestStacks", nullptr, guestStacks, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"setLimits", nullptr, setLimits, nullptr, nullptr, nullptr, napi_default, nullptr},
 #endif
         {"stop", nullptr, stop, nullptr, nullptr, nullptr, napi_default, nullptr},

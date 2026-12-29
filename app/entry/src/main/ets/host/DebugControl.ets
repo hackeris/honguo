@@ -2,13 +2,13 @@ import { Want } from '@kit.AbilityKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BUILD_MODE_NAME, DEBUG, VERSION_NAME } from 'BuildProfile';
 import fixture from 'libdarwin_fixture.so';
-import mac, { MemoryLimits, SessionReport } from 'libhonguo.so';
+import mac, { DesktopOptions, MemoryLimits, SessionReport } from 'libhonguo.so';
 import { installMac, isActive, MacOperation } from './MacSession';
 
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
 type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc' | 'ikernel-host' |
-  'ikernel-cli' | 'ikernel-gpu' | 'macos-echo' | 'macos-shell' | 'macos-metal' | 'macos-install' | 'macos-desktop' | 'macos-limits' | 'macos-stop';
+  'ikernel-cli' | 'ikernel-gpu' | 'macos-echo' | 'macos-shell' | 'macos-metal' | 'macos-install' | 'macos-desktop' | 'macos-limits' | 'macos-stacks' | 'macos-stop';
 type DebugLaunch = 'cold' | 'hot';
 
 interface DebugRequest {
@@ -16,10 +16,10 @@ interface DebugRequest {
   command: DebugCommand;
   launch: DebugLaunch;
   trace: boolean;
-  limits?: MemoryLimits;
+  limits?: DesktopOptions;
 }
 
-function limitValue(raw: Object | undefined): number | undefined {
+function unsignedValue(raw: Object | undefined): number | undefined {
   if (raw === undefined) return undefined;
   if (typeof raw !== 'string' && typeof raw !== 'number') return -1;
   const text = String(raw);
@@ -58,7 +58,8 @@ export class DebugControl {
       rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc' &&
       rawCommand !== 'ikernel-host' && rawCommand !== 'ikernel-cli' && rawCommand !== 'ikernel-gpu' && rawCommand !== 'macos-echo' &&
       rawCommand !== 'macos-install' && rawCommand !== 'macos-shell' && rawCommand !== 'macos-metal' &&
-      rawCommand !== 'macos-desktop' && rawCommand !== 'macos-limits' && rawCommand !== 'macos-stop')) {
+      rawCommand !== 'macos-desktop' && rawCommand !== 'macos-limits' &&
+      rawCommand !== 'macos-stacks' && rawCommand !== 'macos-stop')) {
       hilog.warn(0x0, 'HonguoDebug',
         'id=%{public}s command=- launch=%{public}s phase=result status=-22 stage=unknown-command', id, launch);
       return;
@@ -70,10 +71,10 @@ export class DebugControl {
       launch: launch,
       trace: want.parameters?.honguoDarlingTrace === true
     };
-    const free = limitValue(want.parameters?.honguoMinFreeMiB);
-    const available = limitValue(want.parameters?.honguoMinAvailableMiB);
-    const tables = limitValue(want.parameters?.honguoMaxPageTablesMiB);
-    const growth = limitValue(want.parameters?.honguoMaxPageTableGrowthMiB);
+    const free = unsignedValue(want.parameters?.honguoMinFreeMiB);
+    const available = unsignedValue(want.parameters?.honguoMinAvailableMiB);
+    const tables = unsignedValue(want.parameters?.honguoMaxPageTablesMiB);
+    const growth = unsignedValue(want.parameters?.honguoMaxPageTableGrowthMiB);
     if (free !== undefined || available !== undefined || tables !== undefined || growth !== undefined) {
       if (free === -1 || available === -1 || tables === -1 || growth === -1 ||
         (request.command !== 'macos-desktop' && request.command !== 'macos-limits')) {
@@ -82,6 +83,22 @@ export class DebugControl {
       }
       request.limits = { minFreeMiB: free, minAvailableMiB: available,
         maxPageTablesMiB: tables, maxPageTableGrowthMiB: growth };
+    }
+    const traceGuest = want.parameters?.honguoTraceGuest;
+    if (traceGuest !== undefined) {
+      if (request.command !== 'macos-desktop' || typeof traceGuest !== 'string' || traceGuest.length > 127 ||
+        !/^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$/.test(traceGuest)) {
+        this.log(request, 'result', -22, 'trace-guest', '');
+        return;
+      }
+      if (!request.limits) request.limits = {};
+      request.limits.traceGuest = traceGuest;
+    }
+    if (request.command === 'macos-stacks') {
+      const pid = unsignedValue(want.parameters?.honguoGuestHostPid);
+      const rc = pid === undefined || pid <= 1 ? -22 : mac.guestStacks(pid);
+      this.log(request, 'result', rc, 'guest-stacks', rc === 0 ? `pid=${pid}` : '');
+      return;
     }
     if (request.command === 'macos-limits') {
       if (!request.limits) {
@@ -235,7 +252,7 @@ export class DebugControl {
                 this.log(request, 'progress', 0, report.stage,
                   `pid=${report.pid} connected=${report.connected} displayError=${report.displayError} ` +
                   `frames=${report.frames} firstVariedFrame=${report.firstVariedFrame} ` +
-                  report.diagnostic.replace(/[\r\n]+/g, ' '));
+                  (request.limits?.traceGuest ? 'private-trace' : report.diagnostic.replace(/[\r\n]+/g, ' ')));
                 lastLog = Date.now();
               }
             }
@@ -252,7 +269,8 @@ export class DebugControl {
             this.log(request, 'result', -125, 'session-replaced', '');
             break;
           }
-          const diagnostic = report.status !== 0 || desktop || mode === MacOperation.Graphics ?
+          const diagnostic = request.limits?.traceGuest ? 'private-trace' :
+            report.status !== 0 || desktop || mode === MacOperation.Graphics ?
             report.diagnostic.replace(/[\r\n]+/g, ' ') : '';
           const status = desktop && (!report.connected || !report.firstVariedFrame || report.displayError !== 0) ?
             report.status || report.displayError || -110 : report.status;

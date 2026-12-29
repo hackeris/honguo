@@ -179,6 +179,23 @@ hdc -t "$target" shell "hilog -x -T HonguoDebug" | grep 'id=live-1 '
 `macos-limits` 返回 -2。需要重新冷启动时先用 `macos-stop` 结束当前桌面，再对
 `macos-desktop` 加 `--cold`。脚本的画面等待超时只结束观测，不结束桌面。
 
+### 定位桌面启动等待
+
+下列命令只供调试包使用。`--trace-guest` 按可执行文件名开启 iDroid 的系统调用入口和返回日志。
+详细日志写入应用私有目录 `files/honguo-boot.log`，达到 4 MiB 后保留一份轮转文件
+`honguo-boot.log.previous`。日志可能包含客体信息，不加入 Git。
+
+```bash
+tools/run-debug-command.sh "$target" macos-desktop --trace-guest systemkeychain
+# 在另一个终端，从本次 launchd 的直接子进程中选取需要检查的宿主 PID
+hdc -t "$target" shell "ps -e -o uid,pid,ppid,comm"
+tools/run-debug-command.sh "$target" macos-stacks --guest-host-pid "$pid"
+```
+
+`macos-stacks` 请求 iDroid 内置的线程回溯。它只作用于同 UID 的本次 launchd 或其直接子进程，
+要求目标已经安装回溯信号处理函数。返回成功表示请求已发出。回溯时目标线程短暂停顿，
+需在分析耗时时排除取样区间。调用不需要更改系统权限。
+
 ## 代码组织
 
 Native 代码位于 `entry/src/main/cpp/`。

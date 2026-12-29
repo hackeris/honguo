@@ -135,7 +135,12 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
         args.insert(args.end(), {"--gpu", system + "/gpu.sock"});
 #endif
 #ifdef HONGUO_TEST_ROOT
-        args.insert(args.end(), {"--log", "load,frames"});
+        if (request.traceGuest[0]) {
+            if (request.traceGuest[sizeof request.traceGuest - 1]) return EINVAL;
+            args.insert(args.end(), {"--log", "load,frames,enter,trap", "--only", request.traceGuest});
+        } else {
+            args.insert(args.end(), {"--log", "load,frames"});
+        }
 #endif
         args.insert(args.end(), {"--panel-socket", system + "/panel.sock", "--audio-socket",
             system + "/audio.sock", "--panel", std::to_string(request.width) + "x" +

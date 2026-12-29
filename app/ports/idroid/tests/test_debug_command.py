@@ -22,7 +22,7 @@ case "$4" in
     "aa start "*)
         echo 'start ability successfully' ;;
     "hilog "*)
-        id=$(awk '/aa start / {for (i=1;i<NF;i++) if ($i=="honguoRequestId") print $(i+1)}' "$LOG")
+        id=$(awk '/aa start / {for (i=1;i<NF;i++) if ($i=="honguoRequestId") id=$(i+1)} END {print id}' "$LOG")
         echo "id=$id launch=cold phase=result status=0 stage=limits-applied" ;;
 esac
 """)
@@ -52,8 +52,20 @@ esac
         self.assertTrue(start.endswith(" --ps honguoMaxPageTablesMiB 405"))
         self.assertEqual(start.count("MiB"), 1)
 
+    def test_trace_and_stacks(self):
+        proc = self.invoke(["macos-desktop", "--trace-guest", "WindowServer,loginwindow"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        proc = self.invoke(["macos-stacks", "--guest-host-pid=12345"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        desktop, _, stacks, _ = self.log.read_text().splitlines()
+        self.assertTrue(desktop.endswith(" --ps honguoTraceGuest WindowServer,loginwindow"))
+        self.assertTrue(stacks.endswith(" --ps honguoGuestHostPid 12345"))
+
     def test_invalid_before_device_access(self):
-        bad = [["macos-limits"], ["macos-limits", "--cold", "--min-free-mib", "1"],
+        bad = [["macos-stacks"], ["macos-stacks", "--guest-host-pid", "1"],
+               ["macos-stacks", "--guest-host-pid", "2", "--cold"],
+               ["macos-desktop", "--trace-guest", "bad flag"], ["macos-desktop", "--trace-guest", "a,,b"],
+               ["macos-limits"], ["macos-limits", "--cold", "--min-free-mib", "1"],
                ["macos-stop", "--min-free-mib", "1"], ["macos-desktop", "--min-free-mib"],
                ["macos-desktop", "--min-free-mib=5", "--min-free-mib", "4"]]
         for arg in ["", "-1", "0.5", "01", "1 --ps other 3", "2147483648", "99999999999999999999"]:

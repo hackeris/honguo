@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stop> [--cold] [--trace] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
+    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop> [--cold] [--trace] [--trace-guest NAME[,NAME]] [--guest-host-pid N] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
     exit 2
 fi
 target=$1
@@ -11,13 +11,15 @@ shift 2
 cold=false
 trace=''
 limits=''
+stacks=''
+guesttrace=''
 while (( $# )); do
     option=${1%%=*}
     value=''
     if [[ $1 == *=* ]]; then
         value=${1#*=}
         if [[ $option == --cold || $option == --trace ]]; then exit 2; fi
-    elif [[ $option == *-mib && $# -ge 2 ]]; then
+    elif [[ ( $option == *-mib || $option == --guest-host-pid || $option == --trace-guest ) && $# -ge 2 ]]; then
         shift
         value=$1
     fi
@@ -25,6 +27,20 @@ while (( $# )); do
     case "$option" in
         --cold) cold=true ;;
         --trace) trace=' --pb honguoDarlingTrace true' ;;
+        --trace-guest)
+            if [[ $command != macos-desktop || -n $guesttrace || ${#value} -gt 127 ||
+                  ! $value =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]]; then
+                printf '%s\n' '--trace-guest requires comma-separated program names for macos-desktop' >&2
+                exit 2
+            fi
+            guesttrace=" --ps honguoTraceGuest $value" ;;
+        --guest-host-pid)
+            if [[ $command != macos-stacks || -n $stacks || ! $value =~ ^[1-9][0-9]{0,9}$ ]] ||
+                (( value <= 1 || value > 2147483647 )); then
+                printf '%s\n' 'macos-stacks requires --guest-host-pid PID' >&2
+                exit 2
+            fi
+            stacks=" --ps honguoGuestHostPid $value" ;;
         --min-free-mib|--min-available-mib|--max-page-tables-mib|--max-page-table-growth-mib)
             case "$option" in
                 --min-free-mib) key=honguoMinFreeMiB ;;
@@ -44,6 +60,10 @@ while (( $# )); do
         *) printf 'Unknown option %s\n' "$option" >&2; exit 2 ;;
     esac
 done
+if [[ $command == macos-stacks && ( -z $stacks || $cold == true ) ]]; then
+    printf '%s\n' 'macos-stacks requires a running desktop and --guest-host-pid PID' >&2
+    exit 2
+fi
 if [[ -n $limits && $command != macos-desktop && $command != macos-limits ]]; then
     printf '%s\n' 'Memory limits require macos-desktop or macos-limits' >&2
     exit 2
@@ -58,7 +78,7 @@ if [[ -n "$trace" && "$command" != darling && "$command" != darling-ipc ]]; then
 fi
 
 case "$command" in
-    status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stop) ;;
+    status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop) ;;
     *) printf 'Unknown command %s\n' "$command" >&2; exit 2 ;;
 esac
 
@@ -71,7 +91,7 @@ if "$cold"; then
 fi
 
 launch=$(timeout 8 "$hdc" -t "$target" shell \
-    "aa start -a EntryAbility -b $bundle --ps honguoCommand $command --ps honguoRequestId $request$trace$limits")
+    "aa start -a EntryAbility -b $bundle --ps honguoCommand $command --ps honguoRequestId $request$trace$limits$stacks$guesttrace")
 if [[ "$launch" != *'start ability successfully'* ]]; then
     printf '%s\n' "$launch" >&2
     exit 1

@@ -5,6 +5,10 @@ export interface MemoryLimits {
   maxPageTableGrowthMiB?: number;
 }
 
+export interface DesktopOptions extends MemoryLimits {
+  traceGuest?: string;
+}
+
 export interface SessionReport extends MemoryLimits {
   limitRevision?: number;
   available: boolean;
@@ -27,7 +31,8 @@ export interface SessionReport extends MemoryLimits {
   signal: number;
 }
 
-export const start: (filesDir: string, mode: number, width: number, height: number, limits?: MemoryLimits) => number;
+export const start: (filesDir: string, mode: number, width: number, height: number, options?: DesktopOptions) => number;
+export const guestStacks: (guestHostPid: number) => number;
 export const setLimits: (limits: MemoryLimits) => number;
 export const install: (filesDir: string, imageFD: number) => number;
 export const installed: (filesDir: string) => boolean;
