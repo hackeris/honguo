@@ -25,6 +25,14 @@ static_assert(!honguo::sessionUi("/usr/sbin/filecoordinationd.backup"));
 static_assert(!honguo::sessionUi("/Applications/Other.app/Contents/MacOS/SecurityAgent"));
 static_assert(!honguo::sessionUi("/usr/libexec/storagekitd-helper"));
 static_assert(!honguo::sessionUi("/usr/libexec/other"));
+static_assert(honguo::sessionUi("/System/Applications/TextEdit.app/Contents/MacOS/TextEdit"));
+static_assert(honguo::sessionUi("/System/Applications/Calculator.app/Contents/MacOS/Calculator"));
+static_assert(honguo::sessionUi("/System/Applications/Utilities/Terminal.app/Contents/MacOS/Terminal"));
+static_assert(!honguo::sessionUi("/System/Applications/Other.app/Contents/MacOS/Helper"));
+static_assert(!honguo::sessionUi("/System/Applications/Other.app/Contents/XPCServices/Other.xpc/Contents/MacOS/Other"));
+static_assert(!honguo::sessionUi("/System/Applications/Other.app/Contents/Helpers/Tool.app/Contents/MacOS/Tool"));
+static_assert(!honguo::sessionUi("/System/Applications/../TextEdit.app/Contents/MacOS/TextEdit"));
+static_assert(!honguo::sessionUi("/System/Applications/.app/Contents/MacOS/"));
 
 int main()
 {

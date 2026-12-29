@@ -5,6 +5,21 @@
 
 namespace honguo {
 
+// macOS ships its GUI apps in two directories. Apply this only to the
+// bundle's main executable, not its helpers or nested XPC services.
+constexpr bool systemApplication(std::string_view path)
+{
+    constexpr std::string_view root = "/System/Applications/";
+    constexpr std::string_view utilities = "Utilities/";
+    constexpr std::string_view suffix = ".app/Contents/MacOS/";
+    if (!path.starts_with(root)) return false;
+    path.remove_prefix(root.size());
+    if (path.starts_with(utilities)) path.remove_prefix(utilities.size());
+    const auto end = path.find(suffix);
+    if (end == std::string_view::npos || end == 0 || path.find('/') < end) return false;
+    return path.substr(end + suffix.size()) == path.substr(0, end);
+}
+
 // The macOS login session spans several processes. Give its UI and
 // synchronous system-volume queries the same host priority as loginwindow
 // and WindowServer. Otherwise the host can kill the agent or its XPC
@@ -12,6 +27,7 @@ namespace honguo {
 // Match complete paths so a user app with the same name is unaffected.
 constexpr bool sessionUi(std::string_view executable)
 {
+    if (systemApplication(executable)) return true;
     constexpr std::string_view paths[] = {
         "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
         "SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
