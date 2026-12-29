@@ -1,0 +1,65 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index 163c3b662ff57b67ea3ba47df9ed6a0afe6fddf5..1d56aa7a6073c1b293a2e3b33e017e0962d57693 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -84,4 +84,8 @@ endif()
+ target_include_directories(ikernel PRIVATE kernel)
+ if(HONGUO_HOST_INCLUDE)
+   target_include_directories(ikernel PRIVATE "${HONGUO_HOST_INCLUDE}")
++  if(NOT HONGUO_EMBED_IKERNEL)
++    include("${HONGUO_HOST_INCLUDE}/ohos/links.cmake")
++    honguo_guest_links(ikernel)
++  endif()
+ endif()
+diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
+index e8780d8b54e0cbe4409d8241cf55902298e9b4fe..ef9f49d471bfd0157b773c8f48837d3ae33ee9c5 100644
+--- a/kernel/bsd.cpp
++++ b/kernel/bsd.cpp
+@@ -989,6 +989,14 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
+   bool follow = !(dflags & (d::O_NOFOLLOW_ | d::O_SYMLINK_));
+   if (int e = at_path_str(dirfd, gpth, follow, host_path)) return Sys::fail(e);
+   int lflags = d::open_flags_to_linux(dflags, host_path);
++#ifdef __OHOS__
++  // O_NOFOLLOW cannot be delegated to the host for a metadata-backed link.
++  if ((lflags & O_NOFOLLOW) && !(lflags & O_PATH)) {
++    struct stat last;
++    if (!lstat(host_path, &last) && S_ISLNK(last.st_mode))
++      return Sys::fail((lflags & O_CREAT) && (lflags & O_EXCL) ? d::EEXIST_ : d::ELOOP_);
++  }
++#endif
+   // Keep O_NOFOLLOW on host open(2) for "/.nofollow/" paths so a concurrent swap of the
+   // final component to a symlink after path::resolve() cannot open or truncate its target.
+   if (path::has_nofollow_prefix(gpth)) lflags |= O_NOFOLLOW;
+diff --git a/kernel/bsd_fd.cpp b/kernel/bsd_fd.cpp
+index d90fbca3f5f561e5412d325c32429d7b9463e0b2..b6715bb0727b72c52908a17baf1005921d6e7891 100644
+--- a/kernel/bsd_fd.cpp
++++ b/kernel/bsd_fd.cpp
+@@ -91,6 +91,13 @@ int64_t getdirentries64(int fd, uint8_t* out, size_t cap, int64_t* base, int* er
+       memcpy(r + 16, &reclen, 2);
+       memcpy(r + 18, &nl, 2);
+       r[20] = e->d_type;
++#ifdef __OHOS__
++      if (e->d_type == DT_REG || e->d_type == DT_UNKNOWN) {
++        struct stat st;
++        if (!fstatat(fd, e->d_name, &st, AT_SYMLINK_NOFOLLOW) && S_ISLNK(st.st_mode))
++          r[20] = DT_LNK;
++      }
++#endif
+       memcpy(r + 21, e->d_name, namlen + 1);
+       if (rec > 21 + namlen + 1) memset(r + 21 + namlen + 1, 0, rec - (21 + namlen + 1));
+       used += rec;
+diff --git a/kernel/bsd_fs.cpp b/kernel/bsd_fs.cpp
+index 0f44ea9a2596aaeddb008e2b1a2827f54d1e7e60..6451e97c90006ce5ab2f32d03c2d2e4b66edf52b 100644
+--- a/kernel/bsd_fs.cpp
++++ b/kernel/bsd_fs.cpp
+@@ -1358,6 +1358,10 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
+ }
+
+ int xattr_name(const char* darwin_name, char* out, size_t cap) {
++#ifdef __OHOS__
++  // The internal link marker is neither guest-visible nor guest-settable.
++  if (!strcmp(darwin_name, "idroid.symlink")) return d::EPERM_;
++#endif
+   const size_t nlen = strlen(darwin_name);
+   if (5 + nlen >= cap) return d::ENAMETOOLONG_;
+   memcpy(out, "user.", 5);

@@ -18,4 +18,12 @@ for test in cache cache_text cache_image panel thread_exit; do
         "$here/$test.cpp" -static -o "$build/check-$test"
     qemu-aarch64 -cpu max "$build/check-$test"
 done
+wrap=()
+for symbol in lstat fstat fstatat readlink readlinkat symlink; do
+    wrap+=("-Wl,--wrap=$symbol")
+done
+"$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
+    -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
+    "$here/links.cpp" "$here/../ohos/links.cpp" "${wrap[@]}" -static -o "$build/check-links"
+qemu-aarch64 -cpu max "$build/check-links"
 python3 "$src/tests/host/test_link_numbers.py"

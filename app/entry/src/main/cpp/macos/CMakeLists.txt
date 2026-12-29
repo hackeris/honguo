@@ -25,6 +25,8 @@ if(active)
     COMMAND "${Python3_EXECUTABLE}" "${port}/upstream.py" resolve VERBATIM)
   add_dependencies(ikernel check_idroid)
   add_library(honguo_ikernel SHARED child.cpp supervisor.cpp $<TARGET_OBJECTS:ikernel>)
+  include("${port}/ohos/links.cmake")
+  honguo_guest_links(honguo_ikernel)
   target_compile_features(honguo_ikernel PRIVATE cxx_std_17)
   target_compile_options(honguo_ikernel PRIVATE -Wall -Wextra -fvisibility=hidden)
   # Keep assembly labels local as well. In particular, a conditional branch to
@@ -43,7 +45,7 @@ if(active)
     COMMAND "${CMAKE_COMMAND}" -E env "OHOS_SDK_NATIVE=${OHOS_SDK_NATIVE}"
             bash "${port}/build-installer.sh" "${ikernel_source}" "${fwprep}"
     DEPENDS "${active}" "${port}/build-installer.sh" "${port}/ohos/installer/adapter.go"
-            "${port}/ohos/installer/tls_arm64.s"
+            "${port}/ohos/installer/links.go" "${port}/ohos/installer/tls_arm64.s"
             "${port}/macos.json" "${port}/upstream.lock" "${port}/patches/series" ${patches}
     VERBATIM)
   add_custom_target(build_fwprep DEPENDS "${fwprep}")
