@@ -8,7 +8,7 @@ import { installMac, isActive, MacOperation } from './MacSession';
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
 type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc' | 'ikernel-host' |
-  'ikernel-cli' | 'ikernel-gpu' | 'macos-echo' | 'macos-shell' | 'macos-install' | 'macos-desktop' | 'macos-stop';
+  'ikernel-cli' | 'ikernel-gpu' | 'macos-echo' | 'macos-shell' | 'macos-metal' | 'macos-install' | 'macos-desktop' | 'macos-stop';
 type DebugLaunch = 'cold' | 'hot';
 
 interface DebugRequest {
@@ -41,7 +41,7 @@ export class DebugControl {
     if (typeof rawCommand !== 'string' || (rawCommand !== 'status' && rawCommand !== 'cli' &&
       rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc' &&
       rawCommand !== 'ikernel-host' && rawCommand !== 'ikernel-cli' && rawCommand !== 'ikernel-gpu' && rawCommand !== 'macos-echo' &&
-      rawCommand !== 'macos-install' && rawCommand !== 'macos-shell' &&
+      rawCommand !== 'macos-install' && rawCommand !== 'macos-shell' && rawCommand !== 'macos-metal' &&
       rawCommand !== 'macos-desktop' && rawCommand !== 'macos-stop')) {
       hilog.warn(0x0, 'HonguoDebug',
         'id=%{public}s command=- launch=%{public}s phase=result status=-22 stage=unknown-command', id, launch);
@@ -135,16 +135,19 @@ export class DebugControl {
         case 'ikernel-gpu':
         case 'ikernel-cli':
         case 'macos-desktop':
+        case 'macos-metal':
         case 'macos-shell':
         case 'macos-install':
         case 'macos-echo': {
           const installing = request.command === 'macos-install';
           const desktop = request.command === 'macos-desktop';
           const mode = request.command === 'ikernel-gpu' ? MacOperation.Graphics : request.command === 'ikernel-cli' ? MacOperation.Fixture :
-            request.command === 'macos-shell' ? MacOperation.Shell : desktop ? MacOperation.Desktop : MacOperation.Echo;
+            request.command === 'macos-metal' ? MacOperation.Metal : request.command === 'macos-shell' ?
+              MacOperation.Shell : desktop ? MacOperation.Desktop : MacOperation.Echo;
+          const refresh = desktop || mode === MacOperation.Metal;
           const id = installing ?
             await installMac(this.filesDir, this.filesDir + '/UniversalMac_27.2.1_26B131_Restore.ipsw') :
-            mac.start(this.filesDir, mode, desktop ? 1280 : 0, desktop ? 800 : 0);
+            mac.start(this.filesDir, mode, refresh ? 1280 : 0, refresh ? 800 : 0);
           if (id < 0) {
             this.log(request, 'result', id, 'start-session', '');
             break;

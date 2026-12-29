@@ -64,8 +64,10 @@ struct FaultStats {
 
 struct Scratch {
     std::string path;
+    std::string guestProbe;
     ~Scratch()
     {
+        if (!guestProbe.empty()) unlink(guestProbe.c_str());
         if (!path.empty()) {
             nftw(path.c_str(), [](const char *p, const struct stat *, int, struct FTW *) {
                 return remove(p);
@@ -73,6 +75,34 @@ struct Scratch {
         }
     }
 };
+
+#if defined(HONGUO_TEST_ROOT) && defined(HONGUO_VGPU)
+extern "C" const unsigned char honguo_metal_start[], honguo_metal_end[];
+
+int prepareMetalProbe(const std::string &root, Scratch &scratch)
+{
+    std::string path = root + "/.honguo-metal-XXXXXX";
+    int fd = mkstemp(path.data());
+    if (fd < 0) return errno;
+    scratch.guestProbe = path;
+    const size_t length = reinterpret_cast<uintptr_t>(honguo_metal_end) -
+        reinterpret_cast<uintptr_t>(honguo_metal_start);
+    size_t offset = 0;
+    int error = 0;
+    while (offset < length) {
+        ssize_t bytes = write(fd, honguo_metal_start + offset, length - offset);
+        if (bytes < 0 && errno == EINTR) continue;
+        if (bytes <= 0) {
+            error = bytes < 0 ? errno : EIO;
+            break;
+        }
+        offset += static_cast<size_t>(bytes);
+    }
+    if (!error && fchmod(fd, 0500)) error = errno;
+    if (close(fd) && !error) error = errno;
+    return error;
+}
+#endif
 
 int arguments(const Request &request, const char *dir, Scratch &scratch, std::vector<std::string> &args)
 {
@@ -107,6 +137,12 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
         args.insert(args.end(), {"--panel-socket", system + "/panel.sock", "--audio-socket",
             system + "/audio.sock", "--panel", std::to_string(request.width) + "x" +
             std::to_string(request.height) + "@120", "--touch-rotate", "0", "/sbin/launchd"});
+#if defined(HONGUO_TEST_ROOT) && defined(HONGUO_VGPU)
+    } else if (request.mode == Mode::Metal) {
+        if (int error = prepareMetalProbe(root, scratch)) return error;
+        args.insert(args.end(), {"--gpu", system + "/gpu.sock", "--scratch", scratch.path,
+            "--log", "missing,vm", scratch.guestProbe.substr(root.size())});
+#endif
     } else if (request.mode == Mode::Shell) {
         // Exercise exec, spawned processes, libpthread and system metadata.
         // No user-provided string is ever interpreted by the shell.
@@ -222,6 +258,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     output.closeWriter();
     log.closeWriter();
 #ifdef HONGUO_TEST_ROOT
+    if (request.mode == Mode::Metal) log.diagnostics.beginTrace(std::string(dir) + "/honguo-metal.log");
     if (request.mode == Mode::Desktop) log.diagnostics.beginTrace(std::string(dir) + "/honguo-boot.log");
 #endif
     report.pid = pid;
@@ -282,6 +319,8 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     if (request.mode == Mode::Echo && strcmp(report.output, HONGUO_GUEST_ARGUMENT "\n")) return EPROTO;
     if (request.mode == Mode::Shell && strcmp(report.output,
         "Darwin 27.2.0 arm64\n27.2.1\nHonguo macOS shell\n")) return EPROTO;
+    if (request.mode == Mode::Metal && !report.exitCode &&
+        strcmp(report.output, "device queue submitted readback OK\n")) return EPROTO;
     return report.exitCode == 0 ? 0 : EIO;
 }
 

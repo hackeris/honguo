@@ -124,7 +124,7 @@ extern "C" __attribute__((visibility("default"))) void NativeChildProcess_MainPr
     if (poll(&input, 1, 10000) <= 0 ||
         recv(fd, &request, sizeof request, MSG_DONTWAIT | MSG_TRUNC) != sizeof request ||
         request.dir[0] != '/' || request.dir[sizeof request.dir - 1] ||
-        (request.mode != honguo::Mode::Graphics && request.mode != honguo::Mode::Desktop)) {
+        (request.mode != honguo::Mode::Graphics && !honguo::needsGraphics(request.mode))) {
         close(fd);
         return;
     }

@@ -1,0 +1,9 @@
+--- !tapi-tbd
+# SPDX-License-Identifier: GPL-3.0-or-later
+tbd-version: 4
+targets: [ arm64-macos ]
+install-name: '/usr/lib/libSystem.B.dylib'
+exports:
+  - targets: [ arm64-macos ]
+    symbols: [ _write, _dlopen, _dlsym, _dlerror, dyld_stub_binder ]
+...

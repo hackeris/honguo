@@ -54,7 +54,7 @@ static void run(NativeChildProcess_Args args, bool refresh)
         pollfd input{control, POLLIN, 0};
         if (image >= 0 || poll(&input, 1, 10000) <= 0 ||
             recv(control, &request, sizeof request, MSG_TRUNC | MSG_DONTWAIT) != sizeof request ||
-            request.mode != honguo::Mode::Desktop) return;
+            !honguo::needsGraphics(request.mode)) return;
     }
     HonguoProgress(control, "open", 0, 0);
     char diagnostic[sizeof lastProgress.diagnostic]{};

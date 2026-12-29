@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 || $# -gt 4 ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-install|macos-desktop|macos-stop> [--cold] [--trace]\n' "$0" >&2
+    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-stop> [--cold] [--trace]\n' "$0" >&2
     exit 2
 fi
 target=$1
@@ -23,7 +23,7 @@ if [[ -n "$trace" && "$command" != darling && "$command" != darling-ipc ]]; then
 fi
 
 case "$command" in
-    status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-install|macos-desktop|macos-stop) ;;
+    status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-stop) ;;
     *) printf 'Unknown command %s\n' "$command" >&2; exit 2 ;;
 esac
 
@@ -48,7 +48,7 @@ if [[ "$command" == darling || "$command" == darling-ipc ]]; then
     wait_seconds=150
 elif [[ "$command" == ikernel-cli ]]; then
     wait_seconds=85
-elif [[ "$command" == macos-echo || "$command" == macos-shell ]]; then
+elif [[ "$command" == macos-echo || "$command" == macos-shell || "$command" == macos-metal ]]; then
     wait_seconds=270
     interval=1
 elif [[ "$command" == macos-install ]]; then

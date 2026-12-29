@@ -15,7 +15,7 @@ endif()
 if(gpu_active)
   file(GLOB_RECURSE gpu_patches CONFIGURE_DEPENDS "${port}/gpu/patches/*")
   set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS
-    "${gpu_active}" "${port}/gpu/trees.json" "${port}/gpu/build.py" ${gpu_patches})
+    "${gpu_active}" "${port}/gpu/trees.json" "${port}/gpu/build.py" "${port}/gpu/spirv.rs" ${gpu_patches})
   execute_process(COMMAND "${Python3_EXECUTABLE}" "${port}/gpu/build.py" resolve
     RESULT_VARIABLE result OUTPUT_VARIABLE gpu_dir OUTPUT_STRIP_TRAILING_WHITESPACE)
   if(NOT result EQUAL 0)
@@ -29,6 +29,23 @@ if(gpu_active)
   add_library(reims_vgpu SHARED IMPORTED)
   set_target_properties(reims_vgpu PROPERTIES IMPORTED_LOCATION "${gpu_dir}/libreims_vgpu.so")
   target_link_libraries(honguo_graphics PRIVATE reims_vgpu)
+  honguo_link_sockets(honguo_graphics)
+  if(CMAKE_BUILD_TYPE STREQUAL "Debug")
+    set(fixture "${CMAKE_CURRENT_SOURCE_DIR}/../fixtures")
+    set(llvm "${OHOS_SDK_NATIVE}/llvm/bin")
+    set(metal_probe "${CMAKE_CURRENT_BINARY_DIR}/metal-probe.macho")
+    configure_file("${fixture}/metal_probe.tbd.in" metal_probe.tbd COPYONLY)
+    configure_file("${fixture}/metal_probe.S.in" embed_metal.S @ONLY)
+    add_custom_command(OUTPUT "${metal_probe}"
+      BYPRODUCTS "${CMAKE_CURRENT_BINARY_DIR}/metal-probe.o"
+      COMMAND "${llvm}/clang" --target=arm64-apple-macos13 -O2 -ffreestanding -fno-stack-protector
+        -c "${fixture}/metal_probe.c" -o metal-probe.o
+      COMMAND "${llvm}/ld64.lld" -arch arm64 -platform_version macos 13.0 13.0
+        -o "${metal_probe}" metal-probe.o metal_probe.tbd
+      DEPENDS "${fixture}/metal_probe.c" "${CMAKE_CURRENT_BINARY_DIR}/metal_probe.tbd" VERBATIM)
+    set_source_files_properties("${CMAKE_CURRENT_BINARY_DIR}/embed_metal.S" PROPERTIES OBJECT_DEPENDS "${metal_probe}")
+    target_sources(honguo_ikernel PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/embed_metal.S")
+  endif()
   set(host "${ikernel_source}/gpu/host")
   set(reims "${gpu_dir}/reims-vgpu")
   target_include_directories(honguo_graphics PRIVATE "${port}" "${ikernel_source}/kernel" "${host}"

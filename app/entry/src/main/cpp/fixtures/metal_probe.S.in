@@ -1,0 +1,11 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+.section .rodata
+.balign 16
+.global honguo_metal_start
+.hidden honguo_metal_start
+honguo_metal_start:
+.incbin "@metal_probe@"
+.global honguo_metal_end
+.hidden honguo_metal_end
+honguo_metal_end:
+.section .note.GNU-stack,"",%progbits

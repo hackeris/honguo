@@ -106,7 +106,7 @@ int launch(std::string dir, Request request, int image, bool prepared)
     control = sockets[0];
     deadline = Clock::now() + std::chrono::seconds(15);
 #ifdef HONGUO_VGPU
-    pendingGpu = request.mode == Mode::Desktop && prepared && graphics < 0;
+    pendingGpu = needsGraphics(request.mode) && prepared && graphics < 0;
 #endif
 #if defined(HONGUO_TEST_ROOT) || defined(HONGUO_VGPU)
     if (pendingGpu || request.mode == Mode::Graphics) {
@@ -127,7 +127,7 @@ int launch(std::string dir, Request request, int image, bool prepared)
     }
 #endif
     const bool installing = request.mode == Mode::Install;
-    const bool preparing = request.mode == Mode::Desktop && !prepared;
+    const bool preparing = needsGraphics(request.mode) && !prepared;
     if (preparing) {
         pendingDir = dir;
         pendingDesktop = request;

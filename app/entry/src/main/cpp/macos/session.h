@@ -9,9 +9,16 @@ inline constexpr char kChild[] = "libhonguo_ikernel.so:RunHonguoSession";
 inline constexpr char kImage[] = "macImage";
 inline constexpr char kInstaller[] = "libhonguo_installer.so:RunHonguoInstaller";
 inline constexpr char kRefresh[] = "libhonguo_installer.so:RunHonguoRefresh";
-enum class Mode : int32_t { Fixture = 1, Echo, Desktop, Install, Shell, Graphics };
+enum class Mode : int32_t { Fixture = 1, Echo, Desktop, Install, Shell, Graphics, Metal };
+inline bool needsGraphics(Mode mode)
+{
+    return mode == Mode::Desktop || mode == Mode::Metal;
+}
 inline bool isGuestMode(Mode mode)
 {
+#if defined(HONGUO_TEST_ROOT) && defined(HONGUO_VGPU)
+    if (mode == Mode::Metal) return true;
+#endif
     return mode == Mode::Fixture || mode == Mode::Echo || mode == Mode::Desktop || mode == Mode::Shell;
 }
 inline bool isSessionMode(Mode mode)
