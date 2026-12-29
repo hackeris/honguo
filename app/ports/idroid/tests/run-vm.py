@@ -22,11 +22,18 @@ def main():
     parser.add_argument("--module", type=Path, help="virtio_blk.ko matching the Linux kernel")
     parser.add_argument("--timeout", type=int, default=90)
     parser.add_argument("--memory", type=int, default=4096)
+    parser.add_argument("--cpus", type=int, default=4, choices=range(1, 17))
+    parser.add_argument("--faults", action="store_true", help="log fatal Linux signals inside the disposable VM")
+    parser.add_argument("--check-panel", action="store_true",
+                        help="require a complete non-uniform frame on /mac/panel.sock")
     parser.add_argument("guest", nargs=argparse.REMAINDER, help="-- [ikernel options] /guest/path args...")
     args = parser.parse_args()
     guest = args.guest[1:] if args.guest[:1] == ["--"] else args.guest
     if bool(guest) != bool(args.disk):
         parser.error("--disk requires guest arguments, and vice versa")
+    if args.check_panel and not any(guest[i:i+2] == ["--panel-socket", "/mac/panel.sock"]
+                                    for i in range(len(guest) - 1)):
+        parser.error("--check-panel requires --panel-socket /mac/panel.sock")
     with tempfile.TemporaryDirectory(prefix="honguo-vm-") as tmp:
         root = Path(tmp)
         subprocess.run(["aarch64-linux-gnu-gcc", "-Wall", "-Wextra", "-Werror",
@@ -34,10 +41,19 @@ def main():
                         CPP / "fixtures/ikernel_guest.S", CPP / "host/ikernel_probe.c",
                         CPP / "host/ikernel_probe_entry.S", "-o", root / "init"], check=True)
         shutil.copy(args.ikernel, root / "ikernel")
-        command = ["qemu-system-aarch64", "-machine", "virt", "-cpu", "max", "-smp", "4",
+        if args.check_panel:
+            sdk = Path(os.environ.get("DEVECO_SDK_HOME", "/apps/harmony/sdk"))
+            native = Path(os.environ.get("OHOS_SDK_NATIVE", sdk / "default/openharmony/native"))
+            subprocess.run([native / "llvm/bin/clang++", "--target=aarch64-linux-ohos",
+                            "--sysroot=" + str(native / "sysroot"), "-std=c++20", "-O2", "-static",
+                            "-Wall", "-Wextra", "-Werror", "-fno-exceptions", "-fno-rtti",
+                            "-I", CPP / "macos", HERE / "vm_panel.cpp", "-o", root / "panel"], check=True)
+        command = ["qemu-system-aarch64", "-machine", "virt", "-cpu", "max", "-smp", str(args.cpus),
                    "-m", str(args.memory), "-nodefaults", "-nographic", "-serial", "stdio", "-monitor",
                    "none", "-kernel", args.kernel, "-initrd", root / "boot.cpio",
                    "-append", "console=ttyAMA0 quiet panic=-1", "-no-reboot"]
+        if args.faults:
+            command[command.index("-append")+1] = "console=ttyAMA0 loglevel=7 print-fatal-signals=1 panic=-1"
         if args.disk:
             if args.module:
                 shutil.copy(args.module, root / "virtio_blk.ko")

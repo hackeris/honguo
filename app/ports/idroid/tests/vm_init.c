@@ -121,18 +121,34 @@ int main(void)
         }
     }
     close(output[0]);
+    pid_t panel = -1;
+    if (access("/panel", X_OK) == 0) {
+        panel = fork();
+        require(panel >= 0, "fork panel");
+        if (!panel) {
+            execl("/panel", "/panel", NULL);
+            _exit(127);
+        }
+    }
     int status;
     struct rusage usage = {};
     while (1) {
         pid_t ended = wait4(-1, &status, 0, &usage);
         if (ended == pid) break;
+        if (panel > 0 && ended == panel) {
+            int received = WIFEXITED(status) && WEXITSTATUS(status) == 0;
+            printf("panel status=%d peakRssKiB=%ld\n", status, usage.ru_maxrss);
+            puts(received ? "HONGUO_VM=PASS" : "HONGUO_VM=FAIL");
+            reboot(RB_POWER_OFF);
+            return !received;
+        }
         require(ended > 0 || errno == EINTR, "waitpid");
     }
     if (fixture) printf("guest stdout=[%s]\n", actual);
     int code = WIFEXITED(status) ? WEXITSTATUS(status) : -WTERMSIG(status);
     printf("guest exit=%d peakRssKiB=%ld\n", code, usage.ru_maxrss);
     int ok = fixture ? (code == HONGUO_GUEST_EXIT && total == sizeof HONGUO_GUEST_ARGUMENT - 1 &&
-        !memcmp(actual, HONGUO_GUEST_ARGUMENT, total)) : code == 0;
+        !memcmp(actual, HONGUO_GUEST_ARGUMENT, total)) : (panel < 0 && code == 0);
     puts(ok ? "HONGUO_VM=PASS" : "HONGUO_VM=FAIL");
     reboot(RB_POWER_OFF);
     return !ok;
