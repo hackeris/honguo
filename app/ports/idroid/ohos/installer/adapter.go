@@ -22,6 +22,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"io/fs"
 	"net"
 	"net/url"
 	"os"
@@ -231,6 +232,13 @@ func refreshDesktop(dest string, model macBaseline, width, height uint32, fd C.i
 	}
 	if info, err := os.Stat(window); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
 		return syscall.ENOEXEC
+	}
+	assets, err := fs.Sub(guestFiles, "honguo-guest")
+	if err != nil {
+		return err
+	}
+	if err := syncGuestFiles(root, assets); err != nil {
+		return err
 	}
 	if err := ensureMacGuestJobs(root); err != nil {
 		return err

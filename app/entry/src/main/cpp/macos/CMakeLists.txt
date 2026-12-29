@@ -44,11 +44,13 @@ if(active)
   include("${CMAKE_CURRENT_SOURCE_DIR}/graphics.cmake")
 
   set(fwprep "${CMAKE_CURRENT_BINARY_DIR}/libhonguo_fwprep.a")
+  file(GLOB guest_archive CONFIGURE_DEPENDS "${store}/guest.zip")
   add_custom_command(OUTPUT "${fwprep}"
     COMMAND "${CMAKE_COMMAND}" -E env "OHOS_SDK_NATIVE=${OHOS_SDK_NATIVE}"
             bash "${port}/build-installer.sh" "${ikernel_source}" "${fwprep}"
     DEPENDS "${active}" "${port}/build-installer.sh" "${port}/ohos/installer/adapter.go"
             "${port}/ohos/installer/links.go" "${port}/ohos/installer/tls_arm64.s"
+            "${port}/ohos/installer/guest.go" "${port}/guest.py" "${port}/guest.lock" ${guest_archive}
             "${port}/macos.json" "${port}/upstream.lock" "${port}/patches/series" ${patches}
     VERBATIM)
   add_custom_target(build_fwprep DEPENDS "${fwprep}")

@@ -15,6 +15,7 @@ import (
 	"path/filepath"
 	"syscall"
 	"testing"
+	"testing/fstest"
 )
 
 func TestHonguoNativeIndex(t *testing.T) {
@@ -126,6 +127,52 @@ func TestHonguoInstallerPreflight(t *testing.T) {
 	}
 	if err := prepareMac(f, dir, -1, 0, 0); !errors.Is(err, syscall.EEXIST) {
 		t.Fatalf("existing system returned %v", err)
+	}
+	if err := prepareMac(nil, dir, -1, 8192, 1); !errors.Is(err, syscall.EINVAL) {
+		t.Fatalf("invalid display returned %v", err)
+	}
+	if err := prepareMac(nil, dir, -1, 1280, 800); err == nil {
+		t.Fatal("service refresh accepted an incomplete root")
+	}
+}
+
+func TestHonguoGuestAssets(t *testing.T) {
+	root := t.TempDir()
+	const binary = "usr/libexec/idroid-mac-input"
+	const resources = "System/Library/Extensions/fixture/Contents/_CodeSignature/CodeResources"
+	files := fstest.MapFS{
+		binary:    {Data: []byte("helper")},
+		resources: {Data: []byte("resources")},
+	}
+	if err := syncGuestFiles(root, files); err != nil {
+		t.Fatal(err)
+	}
+	for path, mode := range map[string]os.FileMode{binary: 0555, resources: 0444} {
+		meta, err := os.Stat(filepath.Join(root, path))
+		if err != nil || meta.Mode().Perm() != mode {
+			t.Fatalf("%s: %v %v", path, meta, err)
+		}
+		if err := syncGuestFiles(root, files); err != nil {
+			t.Fatal(err)
+		}
+		again, err := os.Stat(filepath.Join(root, path))
+		if err != nil || !os.SameFile(meta, again) {
+			t.Fatal("unchanged file replaced")
+		}
+	}
+	files[binary].Data = []byte("update")
+	if err := syncGuestFiles(root, files); err != nil {
+		t.Fatal(err)
+	}
+	if got, err := os.ReadFile(filepath.Join(root, binary)); err != nil || !bytes.Equal(got, files[binary].Data) {
+		t.Fatal("binary not refreshed")
+	}
+	other := t.TempDir()
+	if err := putLink("/outside", filepath.Join(other, "usr")); err != nil {
+		t.Fatal(err)
+	}
+	if err := syncGuestFiles(other, files); !errors.Is(err, syscall.ENOTDIR) {
+		t.Fatalf("accepted a link in the destination path: %v", err)
 	}
 }
 

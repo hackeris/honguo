@@ -1,0 +1,14 @@
+diff --git a/tools/fwprep/with-apfs.sh b/tools/fwprep/with-apfs.sh
+index 033714b918a65445c23be7ef9b0a2a31c601cf32..a93bca98be209d70d63c428fadc65179278dda74 100755
+--- a/tools/fwprep/with-apfs.sh
++++ b/tools/fwprep/with-apfs.sh
+@@ -27,6 +27,9 @@ fi
+ # path so the binary contains neither a local directory nor a random suffix.
+ mkdir "$tmp/fwprep"
+ cp -R go.mod go.sum *.go aea lzraven "$tmp/fwprep/"
++if [ -d honguo-guest ]; then
++	cp -R honguo-guest "$tmp/fwprep/"
++fi
+ cd "$tmp/fwprep"
+ go mod edit -replace="$module=../apfs"
+ go "$command" "$@"
