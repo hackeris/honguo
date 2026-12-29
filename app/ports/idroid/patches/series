@@ -35,3 +35,4 @@ ohos-cache-metadata.patch
 arm64-signal-record-bytes.patch
 ohos-cache-data-usage.patch
 ohos-cache-pager.patch
+ohos-fileport-relay.patch

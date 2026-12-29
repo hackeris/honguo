@@ -54,6 +54,22 @@ WindowServer 被 OOM 回收。此时 `MemAvailable` 仍有数 GiB。尚未证实
 | 热启动和会话内更新 | 同一个桌面 PID，监督进程确认的 revision 从 0 依次变为 1、2、3，单项更新保留另外三项。最后的 420、1450、408、184 MiB 成为后续默认值。 |
 | 桌面 | 外部首轮 123 次采样，应用 UID 下最多 72 个有驻留内存的进程，系统 `GpuTotalUsed` 最高约 253 MiB。约 3 分钟时有首帧，仍无颜色变化。随后观察到 82 个进程，已启动 MenuBarAgent 和 PreloginSystemBannerRenderer。 |
 
+## macOS 监听套接字交付
+
+2026-12-29 在 Pad 对 `systemkeychain` 进行定向跟踪。改动前连续四次
+`fileport_makefd` 返回 Darwin errno 78，监听描述符为 -1，随后 `trustd` 等待读取，
+`tccd`、WindowServer 和 `loginwindow` 依次等待回复。同一调用在 ARM64 Linux 对照中返回 5。
+Sandbox 的真机系统调用记录也将 `pidfd_getfd` 标为 ENOSYS。
+
+强制在 OHOS 选用 iDroid 原有的 SCM_RIGHTS 中继后，Pad 调试包
+`65369ffaa09edab9fc140ed97219bbcf43379a5cc9426854ee8b15c66ea552aa`
+记录到 `fileport_makefd` 返回 4，至少三次 `accept` 成功。
+WindowServer 主线程已进入服务循环，登录横幅进程在约 20 秒时启动。
+随后 `loginwindow` 等待 LaunchServices，`lsd` 的采样栈位于 FileIDTree 请求。
+内核记录到 `launchd` 派生时分配失败并触发 OOM，后台来宾服务收到 signal 9。
+调试时通过热更新将可用内存下限调至 16384 MiB，收到 revision 1，监督进程以
+`memory-available` 结束桌面。应分别统计内核回收和这次主动停止。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含

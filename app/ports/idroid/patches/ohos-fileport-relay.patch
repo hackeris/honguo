@@ -1,0 +1,40 @@
+diff --git a/kernel/fileport.cpp b/kernel/fileport.cpp
+index 9896accda9066a2d014d893d4a91caaed24a3b6f..17a14661b1fe0aa77b349ce9860e0d5b26e4de40 100644
+--- a/kernel/fileport.cpp
++++ b/kernel/fileport.cpp
+@@ -351,12 +351,21 @@ void init(bool try_pidfd) {
+     if (!private_pair(q.send, q.receive, nshared ? kPrivate : 2048)) break;
+     ++nshared;
+   }
++#ifdef __OHOS__
++  // The OHOS ability may be able to duplicate its own descriptor but
++  // pidfd_getfd is unavailable between the guest host processes. Use the
++  // inherited SCM_RIGHTS relay for the lifetime of this session.
++  try_pidfd = false;
++#endif
+   if (try_pidfd && can_duplicate()) return;
+   if (private_pair(client, server)) {
+     pthread_t t;
+     if (!setsockopt(client, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout) &&
+         !create_host_thread(&t, nullptr, serve, nullptr)) {
+       pthread_detach(t);
++#ifdef HONGUO_DEBUG_FAULTS
++      ILOG(kLoad, "fileport: SCM_RIGHTS relay ready, %u shared queues", nshared);
++#endif
+       return;
+     }
+     close(client);
+@@ -490,6 +499,13 @@ int copy(uint64_t key, bool* duplicated, int exec_slot) {
+   if (!e.owner) return finish(shared_fd);
+   if (e.owner != getpid()) {
+     if (client >= 0) remote = request(key, Op::Copy);
++#ifdef HONGUO_DEBUG_FAULTS
++    if (remote < 0) {
++      int error = errno;
++      ILOG(kLoad, "fileport: copy failed, relay=%d queued=%d error=%d", client >= 0, e.queued, error);
++      errno = error;
++    }
++#endif
+     if (remote < 0 || !e.queued) return finish(remote);
+     // pidfd_getfd can put the queue itself in the vacated destination.
+     if (remote == exec_slot) {

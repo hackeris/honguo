@@ -32,4 +32,11 @@ done
     -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
     "$here/links.cpp" "$here/../ohos/links.cpp" "${wrap[@]}" -static -o "$build/check-links"
 qemu-aarch64 -cpu max "$build/check-links"
+# The upstream fileport test exercises both its default transport and
+# the explicit SCM_RIGHTS relay, including low RLIMIT_NOFILE and fork.
+"$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
+    -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I"$here/.." -I"$src/kernel" -static "$src/tests/host/fileporttest.cpp" \
+    "$src"/kernel/{fileport,ipc,shm,counter,log}.cpp -o "$build/check-fileport"
+qemu-aarch64 -cpu max "$build/check-fileport"
 python3 "$src/tests/host/test_link_numbers.py"
