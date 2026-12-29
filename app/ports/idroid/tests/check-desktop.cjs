@@ -6,6 +6,8 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
 const vm = require('node:vm');
+const storage = new Map();
+let barsSupported = true;
 const sdk = process.env.DEVECO_SDK_HOME || '/apps/harmony/sdk';
 const ts = require(path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
 const source = path.resolve(__dirname, '../../../entry/src/main/ets/host');
@@ -19,6 +21,8 @@ function load(name, modules = {}) {
   const exports = {};
   vm.runInNewContext(result.outputText, {
     exports,
+    canIUse: capability => capability === 'SystemCapability.Window.SessionManager' && barsSupported,
+    AppStorage: { setOrCreate: (key, value) => storage.set(key, value) },
     require(id) {
       assert(Object.hasOwn(modules, id), id);
       return modules[id];
@@ -37,7 +41,7 @@ for (const [w, h] of [[2800, 1840], [1840, 2800], [1920, 1080], [320, 240], [102
   assert(fit.width <= w && fit.height <= h && (fit.width === w || fit.height === h));
   assert(Math.abs(fit.width / fit.height - ratio) < 1e-6);
   if (w >= 800 && h >= 600) assert(fit.width * fit.height > w * h * 0.985);
-  for (const width of [44, 272]) {
+  for (const width of [44, 272, 316]) {
     for (const dx of [-5000, -23, 0, 8, 8000]) {
       const x = movedCenter(w / 2, dx, w, width);
       for (const extent of [w, h]) {
@@ -52,9 +56,9 @@ assert.equal(guestSize(2800, 1840).height, 840);
 
 const status = { UNDEFINED: 0, FULL_SCREEN: 1, MAXIMIZE: 2, FLOATING: 4, SPLIT_SCREEN: 5 };
 const view = { ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER: 3, EXIT_IMMERSIVE: 1 };
-const deviceInfo = { deviceType: 'tablet', DeviceTypes: { TYPE_2IN1: '2in1' } };
+const deviceInfo = { deviceType: 'tablet', DeviceTypes: { TYPE_2IN1: '2in1', TYPE_TABLET: 'tablet' } };
 const display = { getDisplayByIdSync: () => ({ width: 2800, height: 1840 }) };
-const window = { WindowStatusType: status, MaximizePresentation: view, AvoidAreaType: { TYPE_NAVIGATION_INDICATOR: 4 } };
+const window = { WindowStatusType: status, MaximizePresentation: view, AvoidAreaType: { TYPE_SYSTEM: 0, TYPE_NAVIGATION_INDICATOR: 4 } };
 const { DesktopWindow } = load('DesktopWindow.ets', {
   './DesktopGeometry': geometry,
   '@kit.ArkUI': { display, window },
@@ -66,6 +70,8 @@ function attach(mode, initial = {}) {
   const log = [];
   const main = {
     log, mode,
+    on(event, cb) { assert.equal(event, 'windowStatusChange'); main.onStatus = cb; },
+    off(event, cb) { assert.equal(event, 'windowStatusChange'); assert.equal(cb, main.onStatus); main.onStatus = undefined; },
     getWindowProperties: () => ({ isLayoutFullScreen: false, isFullScreen: false, ...initial }),
     getWindowStatus: () => main.mode,
     getWindowAvoidArea: () => ({ bottomRect: { height: 8 } }),
@@ -82,12 +88,29 @@ function attach(mode, initial = {}) {
 }
 
 async function checkWindow() {
-  const { show, detach } = DesktopWindow;
+  const { show, toggle, detach } = DesktopWindow;
+  const available = () => storage.get('mac-fullscreen-available');
+  const fullscreen = () => storage.get('mac-fullscreen');
   const main = attach(status.FULL_SCREEN);
   assert.equal(DesktopWindow.size().height, 840);
   await Promise.all([show(true), show(true), show(false), show(false)]);
   assert.deepEqual(main.log, ['layout true', 'status false', 'navigationIndicator false',
     'navigationIndicator true', 'status true', 'layout false']);
+  detach();
+  const buttons = attach(status.FULL_SCREEN);
+  buttons.getWindowAvoidArea = type => ({ bottomRect: { height: type === 0 ? 38 : 0 },
+    leftRect: { width: 0 }, rightRect: { width: 0 } });
+  buttons.getWindowDecorVisible = () => true;
+  buttons.setWindowDecorVisible = value => buttons.log.push('decor ' + value);
+  await show(true);
+  assert(available() && fullscreen());
+  await toggle();
+  assert(available() && !fullscreen());
+  assert.deepEqual(buttons.log, ['decor false', 'layout true', 'status false', 'navigation false',
+    'navigation true', 'status true', 'layout false', 'decor true']);
+  await Promise.all([toggle(), toggle(), show(false)]);
+  assert.deepEqual(buttons.log.slice(8), buttons.log.slice(0, 8));
+  assert(!available() && !buttons.onStatus);
   detach();
   const hidden = attach(status.FULL_SCREEN, { isLayoutFullScreen: true, isFullScreen: true });
   hidden.getWindowAvoidArea = () => ({ bottomRect: { height: 0 }, leftRect: { width: 0 }, rightRect: { width: 0 } });
@@ -95,8 +118,17 @@ async function checkWindow() {
   await show(false);
   assert.deepEqual(hidden.log, []);
   detach();
+  barsSupported = false;
+  const unavailable = attach(status.FULL_SCREEN);
+  await show(true);
+  await show(false);
+  assert.deepEqual(unavailable.log, ['layout true', 'layout false']);
+  detach();
+  barsSupported = true;
   const split = attach(status.SPLIT_SCREEN);
   await show(true);
+  assert(!available());
+  await toggle();
   await show(false);
   assert.deepEqual(split.log, []);
   detach();
@@ -110,9 +142,24 @@ async function checkWindow() {
   }
   const pc = attach(status.FLOATING);
   await show(true);
+  assert(available() && fullscreen());
+  pc.mode = status.SPLIT_SCREEN;
+  pc.onStatus(pc.mode);
+  assert(!available() && !fullscreen());
   pc.mode = status.FLOATING;
+  pc.onStatus(pc.mode);
+  assert(available() && !fullscreen());
   await show(false);
   assert.deepEqual(pc.log, ['maximize 3']);
+  detach();
+  const resize = attach(status.FLOATING);
+  await show(true);
+  await toggle();
+  assert(available() && !fullscreen());
+  await toggle();
+  assert(available() && fullscreen());
+  await show(false);
+  assert.deepEqual(resize.log, ['maximize 3', 'recover', 'maximize 3', 'recover']);
   detach();
   deviceInfo.deviceType = 'tablet';
   const stale = attach(status.FULL_SCREEN);
@@ -125,6 +172,6 @@ async function checkWindow() {
   await show(true);
   await show(false);
   assert.deepEqual(next.log, ['status false', 'navigationIndicator false', 'navigationIndicator true', 'status true']);
-  console.log('desktop: aspect, drag, tablet bars, split, system maximize, recovery and stage replacement OK');
+  console.log('desktop: aspect, drag, tablet gestures and buttons, immersive toggle, split, system maximize, recovery and stage replacement OK');
 }
 checkWindow().catch(e => { console.error(e); process.exitCode = 1; });

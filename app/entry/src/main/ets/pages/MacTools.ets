@@ -20,6 +20,9 @@ export struct MacTools {
   onKeyboard: () => void = () => {};
   onStop: () => void = () => {};
 
+  @StorageProp('mac-fullscreen-available') private canToggle: boolean = false;
+  @StorageProp('mac-fullscreen') private fullscreen: boolean = false;
+  onToggle: () => void = () => {};
   @State private open: boolean = false;
   @State private x: number = AppStorage.get<number>('mac-tools-x') ?? 1;
   @State private y: number = AppStorage.get<number>('mac-tools-y') ?? 0.43;
@@ -27,11 +30,12 @@ export struct MacTools {
   private startY: number = 0;
 
   private diameter(): number {
-    return Math.max(24, Math.min(40, (this.areaWidth - 52) / 6));
+    const count = this.canToggle ? 7 : 6;
+    return Math.max(24, Math.min(40, (this.areaWidth - 28) / count - 4));
   }
 
   private barWidth(): number {
-    return this.open ? 6 * this.diameter() + 32 : 44;
+    return this.open ? (this.canToggle ? 7 : 6) * (this.diameter() + 4) + 8 : 44;
   }
 
   private barHeight(): number {
@@ -44,6 +48,11 @@ export struct MacTools {
 
   private top(): number {
     return dockOffset(this.y, this.areaHeight, this.barHeight());
+  }
+
+  private rememberPosition(): void {
+    AppStorage.setOrCreate('mac-tools-x', this.x);
+    AppStorage.setOrCreate('mac-tools-y', this.y);
   }
 
   private select(mode: Input): void {
@@ -77,6 +86,14 @@ export struct MacTools {
           this.open = false;
           this.onKeyboard();
         } })
+      if (this.canToggle) {
+        this.Tool({ id: 'mac-fullscreen-toggle',
+          icon: this.fullscreen ? $r('sys.symbol.exit_full_screen') : $r('sys.symbol.full_screen'),
+          label: this.fullscreen ? '退出全屏' : '全屏', active: this.fullscreen, tap: () => {
+            this.open = false;
+            this.onToggle();
+          } })
+      }
       this.Tool({ id: 'stop-macos', icon: $r('sys.symbol.power'), label: '停止 macOS',
         active: false, tap: () => this.onStop() })
       this.Tool({ id: 'mac-tools-hide', icon: $r('sys.symbol.chevron_right'), label: '收起桌面工具',
@@ -111,10 +128,8 @@ export struct MacTools {
           this.x = movedCenter(this.startX, e.offsetX, this.areaWidth, this.barWidth());
           this.y = movedCenter(this.startY, e.offsetY, this.areaHeight, this.barHeight());
         })
-        .onActionEnd(() => {
-          AppStorage.setOrCreate('mac-tools-x', this.x);
-          AppStorage.setOrCreate('mac-tools-y', this.y);
-        }))
+        .onActionEnd(() => this.rememberPosition())
+        .onActionCancel(() => this.rememberPosition()))
     }
     .width('100%').height('100%').hitTestBehavior(HitTestMode.Transparent)
   }

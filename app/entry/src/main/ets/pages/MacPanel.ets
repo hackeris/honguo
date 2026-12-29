@@ -180,6 +180,10 @@ export struct MacPanel {
           this.keyboard = !this.keyboard;
           this.focusPanel();
         },
+        onToggle: () => {
+          this.release();
+          DesktopWindow.toggle().then(() => this.focusPanel());
+        },
         onStop: () => {
           this.release();
           mac.stop();
