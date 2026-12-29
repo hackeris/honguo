@@ -40,4 +40,11 @@ qemu-aarch64 -cpu max "$build/check-links"
     -Wl,--gc-sections -I"$here/.." -I"$src/kernel" -static "$src/tests/host/fileporttest.cpp" \
     "$src"/kernel/{fileport,ipc,shm,counter,log}.cpp -o "$build/check-fileport"
 qemu-aarch64 -cpu max "$build/check-fileport"
+# Real SCM_RIGHTS with a mock peer. Tests descriptor lifetime and the
+# OHOS branch of the client, without any Vulkan or device assumptions.
+"$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
+    -std=gnu++20 -O2 -fno-exceptions -fno-rtti -pthread -ffunction-sections -fdata-sections \
+    -Wl,--gc-sections -I"$here/.." -I"$src/kernel" -static "$src/tests/host/gpulocktest.cpp" \
+    "$src/kernel/gpu.cpp" -o "$build/check-gpu-lock"
+qemu-aarch64 -cpu max "$build/check-gpu-lock"
 python3 "$src/tests/host/test_link_numbers.py"
