@@ -7,9 +7,23 @@
 #include <cerrno>
 #include <chrono>
 #include <condition_variable>
+#include <cstdio>
 #include <mutex>
+#include <poll.h>
 #include <sys/socket.h>
 #include <unistd.h>
+#ifdef HONGUO_VGPU
+#include <atomic>
+#include <cstdlib>
+#include <reims_vgpu.h>
+#include <string>
+#include <sys/stat.h>
+#include <thread>
+#ifdef HONGUO_TEST_ROOT
+#include "debug_trace.h"
+#endif
+int honguo_gpu_run(const char *path, void (*ready)());
+#endif
 
 int honguo_graphics_probe(honguo::Report &report);
 
@@ -17,6 +31,70 @@ namespace {
 std::mutex guard;
 std::condition_variable connected;
 int control = -1;
+honguo::Report report;
+
+#ifdef HONGUO_VGPU
+std::atomic<bool> running{false};
+bool probe = false;
+
+void ready()
+{
+    running.store(true);
+    report.stage = probe ? honguo::Stage::Exited : honguo::Stage::Running;
+    report.exitCode = probe ? 0 : -1;
+    snprintf(report.phase, sizeof report.phase, "gpu-ready");
+    send(control, &report, sizeof report, MSG_NOSIGNAL);
+}
+
+void watchOwner()
+{
+    pollfd pfd{control, POLLIN, 0};
+    while (poll(&pfd, 1, -1) < 0 && errno == EINTR) {}
+    if (running.load()) rvg_quiesce_for_exit(2500);
+    // gpu-host has detached driver workers. Keep the runtime mapped until
+    // the dedicated NCP exits, even if the owner died during initialization.
+    _exit(0);
+}
+
+int runHost(const honguo::GraphicsRequest &request)
+{
+    const std::string dir(request.dir);
+    const std::string home = dir + "/gpu";
+    for (const auto &path : {home, home + "/.cache", home + "/tmp"}) {
+        if (mkdir(path.c_str(), 0700) && errno != EEXIST) return errno;
+        struct stat st{};
+        if (lstat(path.c_str(), &st) || !S_ISDIR(st.st_mode)) return ENOTDIR;
+    }
+    if (chdir(home.c_str()) || setenv("HOME", home.c_str(), 1) ||
+        setenv("XDG_CACHE_HOME", (home + "/.cache").c_str(), 1) ||
+        setenv("TMPDIR", (home + "/tmp").c_str(), 1)) return errno;
+#ifdef HONGUO_TEST_ROOT
+    int fds[2];
+    if (!pipe2(fds, O_CLOEXEC)) {
+        if (dup2(fds[1], STDERR_FILENO) >= 0) {
+            std::thread([fd = fds[0], dir] {
+                honguo::DebugTrace log;
+                log.beginTrace(dir + "/honguo-gpu.log");
+                char data[4096];
+                for (;;) {
+                    const ssize_t n = read(fd, data, sizeof data);
+                    if (n < 0 && errno == EINTR) continue;
+                    if (n <= 0) break;
+                    log.record(data, n);
+                }
+                close(fd);
+            }).detach();
+        } else close(fds[0]);
+        close(fds[1]);
+    }
+#endif
+    probe = request.mode == honguo::Mode::Graphics;
+    std::thread(watchOwner).detach();
+    const auto path = probe ? home + "/probe.sock" : dir + "/macos/gpu.sock";
+    snprintf(report.phase, sizeof report.phase, "gpu-start");
+    return honguo_gpu_run(path.c_str(), ready) ? ENODEV : EPIPE;
+}
+#endif
 
 int connectControl(uint32_t code, const OHIPCParcel *request, OHIPCParcel *, void *)
 {
@@ -41,11 +119,30 @@ extern "C" __attribute__((visibility("default"))) void NativeChildProcess_MainPr
     if (!connected.wait_for(lock, std::chrono::seconds(15), [] { return control >= 0; })) return;
     const int fd = control;
     lock.unlock();
-    honguo::Report report;
+    honguo::GraphicsRequest request{};
+    pollfd input{fd, POLLIN, 0};
+    if (poll(&input, 1, 10000) <= 0 ||
+        recv(fd, &request, sizeof request, MSG_DONTWAIT | MSG_TRUNC) != sizeof request ||
+        request.dir[0] != '/' || request.dir[sizeof request.dir - 1] ||
+        (request.mode != honguo::Mode::Graphics && request.mode != honguo::Mode::Desktop)) {
+        close(fd);
+        return;
+    }
     report.pid = getpid();
+#ifdef HONGUO_TEST_ROOT
     report.exitCode = honguo_graphics_probe(report);
     report.error = report.exitCode ? EIO : 0;
+#endif
+#ifdef HONGUO_VGPU
+    if (!report.error) {
+        report.error = runHost(request);
+        report.exitCode = 1;
+    }
+#endif
     report.stage = report.error ? honguo::Stage::Failed : honguo::Stage::Exited;
     send(fd, &report, sizeof report, MSG_NOSIGNAL);
     close(fd);
+#ifdef HONGUO_VGPU
+    _exit(1);
+#endif
 }

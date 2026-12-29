@@ -1,0 +1,83 @@
+diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
+index 21d6c196f9d5c97af39a0fe2dfd0a466a6c8ba59..17878694b93a035e5bf6a6458d265fdbd26efe60 100644
+--- a/gpu/host/gpu-host.cpp
++++ b/gpu/host/gpu-host.cpp
+@@ -106,7 +106,11 @@
+
+ #include "control_wait.hpp"
+ #include "display_events.hpp"
++#ifdef __OHOS__
++#include "ohos/panel_output.h"
++#else
+ #include "display_out.hpp"
++#endif
+ #include "frame_hint.hpp"
+ #include "frame_trace.hpp"
+ #include "gpu_perf.hpp"
+@@ -435,7 +439,7 @@ struct Client {
+ // How long a present waits for its picture before it goes on without it.
+ constexpr int kPresentDrawnMs = 50;
+ // PanVK submits in bursts, so a frame's picture can arrive after the default wait.
+-constexpr int kPresentDrawnPanVkMs = 250;
++[[maybe_unused]] constexpr int kPresentDrawnPanVkMs = 250;
+
+ class Host {
+  private:
+@@ -516,6 +520,7 @@ class Host {
+       config.pool_physical_address = std::max(kPoolPhysBaseMin, after_ram);
+       config.pool_physical_length = kPoolPhysLen;
+     }
++#ifndef __OHOS__
+     // The display's window, the image reader's: the library draws what is presented into it.
+     RvgWindowConfig window = {};
+     window.struct_size = sizeof window;
+@@ -527,6 +532,7 @@ class Host {
+       rvg_android_set_ahb_sink(&ahb_sink);
+       config.window = &window;
+     }
++#endif
+     if (ram_size_) {
+       // ram_map holds only the IOSurface RAM slab, not the guest's full RAM (iDroid has no VM).
+       config.memory_map = &ram_map;
+@@ -5822,6 +5828,13 @@ class Host {
+
+ }  // namespace
+
++#ifdef __OHOS__
++// The IPC native child only uses the system Vulkan loader. Its owner
++// provides a private socket and controls the service lifetime by fd.
++int honguo_gpu_run(const char* path, void (*ready)()) {
++  constexpr uint64_t surface_ram_mib = 1024;
++  g_frame_hint = false;
++#else
+ // SIGTERM (Android's Process.destroy, a script's kill) ends the host after a quiesce, so the
+ // library's caches are written once more (the pipeline cache keeps what this run compiled: a
+ // driver whose compiles are slow, PowerVR's, otherwise compiles them again at every boot). A
+@@ -6042,6 +6055,7 @@ int main(int argc, char** argv) {
+   }
+   const char* path = argv[arg];
+   if ((driver || adapt || extension_filter_requested()) && !use_driver(driver, adapt)) return 1;
++#endif
+   signal(SIGPIPE, SIG_IGN);
+   sockaddr_un addr = {};
+   addr.sun_family = AF_UNIX;
+@@ -6062,6 +6076,11 @@ int main(int argc, char** argv) {
+     say("cannot listen on %s: %s", path, strerror(errno));
+     return 1;
+   }
++#ifdef __OHOS__
++  static Host host;
++  if (!host.start(nullptr, surface_ram_mib << 20)) return 1;
++  ready();
++#else
+   // SIGUSR1 (the rings) and SIGUSR2 (the threads) are taken by one thread that waits for them
+   // (blocked in every other since exit_on_sigterm; one sent before then waits for it).
+   sigset_t dump_set;
+@@ -6084,6 +6103,7 @@ int main(int argc, char** argv) {
+         else host.dump();
+       }
+   }).detach();
++#endif
+   say("listening on %s", path);
+   // A missing eventfd leaves the original startup and QueueCreate scans in place.
+   pollfd wake[] = {{listener, POLLIN, 0}, {host.placement_fd(), POLLIN, 0}};

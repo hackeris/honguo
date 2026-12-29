@@ -24,6 +24,7 @@
 
 #ifdef HONGUO_TEST_ROOT
 #include "ohos/fetch_stats.h"
+#include "debug_trace.h"
 #endif
 
 namespace honguo {
@@ -97,6 +98,9 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
         if (request.width < 800 || request.height < 600 || request.width > 4096 ||
             request.height > 4096 || request.width * request.height > 8294400) return EINVAL;
         if (system.size() + 12 >= 108) return ENAMETOOLONG;
+#ifdef HONGUO_VGPU
+        args.insert(args.end(), {"--gpu", system + "/gpu.sock"});
+#endif
 #ifdef HONGUO_TEST_ROOT
         args.insert(args.end(), {"--log", "load,frames"});
 #endif
@@ -139,42 +143,7 @@ void closeInherited()
 struct Channel {
     int fds[2] = {-1, -1};
 #ifdef HONGUO_TEST_ROOT
-    // Keep the last boot diagnostics only in the app's private debug area.
-    // Guest processes receive a pipe, never the file or its directory.
-    int trace = -1;
-    std::string path;
-    size_t used = 0;
-    void beginTrace(const std::string &dir)
-    {
-        path = dir + "/honguo-boot.log";
-        unlink((path + ".previous").c_str());
-        unlink(path.c_str());
-        trace = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-    }
-    void record(const char *data, size_t size)
-    {
-        if (trace < 0) return;
-        if (used + size > 4 * 1024 * 1024) {
-            close(trace);
-            trace = -1;
-            if (rename(path.c_str(), (path + ".previous").c_str())) return;
-            trace = open(path.c_str(), O_WRONLY | O_CREAT | O_EXCL | O_CLOEXEC | O_NOFOLLOW, 0600);
-            if (trace < 0) return;
-            used = 0;
-        }
-        while (size) {
-            const ssize_t written = write(trace, data, size);
-            if (written < 0 && errno == EINTR) continue;
-            if (written <= 0) {
-                close(trace);
-                trace = -1;
-                return;
-            }
-            used += written;
-            data += written;
-            size -= written;
-        }
-    }
+    DebugTrace diagnostics;
 #endif
     int openPipe()
     {
@@ -189,9 +158,6 @@ struct Channel {
     }
     ~Channel()
     {
-#ifdef HONGUO_TEST_ROOT
-        if (trace >= 0) close(trace);
-#endif
         closeWriter();
         if (fds[0] >= 0) close(fds[0]);
     }
@@ -210,7 +176,7 @@ struct Channel {
                 break;
             }
 #ifdef HONGUO_TEST_ROOT
-            record(data, n);
+            diagnostics.record(data, n);
 #endif
             const size_t count = std::min(static_cast<size_t>(n), N - 1);
             const size_t old = strlen(tail);
@@ -256,7 +222,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     output.closeWriter();
     log.closeWriter();
 #ifdef HONGUO_TEST_ROOT
-    if (request.mode == Mode::Desktop) log.beginTrace(dir);
+    if (request.mode == Mode::Desktop) log.diagnostics.beginTrace(std::string(dir) + "/honguo-boot.log");
 #endif
     report.pid = pid;
     report.stage = Stage::Running;

@@ -21,3 +21,4 @@ ohos-guest-call.patch
 macos-allocator-fallback.patch
 ohos-dylib-code.patch
 fwprep-launch-paths.patch
+ohos-gpu-host.patch

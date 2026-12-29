@@ -25,13 +25,18 @@ Mode activeMode = Mode::Fixture;
 Clock::time_point deadline;
 std::string pendingDir;
 Request pendingDesktop{};
+bool pendingGpu = false;
+int graphics = -1;
 int launch(std::string dir, Request request, int image = -1, bool prepared = false);
 
 void disconnect(int error)
 {
     if (activeMode == Mode::Desktop && pendingDir.empty()) panel::stop();
+    pendingGpu = false;
     pendingDir.clear();
     if (control >= 0) close(control);
+    if (graphics >= 0) close(graphics);
+    graphics = -1;
     control = -1;
     child = -1;
     if (error) {
@@ -47,6 +52,13 @@ void update()
         ssize_t size = recv(control, &next, sizeof next, MSG_TRUNC | MSG_DONTWAIT);
         if (size < 0 && errno == EINTR) continue;
         if (size < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
+            if (graphics >= 0 && latest.stage != Stage::Stopping) {
+                char msg;
+                if (recv(graphics, &msg, 1, MSG_PEEK | MSG_DONTWAIT) == 0) {
+                    disconnect(EPIPE);
+                    return;
+                }
+            }
             if ((latest.stage == Stage::Preparing || latest.stage == Stage::Stopping) && Clock::now() >= deadline)
                 disconnect(ETIMEDOUT);
             return;
@@ -58,11 +70,19 @@ void update()
             return;
         }
         if (latest.stage == Stage::Stopping && next.stage == Stage::Running) continue;
-        if (next.stage == Stage::Exited && !next.error && !pendingDir.empty()) {
-            // fwprep has flushed the launch jobs. Start the kernel in a
-            // separate NCP: no Go threads or installer fds survive the fork.
+        if (!pendingDir.empty() && !next.error &&
+            next.stage == (pendingGpu ? Stage::Running : Stage::Exited)) {
+            // An installer exits after flushing jobs. The GPU instead keeps
+            // the channel open for the whole lifetime of its desktop.
             std::string dir = pendingDir;
-            disconnect(0);
+            if (pendingGpu) {
+                graphics = control;
+                control = -1;
+                pendingGpu = false;
+                pendingDir.clear();
+            } else {
+                disconnect(0);
+            }
             latest = {};
             if (int error = launch(dir, pendingDesktop, -1, true)) disconnect(error);
             return;
@@ -85,8 +105,26 @@ int launch(std::string dir, Request request, int image, bool prepared)
     options.isolationMode = NCP_ISOLATION_MODE_NORMAL;
     control = sockets[0];
     deadline = Clock::now() + std::chrono::seconds(15);
-#ifdef HONGUO_TEST_ROOT
-    if (request.mode == Mode::Graphics) return startGraphics(sockets[1]);
+#ifdef HONGUO_VGPU
+    pendingGpu = request.mode == Mode::Desktop && prepared && graphics < 0;
+#endif
+#if defined(HONGUO_TEST_ROOT) || defined(HONGUO_VGPU)
+    if (pendingGpu || request.mode == Mode::Graphics) {
+        if (pendingGpu) pendingDir = dir;
+        GraphicsRequest config{request.mode, {}};
+        if (dir.size() >= sizeof config.dir) {
+            close(sockets[1]);
+            return ENAMETOOLONG;
+        }
+        memcpy(config.dir, dir.c_str(), dir.size() + 1);
+        if (send(control, &config, sizeof config, MSG_NOSIGNAL) != sizeof config) {
+            const int error = errno;
+            close(sockets[1]);
+            return error ? error : EIO;
+        }
+        deadline = Clock::now() + std::chrono::seconds(30);
+        return startGraphics(sockets[1]);
+    }
 #endif
     const bool installing = request.mode == Mode::Install;
     const bool preparing = request.mode == Mode::Desktop && !prepared;
@@ -188,7 +226,9 @@ napi_value stop(napi_env env, napi_callback_info)
     std::lock_guard guard(lock);
     update();
     if (control >= 0 && latest.stage != Stage::Stopping) {
-        if (activeMode == Mode::Install || !pendingDir.empty()) {
+        if (pendingGpu || activeMode == Mode::Graphics) {
+            disconnect(ECANCELED);
+        } else if (activeMode == Mode::Install || !pendingDir.empty()) {
             int rc = OH_Ability_KillChildProcess(child);
             if (rc) return number(env, -rc);
             disconnect(ECANCELED);

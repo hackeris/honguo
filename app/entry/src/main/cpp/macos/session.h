@@ -30,6 +30,11 @@ struct Request {
     uint32_t height;
 };
 
+struct GraphicsRequest {
+    Mode mode;
+    char dir[512];
+};
+
 struct Report {
     Stage stage = Stage::Preparing;
     int32_t error = 0;
