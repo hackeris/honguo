@@ -51,3 +51,4 @@ ohos-signal-actions.patch
 ohos-runtime-fd.patch
 ohos-cache-exec.patch
 ohos-mac-input.patch
+ohos-panel-peer.patch

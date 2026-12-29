@@ -1,0 +1,30 @@
+diff --git a/kernel/bsd_net.cpp b/kernel/bsd_net.cpp
+index 4653708b89d3f8157b46b77f03f110d86ef4ccf1..452dd9ff2cddf53c57a48cc0b6527bfaf09c50f2 100644
+--- a/kernel/bsd_net.cpp
++++ b/kernel/bsd_net.cpp
+@@ -46,6 +46,9 @@
+ #include "fsevents.h"
+ #include "gen/trap_names.inc"
+ #include "identity.h"
++#ifdef __OHOS__
++#include "ohos/panel_peer.h"
++#endif
+ #include "kevent.h"
+ #include "log.h"
+ #include "proc.h"
+@@ -4151,8 +4154,14 @@ Sys local_peer_option(int fd, int opt, const uint64_t* a, bool get) {
+   if (peer.pid <= 0) return Sys::fail(d::ENOTCONN_);
+   proc::PeerIdentity id{};
+   // ESRCH is how guest/panel/mac-input.c knows the panel from a guest process.
+-  if (!proc::peer_identity_of_host_pid(peer.pid, &id) || id.pid <= 0)
++  if (!proc::peer_identity_of_host_pid(peer.pid, &id) || id.pid <= 0) {
++#ifdef __OHOS__
++    // The desktop's own UI has no guest pid. NativeChildProcess may
++    // share its executable; the authenticated control peer is conclusive.
++    if (honguo::panelPeer.matches(peer)) return Sys::fail(d::ESRCH_);
++#endif
+     return Sys::fail(runs_outside_guest(peer.pid) ? d::ESRCH_ : d::ENOTCONN_);
++  }
+   if (id.exited && opt != kLocalPeerCred) return Sys::fail(d::ENOTCONN_);
+   if (opt == kLocalPeerPid || opt == kLocalPeerEpid) return option_result(a, id.pid, cap);
+   if (opt == kLocalPeerCred) {

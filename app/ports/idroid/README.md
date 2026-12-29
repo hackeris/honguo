@@ -114,6 +114,14 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 保留函数指针认证。编译器原生支持时直接传入函数指针，避免重复签名。
 当上游制品可直接在 Pad 运行时，先逐项验证 M、P、G、U，再撤下此次重建。
 
+`ohos-panel-peer.patch` 负责上游的 `LOCAL_PEERPID` 语义。在鸿蒙上，应用主进程和
+NativeChildProcess 可以共用同一份可执行文件。启动桌面前，只从应用创建的
+SOCK_SEQPACKET 控制连接读取 `SO_PEERCRED`，不接受请求提供的进程号。
+先查来宾进程表。查不到时，若对端 PID、UID、GID 与控制连接完全相同，就向来宾
+返回 ESRCH，表示宿主没有来宾 PID。其他对端仍走上游判断。上游调整
+`kernel/bsd_net.cpp`、`guest/panel/mac-input.c` 或宿主控制通道时，一起复核
+`tests/panel_peer.cpp` 和真实桌面上的接收与回包。
+
 HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
 先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
 编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。

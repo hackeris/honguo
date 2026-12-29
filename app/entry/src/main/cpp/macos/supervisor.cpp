@@ -2,6 +2,7 @@
 #include "fixtures/ikernel_root.h"
 #include "pressure.h"
 #include "ohos/cache_history.h"
+#include "ohos/panel_peer.h"
 #include "ohos/runtime_probe.h"
 
 #include <algorithm>
@@ -318,6 +319,7 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     const pid_t pid = fork();
     if (pid < 0) return errno;
     if (pid == 0) {
+        if (request.mode == Mode::Desktop) panelPeer.capture(fd);
         int input = open("/dev/null", O_RDONLY);
         if (setpgid(0, 0) || dup2(input, 0) < 0 || dup2(output.fds[1], 1) < 0 ||
             dup2(log.fds[1], 2) < 0) _exit(125);
