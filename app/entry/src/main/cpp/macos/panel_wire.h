@@ -30,7 +30,7 @@ inline uint32_t bits(float value)
     return word;
 }
 
-enum Input { Touch = 1, Pointer, Keyboard, Scroll, Trackpad, Stroke };
+enum Input { Touch = 1, Pointer, Keyboard, Scroll, Trackpad, Stroke, Unicode, Release };
 
 inline bool input(Packet &out, int kind, uint32_t a, uint32_t b, float x, float y)
 {
@@ -53,11 +53,71 @@ inline bool input(Packet &out, int kind, uint32_t a, uint32_t b, float x, float 
 
 using HeldKeys = std::bitset<0xe8>;
 
+// A blur can discard the queued half of a physical gesture while Unicode
+// input is still draining. Release only events actually sent on this socket.
+struct HeldInput {
+    HeldKeys keys;
+    Packet pointer{};
+    std::array<Packet, 10> contacts{};
+
+    // Only validated single input records reach this point. Atomic virtual
+    // chords restore the original set of keys without changing it.
+    void sent(const Packet &p)
+    {
+        switch (p[0]) {
+        case tag("IDKY"): keys[p[2]] = p[3] != 0; break;
+        case tag("IDPT"): pointer = p; break;
+        case tag("IDTC"):
+        case tag("IDTP"): contacts[p[1]] = p; break;
+        }
+    }
+
+    template<class Send>
+    bool release(Send send)
+    {
+        for (auto &p : contacts) {
+            if (!p[0] || p[2] >= 2) continue;
+            p[2] = 3; // cancel at the last delivered position
+            if (!send(p)) return false;
+        }
+        if (pointer[1]) {
+            pointer[1] = 0;
+            if (!send(pointer)) return false;
+        }
+        for (unsigned key = 4; key < keys.size(); ++key) {
+            if (keys[key] && !send(Packet{tag("IDKY"), 7, key, 0, 0})) return false;
+        }
+        keys.reset();
+        return true;
+    }
+};
+
 // One write for a virtual keystroke and its optional HID modifiers.
 // A physical modifier already held by the user must survive the chord.
 struct KeyStroke {
     std::array<Packet, 10> events;
     size_t count = 0;
+
+    // MacKeyMap.textKeys uses one Unicode Hex Input chord per printable
+    // BMP character. Never leave an Option key or a hex digit held.
+    bool unicode(uint32_t code, const HeldKeys &held)
+    {
+        count = 0;
+        if (held.any()) return false;
+        if (code == '\n' || code == '\r' || code == '\t')
+            return build(code == '\t' ? 0x2b : 0x28, 0, held);
+        if (code < 32 || (code >= 0x7f && code < 0xa0) ||
+            (code >= 0xd800 && code <= 0xdfff) || code > 0xffff) return false;
+        input(events[count++], Keyboard, 0xe2, 1, 0, 0);
+        for (int bits = 12; bits >= 0; bits -= 4) {
+            const unsigned n = (code >> bits) & 15;
+            const unsigned key = n >= 10 ? 4 + n - 10 : n ? 0x1d + n : 0x27;
+            input(events[count++], Keyboard, key, 1, 0, 0);
+            input(events[count++], Keyboard, key, 0, 0, 0);
+        }
+        input(events[count++], Keyboard, 0xe2, 0, 0, 0);
+        return true;
+    }
 
     bool build(uint32_t key, uint32_t modifiers, const HeldKeys &held)
     {

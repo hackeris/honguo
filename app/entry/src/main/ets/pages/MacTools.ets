@@ -3,7 +3,7 @@ import { dockOffset, movedCenter } from '../host/DesktopGeometry';
 import { Input } from '../host/DesktopTouch';
 
 interface Action {
-  icon: Resource;
+  icon?: Resource;
   label: string;
   id: string;
   active: boolean;
@@ -16,6 +16,8 @@ export struct MacTools {
   @Prop areaHeight: number = 1;
   @Prop mode: Input = Input.Touch;
   @Prop keyboard: boolean = false;
+  @Prop composing: boolean = false;
+  onIme: () => void = () => {};
   onMode: (mode: Input) => void = () => {};
   onKeyboard: () => void = () => {};
   onClipboard: () => void = () => {};
@@ -31,7 +33,7 @@ export struct MacTools {
   private startY: number = 0;
 
   private count(): number {
-    return this.canToggle ? 8 : 7;
+    return this.canToggle ? 9 : 8;
   }
 
   private diameter(): number {
@@ -67,8 +69,12 @@ export struct MacTools {
   @Builder
   private Tool(action: Action) {
     Button({ type: ButtonType.Circle }) {
-      SymbolGlyph(action.icon).fontSize(21)
-        .fontColor([action.active ? '#15272A' : (action.id === 'stop-macos' ? '#FFB9AD' : Color.White)])
+      if (action.icon) {
+        SymbolGlyph(action.icon).fontSize(21)
+          .fontColor([action.active ? '#15272A' : (action.id === 'stop-macos' ? '#FFB9AD' : Color.White)])
+      } else {
+        Text('文').fontSize(19).fontWeight(FontWeight.Medium).fontColor(action.active ? '#15272A' : Color.White)
+      }
     }
     .width(this.diameter()).height(this.diameter()).id(action.id)
     .focusable(false).accessibilityText(action.label)
@@ -89,6 +95,11 @@ export struct MacTools {
         label: this.keyboard ? '隐藏键盘' : '显示键盘', active: this.keyboard, tap: () => {
           this.open = false;
           this.onKeyboard();
+        } })
+      this.Tool({ id: 'mac-ime', label: this.composing ? '关闭本机输入法' : '使用本机输入法',
+        active: this.composing, tap: () => {
+          this.open = false;
+          this.onIme();
         } })
       this.Tool({ id: 'mac-clipboard', icon: $r('sys.symbol.text_clipboard'), label: '共享剪贴板',
         active: false, tap: () => {

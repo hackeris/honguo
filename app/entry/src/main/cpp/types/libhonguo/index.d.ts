@@ -47,4 +47,6 @@ export const input: (kind: number, a: number, b: number, x: number, y: number,
 export const menuHeight: (connection: number) => Promise<number>;
 // Omit text for G, supply a nonempty string for P. >0 success, 0 rejected, -1 too long, -2 no agent.
 export const clipboard: (connection: number, text?: string) => Promise<number | string>;
+export const beginUnicode: (connection: number) => Promise<number>;
+export const unicodeState: (connection: number, close: boolean) => number;
 export const status: () => SessionReport;

@@ -5,6 +5,7 @@
 #include <algorithm>
 #include <chrono>
 #include <iconv.h>
+#include <memory>
 #include <poll.h>
 
 namespace honguo::panel {
@@ -77,6 +78,25 @@ public:
     Aqua &operator=(const Aqua &) = delete;
     ~Aqua() { if (fd >= 0) close(fd); }
 
+    // U owns a connection until the keyboard closes. EOF also reports a
+    // layout change initiated from inside macOS. No text goes over U.
+    bool beginUnicode()
+    {
+        uint8_t command = 'U', reply;
+        return transfer(&command, 1, true) && transfer(&reply, 1, false) && reply == 'U';
+    }
+
+    bool active() const
+    {
+        if (fd < 0) return false;
+        uint8_t byte;
+        ssize_t n;
+        do n = recv(fd, &byte, 1, MSG_DONTWAIT | MSG_PEEK); while (n < 0 && errno == EINTR);
+        return n < 0 && (errno == EAGAIN || errno == EWOULDBLOCK);
+    }
+
+    void cancel() { if (fd >= 0) shutdown(fd, SHUT_RDWR); }
+
     // Height divided by main display height in units of 1/65535.
     // A zero height means hidden. A missing reply must keep direct input.
     int menuHeight()
@@ -120,6 +140,40 @@ public:
         decoded.resize(size / sizeof(char16_t));
         text.swap(decoded);
         return 1;
+    }
+};
+
+// All methods are called under the panel mutex. Only the worker performs
+// the handshake. Closing while it is queued or waiting invalidates its reply.
+class UnicodeSource {
+    uint64_t generation = 0;
+    std::shared_ptr<Aqua> peer;
+    bool ready = false;
+
+public:
+    uint64_t reset()
+    {
+        if (peer) peer->cancel();
+        peer.reset();
+        ready = false;
+        return ++generation;
+    }
+
+    std::shared_ptr<Aqua> connect(uint64_t ticket, const std::string &path)
+    {
+        if (!ticket || ticket != generation || peer) return {};
+        return peer = std::make_shared<Aqua>(path, 3000);
+    }
+
+    bool active() const { return ready && peer && peer->active(); }
+
+    bool confirm(uint64_t ticket, bool success)
+    {
+        if (!ticket || ticket != generation) return false;
+        ready = success;
+        if (active()) return true;
+        reset();
+        return false;
     }
 };
 

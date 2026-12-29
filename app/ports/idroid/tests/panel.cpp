@@ -191,5 +191,21 @@ int main()
     assert(!input(p, Touch, 1, 4, 0, 0));
     assert(!input(p, Pointer, 0, 0, std::numeric_limits<float>::quiet_NaN(), 0));
     assert(!input(p, Pointer, 0, 0, -1, 0));
+    HeldInput sent;
+    for (const Packet &event : {
+             Packet{tag("IDKY"), 7, 0xe3, 1, 0}, Packet{tag("IDKY"), 7, 4, 1, 0},
+             Packet{tag("IDKY"), 7, 4, 0, 0}, Packet{tag("IDKY"), 7, 5, 1, 0},
+             Packet{tag("IDTC"), 3, 0, 45, 67}, Packet{tag("IDTC"), 3, 1, 46, 68},
+             Packet{tag("IDTP"), 1, 0, 7, 9}, Packet{tag("IDTP"), 1, 2, 7, 9},
+             Packet{tag("IDPT"), 3, 1, 8, 9}})
+        sent.sent(event);
+    std::vector<Packet> cancelled;
+    const auto release = [&](const Packet &event) { cancelled.push_back(event); return true; };
+    assert(sent.release(release) && sent.release(release) && sent.keys.none());
+    assert((cancelled == std::vector<Packet>{
+        {tag("IDTC"), 3, 3, 46, 68}, {tag("IDPT"), 0, 1, 8, 9},
+        {tag("IDKY"), 7, 5, 0, 0}, {tag("IDKY"), 7, 0xe3, 0, 0}}));
+    sent.sent(Packet{tag("IDTP"), 9, 0, 1, 2});
+    assert(!sent.release([](const Packet &) { return false; }));
     puts("panel: stream boundaries, cursor clipping, power and HID packets OK");
 }

@@ -47,6 +47,7 @@ const rows: Cap[][] = [
 
 @Component
 export struct MacKeyboard {
+  @Prop connection: number = 0;
   @Prop areaWidth: number = 1;
   @Prop areaHeight: number = 1;
   onClose: () => void = () => {};
@@ -84,7 +85,7 @@ export struct MacKeyboard {
     if (code >= 224) {
       this.modifiers ^= 1 << (code - 224);
     } else {
-      mac.input(Input.Stroke, code, this.modifiers, 0, 0);
+      mac.input(Input.Stroke, code, this.modifiers, 0, 0, 0, this.connection);
       this.modifiers = 0;
     }
   }

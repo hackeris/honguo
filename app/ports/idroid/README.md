@@ -124,6 +124,13 @@ SOCK_SEQPACKET 控制连接读取 `SO_PEERCRED`，不接受请求提供的进程
 `kernel/bsd_net.cpp`、`guest/panel/mac-input.c` 或宿主控制通道时，一起复核
 `tests/panel_peer.cpp` 和真实桌面上的接收与回包。
 
+本机输入法的 U 连接只负责临时切换和恢复键盘布局。合并时对照
+`MacControls.java`、`MacKeyMap.java`、`PanelLink.java`、`PanelOutbox.java`
+和 `guest/panel/mac-input.c`。复核整次提交的校验、CRLF、256 个待发字符上限、
+组合键映射、28 / 120 毫秒的间隔和 240 毫秒的收尾时间。鸿蒙输入法的预编辑留在本机。
+先跑 `tests/check-desktop.cjs`、`tests/aqua.cpp` 和 `tests/panel.cpp`，
+再用真机复查换输入源、失焦、重复打开输入法以及切回快捷键。
+
 HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
 先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
 编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。

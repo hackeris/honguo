@@ -25,9 +25,10 @@ std::atomic<uint32_t> firstVariedFrame{0};
 std::atomic<bool> running{false};
 std::mutex channel;
 int socketFd = -1;
-HeldKeys held;
+HeldInput held;
 uint64_t lastSample = 0;
 std::string aquaPath;
+UnicodeSource inputSource;
 
 struct Worker {
     // Owned for the entire thread lifetime. Guard allocation, destruction
@@ -89,7 +90,7 @@ void listenPanel(std::string path, const PanelWake &wake)
             {
                 std::lock_guard guard(channel);
                 socketFd = fd;
-                held.reset();
+                held = {};
                 lastSample = 0;
                 ++connection;
                 panelSize.store(0);
@@ -99,6 +100,7 @@ void listenPanel(std::string path, const PanelWake &wake)
             }
             receive(fd, wake);
             std::lock_guard guard(channel);
+            inputSource.reset();
             socketFd = -1;
             close(fd);
         } else if (fd != -ENOENT && fd != -ECONNREFUSED && fd != -EAGAIN) {
@@ -198,43 +200,57 @@ napi_value event(napi_env env, napi_callback_info info)
         napi_get_value_double(env, values[4], &y) != napi_ok ||
         (count >= 6 && (napi_get_value_int64(env, values[5], &ns) != napi_ok || ns < 0)) ||
         (count >= 7 && napi_get_value_uint32(env, values[6], &expected) != napi_ok) ||
-        (kind != Stroke && !input(packet, kind, a, b, x, y))) return result(env, -EINVAL);
+        (kind != Stroke && kind != Unicode && kind != Release && !input(packet, kind, a, b, x, y))) return result(env, -EINVAL);
     std::lock_guard guard(channel);
     if (socketFd < 0) return result(env, -ENOTCONN);
     if (count >= 7 && expected != connection) return result(env, -ESTALE);
+    if (kind == Release) {
+        if (count < 7 || a || b) return result(env, -EINVAL);
+        if (held.release([&](const Packet &p) { return sendInput(socketFd, &p, 1, ns, lastSample); }))
+            return result(env, 0);
+        shutdown(socketFd, SHUT_RDWR);
+        return result(env, -EPIPE);
+    }
     KeyStroke stroke;
-    if (kind == Stroke && !stroke.build(a, b, held)) return result(env, -EINVAL);
-    const Packet *events = kind == Stroke ? stroke.events.data() : &packet;
-    if (!sendInput(socketFd, events, kind == Stroke ? stroke.count : 1, ns, lastSample)) {
+    if (kind == Stroke && !stroke.build(a, b, held.keys)) return result(env, -EINVAL);
+    if (kind == Unicode) {
+        if (count < 7 || !inputSource.active()) return result(env, -ENOTCONN);
+        if (b || !stroke.unicode(a, held.keys)) return result(env, -EINVAL);
+    }
+    const Packet *events = stroke.count ? stroke.events.data() : &packet;
+    if (!sendInput(socketFd, events, stroke.count ? stroke.count : 1, ns, lastSample)) {
         // Reconnect on back pressure. The server releases the old contacts,
         // buttons and modifiers instead of losing only a key-up.
         shutdown(socketFd, SHUT_RDWR);
         return result(env, -EPIPE);
     }
-    if (kind == Keyboard) held[a] = b != 0;
+    if (!stroke.count) held.sent(packet);
     return result(env, 0);
 }
 
-static napi_value aquaQuery(napi_env env, napi_callback_info info, bool menu)
+enum class Command { Menu, Get, Put, Unicode };
+
+static napi_value aquaQuery(napi_env env, napi_callback_info info, Command command)
 {
-    enum class Command { Menu, Get, Put };
     struct Query {
         napi_async_work work{};
         napi_deferred deferred{};
         uint32_t expected = 0;
+        uint64_t ticket = 0;
         Command command = Command::Menu;
-        int reply = -1;
+        int reply = 0;
         std::u16string text;
     };
     auto query = std::make_unique<Query>();
     napi_value args[3], promise, label;
     size_t count = 3;
     if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok ||
-        !count || count > (menu ? 1u : 2u) ||
+        !count || count > (command == Command::Get ? 2u : 1u) ||
         napi_get_value_uint32(env, args[0], &query->expected) != napi_ok) return nullptr;
-    if (!menu) {
+    query->command = command;
+    if (command == Command::Menu) query->reply = -1;
+    if (command == Command::Get) {
         query->command = count == 1 ? Command::Get : Command::Put;
-        query->reply = 0;
         if (count == 2) {
             size_t length;
             if (napi_get_value_string_utf16(env, args[1], nullptr, 0, &length) != napi_ok) return nullptr;
@@ -248,23 +264,35 @@ static napi_value aquaQuery(napi_env env, napi_callback_info info, bool menu)
             }
         }
     }
-    if (napi_create_string_utf8(env, menu ? "HonguoMenu" : "HonguoClipboard", NAPI_AUTO_LENGTH, &label) != napi_ok ||
+    const char *name = command == Command::Menu ? "HonguoMenu" :
+                       command == Command::Unicode ? "HonguoInputSource" : "HonguoClipboard";
+    if (napi_create_string_utf8(env, name, NAPI_AUTO_LENGTH, &label) != napi_ok ||
         napi_create_promise(env, &query->deferred, &promise) != napi_ok) return nullptr;
+    if (command == Command::Unicode) {
+        std::lock_guard guard(channel);
+        if (socketFd >= 0 && connection == query->expected) query->ticket = inputSource.reset();
+    }
     auto execute = [](napi_env, void *data) {
         auto &q = *static_cast<Query *>(data);
         if (q.command == Command::Put && q.text.empty()) return;
-        std::optional<Aqua> agent;
+        std::shared_ptr<Aqua> agent;
         {
             // Pin the peer with a nonblocking connect before a session can
             // reuse the path. Never hold the panel lock across a reply.
             std::lock_guard guard(channel);
             if (socketFd < 0 || connection != q.expected) return;
-            agent.emplace(aquaPath, q.command == Command::Menu ? 250 : 3000);
+            if (q.command == Command::Unicode) {
+                agent = inputSource.connect(q.ticket, aquaPath);
+                if (!agent) return;
+            } else {
+                agent = std::make_shared<Aqua>(aquaPath, q.command == Command::Menu ? 250 : 3000);
+            }
         }
         switch (q.command) {
             case Command::Menu: q.reply = agent->menuHeight(); break;
             case Command::Get: q.reply = agent->getText(q.text); break;
             case Command::Put: q.reply = agent->putText(q.text); break;
+            case Command::Unicode: q.reply = agent->beginUnicode(); break;
         }
     };
     auto complete = [](napi_env env, napi_status status, void *data) {
@@ -274,6 +302,8 @@ static napi_value aquaQuery(napi_env env, napi_callback_info info, bool menu)
             std::lock_guard guard(channel);
             if (status != napi_ok || socketFd < 0 || connection != q->expected)
                 q->reply = q->command == Command::Menu ? -1 : 0;
+            if (q->command == Command::Unicode)
+                q->reply = inputSource.confirm(q->ticket, q->reply != 0);
         }
         napi_value value = nullptr;
         if (q->command == Command::Get && q->reply > 0 &&
@@ -292,7 +322,23 @@ static napi_value aquaQuery(napi_env env, napi_callback_info info, bool menu)
     return promise;
 }
 
-napi_value menuHeight(napi_env env, napi_callback_info info) { return aquaQuery(env, info, true); }
-napi_value clipboard(napi_env env, napi_callback_info info) { return aquaQuery(env, info, false); }
+napi_value menuHeight(napi_env env, napi_callback_info info) { return aquaQuery(env, info, Command::Menu); }
+napi_value clipboard(napi_env env, napi_callback_info info) { return aquaQuery(env, info, Command::Get); }
+napi_value beginUnicode(napi_env env, napi_callback_info info) { return aquaQuery(env, info, Command::Unicode); }
+
+napi_value unicodeState(napi_env env, napi_callback_info info)
+{
+    napi_value args[2];
+    size_t count = 2;
+    uint32_t expected;
+    bool close;
+    if (napi_get_cb_info(env, info, &count, args, nullptr, nullptr) != napi_ok || count != 2 ||
+        napi_get_value_uint32(env, args[0], &expected) != napi_ok ||
+        napi_get_value_bool(env, args[1], &close) != napi_ok) return nullptr;
+    std::lock_guard guard(channel);
+    if (socketFd < 0 || expected != connection) return result(env, 0);
+    if (close) inputSource.reset();
+    return result(env, inputSource.active() ? 1 : 0);
+}
 
 } // namespace honguo::panel

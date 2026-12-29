@@ -7,7 +7,9 @@ export enum Input {
   Keyboard,
   Scroll,
   Trackpad,
-  Stroke
+  Stroke,
+  Unicode,
+  Release
 }
 
 export enum Phase {

@@ -141,12 +141,85 @@ static void checkSamples()
     close(fds[0]);
 }
 
+static void checkUnicode()
+{
+    KeyStroke stroke;
+    HeldKeys held;
+    for (uint32_t code = 0; code <= 65536; ++code) {
+        const bool special = code == 9 || code == 10 || code == 13;
+        const bool accepted = special || (code >= 32 && (code < 127 || code > 159) &&
+            (code < 0xd800 || code >= 0xe000) && code <= 65535);
+        assert(stroke.unicode(code, held) == accepted);
+        if (!accepted) continue;
+        assert(stroke.count == (special ? 2 : 10));
+        const auto &e = stroke.events;
+        const uint32_t first = special ? (code == 9 ? 43 : 40) : 226;
+        assert((e[0] == Packet{tag("IDKY"), 7, first, 1, 0}));
+        assert((e[stroke.count - 1] == Packet{tag("IDKY"), 7, first, 0, 0}));
+        if (special) continue;
+        for (int digit = 0; digit != 4; ++digit) {
+            const unsigned nibble = (code >> (12 - 4 * digit)) & 15;
+            constexpr unsigned keys[16] = {39, 30, 31, 32, 33, 34, 35, 36, 37, 38, 4, 5, 6, 7, 8, 9};
+            assert((e[1 + 2 * digit] == Packet{tag("IDKY"), 7, keys[nibble], 1, 0}));
+            assert((e[2 + 2 * digit] == Packet{tag("IDKY"), 7, keys[nibble], 0, 0}));
+        }
+    }
+    held.set(0xe3);
+    assert(!stroke.unicode(0x679c, held) && !stroke.count);
+
+    Agent agent;
+    UnicodeSource source;
+    auto ticket = source.reset();
+    auto stream = source.connect(ticket, agent.path);
+    assert(stream && !source.active() && !source.connect(ticket, agent.path));
+    auto server = agent.respond('U', [](int fd) {
+        assert(write(fd, "U", 1) == 1);
+        char byte;
+        assert(read(fd, &byte, 1) == 0);
+    });
+    assert(stream->beginUnicode() && source.confirm(ticket, true) && source.active());
+    auto next = source.reset();
+    server.join();
+    assert(!source.active() && !source.confirm(ticket, true) && !source.connect(ticket, agent.path));
+    auto failed = agent.respond('U', [](int fd) { assert(write(fd, "!", 1) == 1); });
+    stream = source.connect(next, agent.path);
+    assert(!stream->beginUnicode() && !source.confirm(next, false));
+    failed.join();
+    // A guest layout selection closes the channel even with a valid reply.
+    auto closed = agent.respond('U', [](int fd) { assert(write(fd, "U", 1) == 1); });
+    next = source.reset();
+    stream = source.connect(next, agent.path);
+    assert(stream->beginUnicode());
+    closed.join();
+    assert(!source.confirm(next, true) && !source.active());
+    // Cancelling an outstanding handshake wakes its reader immediately.
+    int pipefd[2];
+    assert(!pipe(pipefd));
+    auto silent = agent.respond('U', [&](int fd) {
+        assert(write(pipefd[1], "!", 1) == 1);
+        char b;
+        assert(read(fd, &b, 1) == 0);
+    });
+    next = source.reset();
+    stream = source.connect(next, agent.path);
+    std::thread worker([&] { assert(!stream->beginUnicode()); });
+    char b;
+    assert(read(pipefd[0], &b, 1) == 1);
+    source.reset();
+    worker.join();
+    silent.join();
+    assert(!source.confirm(next, true));
+    close(pipefd[0]);
+    close(pipefd[1]);
+}
+
 int main()
 {
     alarm(20);
     Agent agent;
     checkMenu(agent);
     checkClipboard();
+    checkUnicode();
     checkSamples();
     puts("Aqua: menu bounds, UTF clipboard frames, short replies, timeouts and HID sample timing OK");
 }

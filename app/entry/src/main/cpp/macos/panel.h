@@ -12,4 +12,6 @@ napi_value surface(napi_env env, napi_callback_info info);
 napi_value event(napi_env env, napi_callback_info info);
 napi_value menuHeight(napi_env env, napi_callback_info info);
 napi_value clipboard(napi_env env, napi_callback_info info);
+napi_value beginUnicode(napi_env env, napi_callback_info info);
+napi_value unicodeState(napi_env env, napi_callback_info info);
 } // namespace honguo::panel

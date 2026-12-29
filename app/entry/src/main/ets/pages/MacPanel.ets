@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { DesktopWindow } from '../host/DesktopWindow';
+import { DesktopIme } from '../host/DesktopIme';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { keyUsage } from '../host/DesktopInput';
 import { DesktopTouch, Input, Phase, Sample } from '../host/DesktopTouch';
@@ -46,16 +47,16 @@ export struct MacPanel {
   @StorageLink('macos-touch-mode') private mode: Input = Input.Touch;
   @State private keyboard: boolean = false;
   @State private clipboard: boolean = false;
+  @State private composing: boolean = false;
+  private ime?: DesktopIme;
   private readonly surface: MacSurface = new MacSurface();
   private readonly pressed: Set<number> = new Set<number>();
   private touchOffset: number = 0;
   private readonly touchRouter: DesktopTouch = new DesktopTouch(
     (kind: Input, a: number, b: number, x: number, y: number, ns: number) => {
-      mac.input(kind, a, b, x, y, ns, this.connection);
+      this.send(kind, a, b, x, y, ns);
     }, () => mac.menuHeight(this.connection));
   private buttons: number = 0;
-  private pointerX: number = 0;
-  private pointerY: number = 0;
 
   aboutToAppear(): void {
     DesktopWindow.show(true);
@@ -73,11 +74,42 @@ export struct MacPanel {
   private resetInput(): void {
     // A disconnect releases the old HID source in ikernel. Never replay
     // stale button or key events into the next panel connection.
+    this.ime?.cancel();
     this.pressed.clear();
     this.buttons = 0;
     this.touchRouter.reset();
     this.keyboard = false;
     this.clipboard = false;
+  }
+
+  private toggleIme(): void {
+    if (this.ime) {
+      this.ime.finish();
+      return;
+    }
+    if (!this.connected || !this.showing) return;
+    this.release();
+    this.keyboard = false;
+    this.focusPanel();
+    const expected = this.connection;
+    this.ime = new DesktopIme(expected, this.getUIContext(), () => {
+      for (let usage = 0xe0; usage <= 0xe7; ++usage) {
+        if (this.pressed.has(usage)) return true;
+      }
+      return false;
+    }, (drained: boolean) => {
+      this.ime = undefined;
+      this.composing = false;
+      if (!drained) this.clearInput(expected);
+    });
+    this.composing = true;
+    this.ime.start();
+  }
+
+  private send(kind: Input, a: number, b: number, x: number, y: number, ns: number): boolean {
+    if (!this.ime) return mac.input(kind, a, b, x, y, ns, this.connection) === 0;
+    const expected = this.connection;
+    return this.ime.normal(() => mac.input(kind, a, b, x, y, ns, expected) === 0);
   }
 
   private handleKey(event: KeyEvent): boolean {
@@ -89,9 +121,9 @@ export struct MacPanel {
     }
     if (!usage || !this.connected) return false;
     if (event.type === KeyType.Down) {
-      if (!this.pressed.has(usage) && mac.input(Input.Keyboard, usage, 1, 0, 0, 0, this.connection) === 0) this.pressed.add(usage);
+      if (!this.pressed.has(usage) && this.send(Input.Keyboard, usage, 1, 0, 0, 0)) this.pressed.add(usage);
     } else if (this.pressed.delete(usage)) {
-      mac.input(Input.Keyboard, usage, 0, 0, 0, 0, this.connection);
+      this.send(Input.Keyboard, usage, 0, 0, 0, 0);
     }
     return true;
   }
@@ -106,9 +138,7 @@ export struct MacPanel {
     if (event.action === MouseAction.Press) this.buttons |= bit;
     if (event.action === MouseAction.Release) this.buttons &= ~bit;
     const picture = this.picture();
-    this.pointerX = clamp(event.x / picture.width);
-    this.pointerY = clamp(event.y / picture.height);
-    mac.input(Input.Pointer, this.buttons, 1, this.pointerX, this.pointerY, time, this.connection);
+    this.send(Input.Pointer, this.buttons, 1, clamp(event.x / picture.width), clamp(event.y / picture.height), time);
   }
 
   private point(phase: Phase, point: TouchObject, stamp: number, size: PanelSize): void {
@@ -148,12 +178,16 @@ export struct MacPanel {
     for (const point of event.changedTouches) this.point(phase, point, event.timestamp, size);
   }
 
-  private release(): void {
-    this.pressed.forEach((usage: number) => { mac.input(Input.Keyboard, usage, 0, 0, 0, 0, this.connection); });
+  private clearInput(expected: number): void {
     this.pressed.clear();
-    if (this.buttons) mac.input(Input.Pointer, 0, 1, this.pointerX, this.pointerY, 0, this.connection);
     this.buttons = 0;
-    this.touchRouter.cancel(nowNs());
+    this.touchRouter.reset();
+    mac.input(Input.Release, 0, 0, 0, 0, nowNs(), expected);
+  }
+
+  private release(): void {
+    if (this.ime) this.ime.cancel();
+    else this.clearInput(this.connection);
   }
 
   private focusPanel(): void {
@@ -187,7 +221,7 @@ export struct MacPanel {
           })
           .onAxisEvent((ev: AxisEvent) => {
             if (this.connected) {
-              mac.input(Input.Scroll, 0, 0, ev.getHorizontalAxisValue(), ev.getVerticalAxisValue(), nowNs(), this.connection);
+              this.send(Input.Scroll, 0, 0, ev.getHorizontalAxisValue(), ev.getVerticalAxisValue(), nowNs());
             }
           })
         if (!this.showing || !this.connected || this.displayError !== 0) {
@@ -201,7 +235,7 @@ export struct MacPanel {
       }.width(this.picture().width).height(this.picture().height)
 
       if (this.keyboard && this.connected) {
-        MacKeyboard({ areaWidth: this.widthVp, areaHeight: this.heightVp, onClose: () => {
+        MacKeyboard({ connection: this.connection, areaWidth: this.widthVp, areaHeight: this.heightVp, onClose: () => {
           this.keyboard = false;
           this.focusPanel();
         } })
@@ -209,14 +243,19 @@ export struct MacPanel {
 
       MacTools({
         areaWidth: this.widthVp, areaHeight: this.heightVp, mode: this.mode, keyboard: this.keyboard,
+        composing: this.composing, onIme: () => this.toggleIme(),
         onMode: (kind: Input) => {
           this.release();
           this.mode = kind;
           this.focusPanel();
         },
         onKeyboard: () => {
-          this.keyboard = !this.keyboard;
-          this.focusPanel();
+          const toggle = (): void => {
+            this.keyboard = !this.keyboard;
+            this.focusPanel();
+          };
+          if (this.ime) this.ime.finish(toggle);
+          else toggle();
         },
         onClipboard: () => {
           this.release();
