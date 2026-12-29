@@ -1,0 +1,43 @@
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index 8924ce2fbef6ed0ccbcdd8165bde84dc7b51fd98..3538072f3e3c2017d5b75e6521302748d74c6587 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -58,6 +58,7 @@
+ #include "trap.h"
+ #include "vm.h"
+ #ifdef __OHOS__
++#include "identity.h"
+ #include "ohos/cache_text.h"
+ #include "ohos/cache_data.h"
+ #include "ohos/thread_exit.h"
+@@ -2508,6 +2509,20 @@ static GuestSigAction current_action(int dsig) {
+   return act;
+ }
+
++#ifdef __OHOS__
++// XNU's __sigaction_user64_to_kern converts only sa_tramp. It becomes
++// the initial PC. Leave sa_handler signed for libsystem's _sigtramp to
++// call as a C function. Use the same C ABI as bsdthread_register.
++static bool mac_signal_entry(GuestSigAction& action) {
++  if (action.handler <= 1) return true;
++  uint64_t pc = action.tramp;
++  asm(".arch_extension pauth\n autiza %0" : "+r"(pc));
++  if ((pc & 3) || !vm::range_in_guest(pc, 4)) return false;
++  action.tramp = pc;
++  return true;
++}
++#endif
++
+ int guest_sigaction(int dsig, uint64_t nsa_addr, uint64_t osa_addr) {
+   if (dsig < 1 || dsig > 31) return d::EINVAL_;
+   if (nsa_addr && (dsig == 9 || dsig == 17)) return d::EINVAL_;
+@@ -2521,6 +2536,9 @@ int guest_sigaction(int dsig, uint64_t nsa_addr, uint64_t osa_addr) {
+     memcpy(&new_act.mask, src + 16, 4);
+     memcpy(&new_act.flags, src + 20, 4);
+     new_act.mask &= ~kUncatchableDarwinMask;
++#ifdef __OHOS__
++    if (identity::mac() && !mac_signal_entry(new_act)) return d::EINVAL_;
++#endif
+   }
+
+   if (osa_addr) {

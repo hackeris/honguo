@@ -59,6 +59,22 @@ macOS 27.2.1 的 Finder 已会合并 `/Applications` 与 `/System/Applications`�
 Cryptex 路径和用户自建的不同名快捷方式不受影响。完全同名同目标的手工链接也会匹配。
 升级镜像或上游调整链接规则时，复查 Finder 的应用程序、实用工具两个目录以及 Dock 启动。
 
+Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只在 macOS 会话中
+启用 `ohos/terminal.cpp`，用 launchd 所在进程内的线程处理主从端数据。每次核对
+上游 `bsd.cpp` 的打开、读、复制、设备枚举和终端 ioctl，`proc.cpp` 的进程组、
+前台优先级与信号，以及 `fileport.cpp` 的保留描述符和派生锁顺序。主进程要在
+派生之前发布所有服务端描述符，子进程关闭继承的服务端副本，避免窗口关闭时
+读端收不到 EOF。调用进程表的代码不得持有终端锁。用 `tests/terminal.cpp` 验证
+并发和退出，用实机的 Terminal 验证交互，尤其检查 shell 是否能执行第二条命令。
+
+鸿蒙的 macOS 路径沿用硬件的 arm64e C 函数指针认证。`macos-pthread.patch`
+和 `ohos-signal-actions.patch` 对应两个转为程序计数器的位置。遵循
+[XNU 的信号结构转换](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_sig.c)
+和 [ARM64 用户函数指针转换](https://github.com/apple-oss-distributions/xnu/blob/main/osfmk/arm64/status.c)，
+只将 `sa_tramp` 认证为入口地址，保持 `sa_handler` 原值。检查认证、地址范围与对齐
+应先于修改进程的信号设置。上游修改 `guest_sigaction` 或信号帧时，先核对是否已
+处理这一转换，避免重复认证。用 `tests/signal_frame.cpp` 复查范围边界和保留值。
+
 HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
 先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
 编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。
