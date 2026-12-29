@@ -45,6 +45,9 @@ constexpr bool sessionUi(std::string_view executable)
         // On the Pad, losing the shared launch UI during an open request
         // led to retries roughly ten seconds apart even for Calculator.
         "/System/Library/CoreServices/CoreServicesUIAgent.app/Contents/MacOS/CoreServicesUIAgent",
+        // The system UI host can be needed by multiple active apps.
+        // Keep it with the desktop while active, not when suspended.
+        "/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/UIKitSystem",
         "/usr/libexec/secd",
         "/System/Library/CoreServices/talagentd",
         "/System/Library/CoreServices/sharedfilelistd",

@@ -12,6 +12,8 @@ static_assert(honguo::sessionUi("/System/Library/CoreServices/Dock.app/Contents/
 static_assert(honguo::sessionUi("/System/Library/CoreServices/CoreServicesUIAgent.app/Contents/MacOS/"
                                 "CoreServicesUIAgent"));
 static_assert(!honguo::sessionUi("/Applications/CoreServicesUIAgent.app/Contents/MacOS/CoreServicesUIAgent"));
+static_assert(honguo::sessionUi("/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/UIKitSystem"));
+static_assert(!honguo::sessionUi("/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/Helper"));
 static_assert(honguo::sessionUi("/usr/libexec/storagekitd"));
 static_assert(honguo::sessionUi("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
                                  "authorizationhost.bundle/Contents/MacOS/authorizationhost"));
