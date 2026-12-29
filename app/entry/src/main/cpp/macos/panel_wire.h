@@ -54,6 +54,13 @@ struct Bitmap {
     std::vector<uint8_t> pixels;
 };
 
+// A buffer belongs to one native window. Track what we actually wrote
+// into each buffer, independent of the order the queue returns them.
+struct Stamp {
+    uint64_t revision = 0;
+    uint32_t left = 0, top = 0, right = 0, bottom = 0;
+};
+
 class Decoder {
 public:
     Bitmap frame;
@@ -61,28 +68,44 @@ public:
     bool power = true;
     uint32_t frames = 0;
 
+    // Expose exactly one incomplete record (header or payload). The
+    // last complete frame remains readable throughout a fragmented recv.
+    struct Span { uint8_t *data; size_t size; };
+    Span writable()
+    {
+        if (!remaining)
+            return {reinterpret_cast<uint8_t *>(header.data()) + headerBytes, sizeof header - headerBytes};
+        auto &data = payload();
+        return {data.data() + data.size() - remaining, remaining};
+    }
+
+    bool advance(size_t count)
+    {
+        if (remaining) {
+            if (count > remaining) return false;
+            remaining -= count;
+            if (!remaining) finish();
+        } else {
+            if (count > sizeof header - headerBytes) return false;
+            headerBytes += count;
+            if (headerBytes == sizeof header) {
+                if (!begin()) return false;
+                if (!remaining) headerBytes = 0;
+            }
+        }
+        return true;
+    }
+
     bool feed(const uint8_t *p, size_t size)
     {
         while (size) {
-            if (headerBytes < sizeof header) {
-                const size_t n = std::min(size, sizeof header - headerBytes);
-                memcpy(reinterpret_cast<uint8_t *>(header.data()) + headerBytes, p, n);
-                headerBytes += n;
-                p += n;
-                size -= n;
-                if (headerBytes < sizeof header) continue;
-                if (!begin()) return false;
-                if (!remaining) {
-                    headerBytes = 0;
-                    continue;
-                }
-            }
-            const size_t n = std::min(size, remaining);
-            memcpy(incoming.data() + incoming.size() - remaining, p, n);
-            remaining -= n;
+            const auto dst = writable();
+            const size_t n = std::min(size, dst.size);
+            if (!n) return false;
+            memcpy(dst.data, p, n);
+            if (!advance(n)) return false;
             p += n;
             size -= n;
-            if (!remaining) finish();
         }
         return true;
     }
@@ -98,45 +121,68 @@ public:
         return false;
     }
 
-    // Render an immutable frame and its separate cursor into the window's
-    // padded RGBA rows. A cursor move can be presented without a new frame.
-    void copy(uint8_t *dst, size_t stride) const
+    // Restore just the old cursor when a buffer still holds this picture.
+    // The underlying pixels always come from the immutable frame. Never
+    // read back the native window, which was requested for CPU writes.
+    size_t copy(uint8_t *dst, size_t stride, Stamp previous = {}, Stamp *written = nullptr) const
     {
         const size_t row = size_t(frame.width) * 4;
-        for (uint32_t y = 0; y < frame.height; ++y) {
-            if (power) memcpy(dst + y * stride, frame.pixels.data() + row * y, row);
-            else {
-                auto *pixels = reinterpret_cast<uint32_t *>(dst + y * stride);
-                std::fill_n(pixels, frame.width, 0xff000000u);
+        size_t bytes = 0;
+        if (previous.revision != revision || !revision) {
+            if (power && row == stride) {
+                memcpy(dst, frame.pixels.data(), row * frame.height);
+            } else {
+                for (uint32_t y = 0; y < frame.height; ++y) {
+                    if (power) memcpy(dst + y * stride, frame.pixels.data() + row * y, row);
+                    else std::fill_n(reinterpret_cast<uint32_t *>(dst + y * stride), frame.width, 0xff000000u);
+                }
             }
+            bytes = row * frame.height;
+        } else if (power && previous.left < previous.right && previous.right <= frame.width &&
+                   previous.top < previous.bottom && previous.bottom <= frame.height) {
+            const size_t offset = previous.left * 4;
+            const size_t span = (previous.right - previous.left) * 4;
+            for (uint32_t y = previous.top; y < previous.bottom; ++y)
+                memcpy(dst + y * stride + offset, frame.pixels.data() + y * row + offset, span);
+            bytes = span * (previous.bottom - previous.top);
         }
-        if (!power || !visible || !cw || !ch || !pw || !ph || cursor.pixels.empty()) return;
+        if (written) *written = Stamp{revision};
+        if (!power || !visible || !cw || !ch || !pw || !ph || cursor.pixels.empty()) return bytes;
         const auto scale = [](int p, uint32_t actual, uint32_t panel) {
             return int(int64_t(p) * actual / panel);
         };
         const int left = scale(cx, frame.width, pw), top = scale(cy, frame.height, ph);
         const int w = std::max(1, scale(cw, frame.width, pw));
         const int h = std::max(1, scale(ch, frame.height, ph));
-        for (int y = std::max(top, 0); y < std::min(top + h, int(frame.height)); ++y) {
+        const int x0 = std::max(left, 0), y0 = std::max(top, 0);
+        const int x1 = std::min(left + w, int(frame.width)), y1 = std::min(top + h, int(frame.height));
+        if (x0 >= x1 || y0 >= y1) return bytes;
+        if (written) *written = Stamp{revision, uint32_t(x0), uint32_t(y0), uint32_t(x1), uint32_t(y1)};
+        for (int y = y0; y < y1; ++y) {
             const auto sy = uint64_t(y - top) * cursor.height / h;
-            for (int x = std::max(left, 0); x < std::min(left + w, int(frame.width)); ++x) {
+            for (int x = x0; x < x1; ++x) {
                 const auto sx = uint64_t(x - left) * cursor.width / w;
                 const auto *s = cursor.pixels.data() + 4 * (sy * cursor.width + sx);
+                const auto *base = frame.pixels.data() + y * row + 4 * x;
                 auto *d = dst + y * stride + 4 * x;
-                for (int i = 0; i < 3; ++i) d[i] = (int(s[i]) * s[3] + int(d[i]) * (255 - s[3]) + 127) / 255;
+                for (int i = 0; i < 3; ++i) d[i] = (int(s[i]) * s[3] + int(base[i]) * (255 - s[3]) + 127) / 255;
                 d[3] = 255;
             }
         }
+        return bytes + size_t(x1 - x0) * (y1 - y0) * 4;
     }
 
 private:
     std::array<uint32_t, 4> header{};
     size_t headerBytes = 0, remaining = 0;
-    std::vector<uint8_t> incoming;
+    uint64_t revision = 0;
+    std::vector<uint8_t> incoming, incomingCursor;
     Bitmap cursor;
     bool visible = false;
     int cx = 0, cy = 0;
     uint32_t cw = 0, ch = 0, pw = 0, ph = 0;
+
+    std::vector<uint8_t> &payload() { return header[0] == tag("IDFB") ? incoming : incomingCursor; }
 
     bool begin()
     {
@@ -145,10 +191,13 @@ private:
             const uint32_t limit = type == tag("IDFB") ? 4096 : 1024;
             if (!a || !b || a > limit || b > limit || a * b > 8294400) return false;
             remaining = a * b * 4;
-            incoming.resize(remaining);
+            payload().resize(remaining);
         } else if (type == tag("IDPW")) {
-            power = a != 0;
-            dirty = true;
+            if (power != (a != 0)) {
+                power = a != 0;
+                ++revision;
+                dirty = true;
+            }
         } else if (type == tag("IDCP")) {
             cx = int16_t(a);
             cy = int16_t(a >> 16);
@@ -175,8 +224,11 @@ private:
         Bitmap &bitmap = picture ? frame : cursor;
         bitmap.width = header[1];
         bitmap.height = header[2];
-        bitmap.pixels.swap(incoming);
-        if (picture) ++frames;
+        bitmap.pixels.swap(payload());
+        if (picture) {
+            ++frames;
+            ++revision;
+        }
         headerBytes = 0;
         dirty = true;
     }

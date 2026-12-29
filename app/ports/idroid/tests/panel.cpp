@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-#include "panel_wire.h"
+#include "panel_socket.h"
 #include "panel_reader.h"
 #include <cassert>
 #include <cstdio>
@@ -11,8 +11,84 @@ using namespace idroid::hostlink;
 static_assert(tag("IDTC") == magic_of("IDTC") && tag("IDFB") == magic_of("IDFB"));
 static_assert(sizeof(Packet) == record_size(tag("IDPT")) && sizeof(Packet) == record_size(tag("IDKY")));
 
+static void checkReceive()
+{
+    int fd[2];
+    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, fd));
+    Decoder d;
+    assert(!d.advance(17) && d.writable().size == 16);
+    const uint32_t stream[] = {
+        tag("IDFB"), 2, 1, 1, 0xff0000ff, 0xff00ff00,
+        tag("IDCP"), 0, 0x10001, 0x80010002,
+        tag("IDFB"), 2, 1, 2, 0xff202020, 0xff303030
+    };
+    auto *p = reinterpret_cast<const uint8_t *>(stream);
+    for (size_t i = 0; i < 16; ++i) {
+        assert(write(fd[0], p + i, 1) == 1);
+        assert(!readPanel(fd[1], d) && !d.frames);
+    }
+    auto first = d.writable();
+    assert(first.size == 8);
+    assert(write(fd[0], p + 16, 4) == 4);
+    assert(!readPanel(fd[1], d) && !d.frames && d.writable().size == 4);
+    assert(write(fd[0], p + 20, 21) == 21);
+    assert(!readPanel(fd[1], d) && d.frames == 1 && d.frame.pixels.data() == first.data);
+    assert(!readPanel(fd[1], d) && d.writable().size == 15);
+    assert(write(fd[0], p + 41, 18) == 18);
+    assert(!readPanel(fd[1], d) && d.frames == 1 && d.frame.pixels.data() == first.data);
+    assert(!memcmp(first.data, p + 16, 8) && d.writable().size == 5);
+    assert(write(fd[0], p + 59, 5) == 5);
+    assert(!readPanel(fd[1], d) && d.frames == 2 && !memcmp(d.frame.pixels.data(), p + 56, 8));
+    close(fd[0]);
+    assert(readPanel(fd[1], d) == -EPIPE);
+    close(fd[1]);
+}
+
+static void checkReuse()
+{
+    constexpr uint32_t width = 1280, height = 800, stride = width + 4;
+    constexpr size_t bytes = width * height * 4;
+    Decoder d;
+    std::vector<uint32_t> pixels(width * height + 4, 0);
+    pixels[0] = tag("IDFB");
+    pixels[1] = width;
+    pixels[2] = height;
+    for (size_t i = 4; i < pixels.size(); ++i) pixels[i] = 0xff000000 | (i * 0x52565u);
+    assert(d.feed(reinterpret_cast<const uint8_t *>(pixels.data()), bytes + 16));
+    std::array<std::vector<uint32_t>, 3> queue;
+    std::array<Stamp, 3> stamps{};
+    std::vector<uint32_t> full(height * stride, 0xcbcbcbcb);
+    for (auto &image : queue) image = full;
+    const uint32_t shape[] = {tag("IDCB"), 2, 2, 1, 0x00123456, 0xffff0000, 0x80ffff40, 0x01ff8080};
+    assert(d.feed(reinterpret_cast<const uint8_t *>(shape), sizeof shape));
+    for (unsigned i = 0; i < 30; ++i) {
+        const uint32_t packed = static_cast<uint16_t>(i * 47 - 10) | uint32_t(uint16_t(i * 29 - 3)) << 16;
+        const uint32_t pos[] = {tag("IDCP"), packed, (32u << 16) + 32, (height << 16) + width +
+            (i == 10 ? 0u : 0x80000000u)};
+        assert(d.feed(reinterpret_cast<const uint8_t *>(pos), sizeof pos));
+        if (i == 12 || i == 15) {
+            const uint32_t power[] = {tag("IDPW"), i == 15, 0, 0};
+            assert(d.feed(reinterpret_cast<const uint8_t *>(power), sizeof power));
+        }
+        if (i == 19) {
+            pixels[42] = 0xff753187;
+            assert(d.feed(reinterpret_cast<const uint8_t *>(pixels.data()), bytes + 16));
+        }
+        if (i == 24) assert(d.feed(reinterpret_cast<const uint8_t *>(shape), sizeof shape));
+        const auto n = i % queue.size();
+        auto &stamp = stamps[n];
+        const auto changed = d.copy(reinterpret_cast<uint8_t *>(queue[n].data()), stride * 4, stamp, &stamp);
+        d.copy(reinterpret_cast<uint8_t *>(full.data()), stride * 4);
+        assert(queue[n] == full && full[width] == 0xcbcbcbcb);
+        if (i < 3 || (i >= 12 && i <= 17) || (i >= 19 && i <= 21)) assert(changed >= bytes);
+        else assert(changed <= 2 * 32 * 32 * 4);
+    }
+}
+
 int main()
 {
+    checkReceive();
+    checkReuse();
     const uint32_t inputStream[] = {
         tag("IDPW"), 1, 60, 0,
         tag("IXY0"), 0, 0, 0,

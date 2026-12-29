@@ -24,6 +24,7 @@ public:
         if (window) OH_NativeWindow_DestroyNativeWindow(window);
         window = nullptr;
         width = height = 0;
+        stamps = {};
     }
 
     int present(uint64_t id, const Decoder &decoder)
@@ -45,15 +46,26 @@ public:
             close(fence);
         }
         if (!buffer) return rc ? rc : -EIO;
-        if (!rc) rc = fill(buffer, decoder);
+        Stamp written;
+        uint32_t sequence = 0;
+        if (!rc) rc = fill(buffer, decoder, sequence, written);
         if (!rc) rc = OH_NativeWindow_NativeWindowFlushBuffer(window, buffer, -1, Region{});
-        if (rc) OH_NativeWindow_NativeWindowAbortBuffer(window, buffer);
+        if (rc) {
+            stamps = {};
+            OH_NativeWindow_NativeWindowAbortBuffer(window, buffer);
+        } else {
+            stamps[sequence % stamps.size()] = {sequence, written};
+        }
         return rc;
     }
 
 private:
     OHNativeWindow *window = nullptr;
     uint32_t width = 0, height = 0;
+    struct Record { uint32_t sequence{}; Stamp content; };
+    // Native buffer sequence numbers identify storage across dequeues.
+    // Conflicts only cost one full repaint. Do not retain native buffers.
+    std::array<Record, 8> stamps{};
 
     int configure(uint64_t id, const Bitmap &frame)
     {
@@ -70,7 +82,7 @@ private:
         return rc;
     }
 
-    int fill(OHNativeWindowBuffer *buffer, const Decoder &decoder)
+    int fill(OHNativeWindowBuffer *buffer, const Decoder &decoder, uint32_t &sequence, Stamp &written)
     {
         auto *handle = OH_NativeWindow_GetBufferHandleFromNative(buffer);
         if (!handle || handle->width != int(width) || handle->height != int(height) ||
@@ -83,7 +95,10 @@ private:
         void *dst = nullptr;
         rc = OH_NativeBuffer_Map(native, &dst);
         if (rc) return rc;
-        if (dst) decoder.copy(static_cast<uint8_t *>(dst), handle->stride);
+        sequence = OH_NativeBuffer_GetSeqNum(native);
+        const auto &record = stamps[sequence % stamps.size()];
+        if (dst) decoder.copy(static_cast<uint8_t *>(dst), handle->stride,
+            sequence == record.sequence ? record.content : Stamp{}, &written);
         rc = OH_NativeBuffer_Unmap(native);
         return dst ? rc : -EFAULT;
     }

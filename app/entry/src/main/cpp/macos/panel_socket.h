@@ -10,6 +10,26 @@
 
 namespace honguo::panel {
 
+// Drain adjacent cursor and control records without redrawing intermediate
+// positions. Stop at a complete picture so a continuous stream cannot starve
+// presentation, surface changes or shutdown. The socket is nonblocking.
+inline int readPanel(int fd, Decoder &decoder)
+{
+    const auto first = decoder.frames;
+    for (unsigned n = 0; n < 32 && decoder.frames == first; ++n) {
+        auto dst = decoder.writable();
+        const ssize_t count = recv(fd, dst.data, dst.size, 0);
+        if (count < 0) {
+            if (errno == EINTR) continue;
+            if (errno == EAGAIN || errno == EWOULDBLOCK) return 0;
+            return -errno;
+        }
+        if (count == 0) return -EPIPE;
+        if (!decoder.advance(static_cast<size_t>(count))) return -EPROTO;
+    }
+    return 0;
+}
+
 inline int connectPanel(const std::string &path)
 {
     sockaddr_un address{};

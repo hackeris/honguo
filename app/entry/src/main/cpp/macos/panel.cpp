@@ -28,7 +28,6 @@ void receive(int fd)
 #ifdef HONGUO_TEST_ROOT
     uint32_t checked = 0;
 #endif
-    std::vector<uint8_t> buffer(256 * 1024);
     while (running.load()) {
         const unsigned now = revision.load();
         if (seen != now) {
@@ -55,11 +54,9 @@ void receive(int fd)
         const int ready = poll(&wait, 1, decoder.dirty && id ? 16 : 48);
         if (!ready || (ready < 0 && errno == EINTR)) continue;
         if (ready < 0 || !(wait.revents & POLLIN)) break;
-        const ssize_t count = recv(fd, buffer.data(), buffer.size(), 0);
-        if (count < 0 && (errno == EAGAIN || errno == EINTR)) continue;
-        if (count <= 0) break;
-        if (!decoder.feed(buffer.data(), static_cast<size_t>(count))) {
-            lastError.store(-EPROTO);
+        const int rc = readPanel(fd, decoder);
+        if (rc) {
+            if (rc != -EPIPE) lastError.store(rc);
             break;
         }
     }
