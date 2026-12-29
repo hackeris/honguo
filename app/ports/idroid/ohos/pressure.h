@@ -17,8 +17,23 @@ namespace honguo::pressure {
 struct Budget {
     unsigned capacity;
     std::atomic<unsigned> peak{}, denied{};
+    std::atomic<bool> hold{};
 };
 inline Budget *budget = nullptr;
+
+// Log a fixed system service identifier only, never arbitrary arguments,
+// document names, or user application identifiers.
+inline const char *systemLabel(const char *path, char *const *args)
+{
+    if (strcmp(path, "/usr/libexec/xpcproxy") || !args || !args[0] || !args[1]) return "(other)";
+    const char *job = args[1];
+    if (strncmp(job, "com.apple.", 10) && strncmp(job, "org.cups.", 9) && strncmp(job, "dev.idroid.", 11))
+        return "(other)";
+    const size_t n = strnlen(job, 96);
+    if (n >= 96 || strspn(job, "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") != n)
+        return "(other)";
+    return job;
+}
 
 struct SessionBudget {
     explicit SessionBudget(unsigned capacity)
@@ -43,7 +58,7 @@ template<class Tasks> bool canSpawn(const Tasks &tasks)
     unsigned live = 0;
     for (const auto &task : tasks)
         if (task.used && !task.exited) ++live;
-    if (live >= budget->capacity) {
+    if (live >= budget->capacity || budget->hold.load()) {
         budget->denied.fetch_add(1);
         return false;
     }
@@ -75,16 +90,38 @@ struct Memory {
 struct Monitor {
     unsigned consecutive{};
     uint64_t initialTables{};
+    unsigned limitedSamples{};
+    unsigned previousDenials{};
+    unsigned quiet{};
+    bool holding{};
+
+    // Leave running services intact during short bursts. After two
+    // seconds without a rejected reservation, start a fresh interval.
+    bool exhausted(unsigned denied)
+    {
+        if (previousDenials != denied) {
+            if (denied - previousDenials > 256) return true;
+            previousDenials = denied;
+            quiet = 0;
+        } else if (!limitedSamples || ++quiet >= 40) {
+            limitedSamples = 0;
+            return false;
+        }
+        return ++limitedSamples >= 320;
+    }
 
     bool stop(const Memory &mem)
     {
         if (mem.low()) return true;
         if (!initialTables) initialTables = mem.tables;
-        if (mem.tables > initialTables + 96 * 1024 || mem.tables >= 256 * 1024) return true;
+        const auto growth = mem.tables > initialTables ? mem.tables - initialTables : 0;
+        if (growth >= 112 * 1024 || mem.tables >= 272 * 1024) return true;
+        if (growth >= 96 * 1024 || mem.tables >= 256 * 1024) holding = true;
+        if (growth < 90 * 1024 && mem.tables < 250 * 1024) holding = false;
         // Only treat the upper band as pressure when available memory
         // is also falling short, or page tables take a large fraction.
         if (mem.free < mem.reserve() &&
-            (mem.available < mem.reserve() * 6 || mem.tables > mem.total / 40)) {
+            (mem.available < mem.reserve() * 6 || holding)) {
             if (++consecutive >= 3) return true;
         } else {
             consecutive = 0;

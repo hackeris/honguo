@@ -20,6 +20,11 @@ int main()
         "GpuTotalUsed: 56252 kB\n", m));
     assert(!m.low() && m.shmem == 76680 && m.tables == 137768 && m.gpu == 56252 && m.cma == 948200);
     Monitor monitor;
+    for (int i = 0; i < 90; ++i) assert(!monitor.exhausted(0));
+    for (int i = 0; i < 90; ++i) assert(!monitor.exhausted(1));
+    for (unsigned i = 2; i < 321; ++i) assert(!monitor.exhausted(i));
+    assert(monitor.exhausted(321));
+    assert(Monitor{}.exhausted(500));
     m.free = 748600;
     for (int i = 0; i < 10; ++i) assert(!monitor.stop(m));
     m.available = 4320000;
@@ -31,7 +36,13 @@ int main()
     m.free = 520000;
     assert(Monitor{}.stop(m));
     m.free = 1106540;
-    m.tables = 250000;
+    m.tables = 238000;
+    assert(!monitor.stop(m) && monitor.holding);
+    m.tables = 231000;
+    assert(!monitor.stop(m) && monitor.holding);
+    m.tables = 199000;
+    assert(!monitor.stop(m) && !monitor.holding);
+    m.tables = 260000;
     assert(monitor.stop(m));
     m.tables = 360000;
     assert(Monitor{}.stop(m));
@@ -44,8 +55,18 @@ int main()
         assert(!canSpawn(tasks) && budget->denied == 1);
         tasks[0].exited = true;
         assert(canSpawn(tasks));
+        budget->hold = true;
+        assert(!canSpawn(tasks));
+        budget->hold = false;
+        assert(canSpawn(tasks));
     }
     assert(!budget && canSpawn(tasks));
+    char proxy[] = "/usr/libexec/xpcproxy", service[] = "com.apple.WindowServer", privateArg[] = "file name";
+    char *args[] = {proxy, service, nullptr};
+    assert(!strcmp(systemLabel(proxy, args), service));
+    args[1] = privateArg;
+    assert(!strcmp(systemLabel(proxy, args), "(other)"));
+    assert(!strcmp(systemLabel("/bin/sh", args), "(other)"));
     m.available = 1400000;
     assert(m.low());
     m.total = 32 * 1024 * 1024;
