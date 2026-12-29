@@ -16,11 +16,14 @@ import "C"
 import (
 	"bufio"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"runtime"
@@ -202,8 +205,52 @@ func prepareMac(image *os.File, dir string, fd C.int) error {
 	return os.Rename(stage, dest)
 }
 
+// Expose only a category and a numeric OS error. In particular, a URL,
+// a path chosen by a user or a response body must not enter debug logs.
+func installDiagnostic(err error) string {
+	var dns *net.DNSError
+	var authority x509.UnknownAuthorityError
+	var roots x509.SystemRootsError
+	var tlsName x509.HostnameError
+	var network *net.OpError
+	var request *url.Error
+	var path *os.PathError
+	var errno syscall.Errno
+	var code int
+	if errors.As(err, &errno) {
+		code = int(errno)
+	}
+	kind := "firmware"
+	switch {
+	case errors.As(err, &dns):
+		kind = "dns"
+	case errors.As(err, &authority), errors.As(err, &roots):
+		kind = "tls-trust"
+	case errors.As(err, &tlsName):
+		kind = "tls-name"
+	case errors.As(err, &network):
+		kind = "transport"
+	case errors.As(err, &request):
+		kind = "https"
+	case strings.Contains(err.Error(), "fcs-key URL"):
+		kind = "server"
+	case errors.As(err, &path):
+		kind = "filesystem"
+	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
+		kind = "short-read"
+	case errors.Is(err, syscall.EBADMSG):
+		kind = "checksum"
+	case code != 0:
+		kind = "system"
+	}
+	return fmt.Sprintf("installer=%s errno=%d", kind, code)
+}
+
 //export HonguoInstall
-func HonguoInstall(imageFD, control C.int, files *C.char) C.int {
+func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int) C.int {
+	if workers > 4 {
+		workers = 4
+	}
 	runtime.GOMAXPROCS(4)
 	debug.SetMemoryLimit(768 << 20)
 	syscall.Umask(0022)
@@ -217,6 +264,11 @@ func HonguoInstall(imageFD, control C.int, files *C.char) C.int {
 		return C.int(syscall.EINVAL)
 	}
 	if err := prepareMac(image, dir, control); err != nil {
+		if diagnostic != nil && capacity > 0 {
+			target := unsafe.Slice((*byte)(unsafe.Pointer(diagnostic)), int(capacity))
+			n := copy(target[:len(target)-1], installDiagnostic(err))
+			target[n] = 0
+		}
 		var code syscall.Errno
 		if errors.As(err, &code) {
 			return C.int(code)

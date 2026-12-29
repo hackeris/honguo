@@ -1,6 +1,7 @@
 #include "session.h"
 
 #include <AbilityKit/native_child_process.h>
+#include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
@@ -9,7 +10,7 @@
 #include <sys/time.h>
 #include <unistd.h>
 
-extern "C" int HonguoInstall(int image, int control, char *filesDir);
+extern "C" int HonguoInstall(int image, int control, char *filesDir, char *diagnostic, int capacity);
 
 // One invocation per process. Go serializes progress and joins its scanner
 // before returning, so the terminal message retains the last useful counts.
@@ -18,7 +19,9 @@ static honguo::Report lastProgress;
 static void updateMemory(honguo::Report &report)
 {
     rusage usage{};
-    if (!getrusage(RUSAGE_SELF, &usage) && usage.ru_maxrss > 0) report.peakRssKiB = usage.ru_maxrss;
+    report.peakRssKiB = lastProgress.peakRssKiB;
+    if (!getrusage(RUSAGE_SELF, &usage) && usage.ru_maxrss > 0)
+        report.peakRssKiB = std::max<uint64_t>(report.peakRssKiB, usage.ru_maxrss);
 }
 
 extern "C" void HonguoProgress(int fd, const char *phase, uint64_t bytes, uint64_t files)
@@ -45,10 +48,12 @@ extern "C" __attribute__((visibility("default"))) void RunHonguoInstaller(Native
     }
     if (control < 0 || !args.entryParams || args.entryParams[0] != '/') return;
     HonguoProgress(control, "open", 0, 0);
-    int error = image < 0 ? EBADF : HonguoInstall(image, control, args.entryParams);
+    char diagnostic[sizeof lastProgress.diagnostic]{};
+    int error = image < 0 ? EBADF : HonguoInstall(image, control, args.entryParams, diagnostic, sizeof diagnostic);
     honguo::Report report = lastProgress;
     updateMemory(report);
     report.error = error;
+    if (error) memcpy(report.diagnostic, diagnostic, sizeof diagnostic);
     report.stage = report.error ? honguo::Stage::Failed : honguo::Stage::Exited;
     report.exitCode = report.error ? 1 : 0;
     if (!error) snprintf(report.phase, sizeof report.phase, "%s", "installed");

@@ -175,7 +175,7 @@ export class DebugControl {
             this.log(request, 'result', -125, 'session-replaced', '');
             break;
           }
-          const diagnostic = !installing && (report.status !== 0 || desktop) ?
+          const diagnostic = report.status !== 0 || desktop ?
             report.diagnostic.replace(/[\r\n]+/g, ' ') : '';
           const status = desktop && (!report.connected || !report.frames) ? report.status || -110 : report.status;
           this.log(request, 'result', status, report.stage,

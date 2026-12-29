@@ -4,10 +4,13 @@ package main
 import (
 	"bytes"
 	"crypto/sha256"
+	"crypto/x509"
 	"encoding/hex"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"net"
+	"net/url"
 	"os"
 	"path/filepath"
 	"syscall"
@@ -123,5 +126,22 @@ func TestHonguoInstallerPreflight(t *testing.T) {
 	}
 	if err := prepareMac(f, dir, -1); !errors.Is(err, syscall.EEXIST) {
 		t.Fatalf("existing system returned %v", err)
+	}
+}
+
+func TestHonguoDiagnostic(t *testing.T) {
+	for _, test := range []struct {
+		err  error
+		want string
+	}{
+		{&url.Error{Op: "GET", URL: "private", Err: &net.DNSError{Name: "private"}}, "installer=dns errno=0"},
+		{&url.Error{Op: "GET", URL: "private", Err: x509.UnknownAuthorityError{}}, "installer=tls-trust errno=0"},
+		{&os.PathError{Op: "open", Path: "private", Err: syscall.EPERM}, "installer=filesystem errno=1"},
+		{fmt.Errorf("system volume: %w", syscall.ENOSPC), "installer=system errno=28"},
+		{errors.New("untrusted text"), "installer=firmware errno=0"},
+	} {
+		if got := installDiagnostic(test.err); got != test.want {
+			t.Fatalf("got %q, want %q", got, test.want)
+		}
 	}
 }
