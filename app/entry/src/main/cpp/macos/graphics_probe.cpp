@@ -24,7 +24,7 @@ int honguo_graphics_probe()
     rc = vkEnumeratePhysicalDevices(instance, &count, nullptr);
     if (rc != VK_SUCCESS || !count) {
         dprintf(2, "vkEnumeratePhysicalDevices=%d count=%u", rc, count);
-        vkDestroyInstance(instance);
+        vkDestroyInstance(instance, nullptr);
         return 2;
     }
     std::vector<VkPhysicalDevice> devices(count);
@@ -54,6 +54,6 @@ int honguo_graphics_probe()
             has("VK_KHR_buffer_device_address"), has("VK_KHR_external_memory_fd"), has("VK_OHOS_external_memory"));
         result = 0;
     }
-    vkDestroyInstance(instance);
+    vkDestroyInstance(instance, nullptr);
     return result;
 }
