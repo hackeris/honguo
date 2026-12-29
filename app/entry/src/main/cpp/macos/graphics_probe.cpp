@@ -2,6 +2,7 @@
 // Report the device available to the same app child that will run gpu-host.
 #include "session.h"
 #include <cstdio>
+#include <cstdlib>
 #include <cstring>
 #include <vector>
 #include <vulkan/vulkan.h>
@@ -15,7 +16,7 @@ int honguo_graphics_probe(honguo::Report &report)
     auto version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
         vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
     if (version) version(&loader);
-    info.apiVersion = loader >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0;
+    info.apiVersion = loader >= VK_API_VERSION_1_2 ? VK_API_VERSION_1_2 : VK_API_VERSION_1_0;
     VkInstanceCreateInfo create{};
     create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create.pApplicationInfo = &info;
@@ -40,6 +41,20 @@ int honguo_graphics_probe(honguo::Report &report)
         vkGetPhysicalDeviceProperties(devices[0], &props);
         VkPhysicalDeviceFeatures features{};
         vkGetPhysicalDeviceFeatures(devices[0], &features);
+        VkPhysicalDeviceVulkan12Features v12{};
+        v12.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_VULKAN_1_2_FEATURES;
+        if (props.apiVersion >= VK_API_VERSION_1_2 && info.apiVersion >= VK_API_VERSION_1_2) {
+            VkPhysicalDeviceFeatures2 query{};
+            query.sType = VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_FEATURES_2;
+            query.pNext = &v12;
+            vkGetPhysicalDeviceFeatures2(devices[0], &query);
+        }
+        // Use upstream's smaller workgroup profile only where required.
+        // This process hosts exactly one device for its lifetime.
+        const auto &limits = props.limits;
+        const bool small = !v12.shaderOutputLayer || limits.maxComputeWorkGroupInvocations < 1024 ||
+            limits.maxComputeWorkGroupSize[0] < 1024 || limits.maxComputeWorkGroupSize[1] < 1024;
+        if (small) setenv("M2V_SMALL_FLOOR", "1", 1);
         uint32_t n = 0;
         vkEnumerateDeviceExtensionProperties(devices[0], nullptr, &n, nullptr);
         std::vector<VkExtensionProperties> all(n);
@@ -53,10 +68,11 @@ int honguo_graphics_probe(honguo::Report &report)
             VK_VERSION_MAJOR(v), VK_VERSION_MINOR(v), VK_VERSION_PATCH(v),
             props.vendorID, props.driverVersion, n);
         snprintf(report.diagnostic, sizeof report.diagnostic, "int64=%u atomics=%u indexing=%d timeline=%d dynamicRendering=%d sync2=%d "
-                   "bufferAddress=%d memoryFd=%d ohosBuffer=%d",
+                   "bufferAddress=%d memoryFd=%d ohosBuffer=%d group=%u layer=%u small=%d",
             features.shaderInt64, features.fragmentStoresAndAtomics, has("VK_EXT_descriptor_indexing"),
             has("VK_KHR_timeline_semaphore"), has("VK_KHR_dynamic_rendering"), has("VK_KHR_synchronization2"),
-            has("VK_KHR_buffer_device_address"), has("VK_KHR_external_memory_fd"), has("VK_OHOS_external_memory"));
+            has("VK_KHR_buffer_device_address"), has("VK_KHR_external_memory_fd"), has("VK_OHOS_external_memory"),
+            limits.maxComputeWorkGroupInvocations, v12.shaderOutputLayer, small);
         result = 0;
     }
     vkDestroyInstance(instance, nullptr);

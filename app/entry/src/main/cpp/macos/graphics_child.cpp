@@ -129,10 +129,8 @@ extern "C" __attribute__((visibility("default"))) void NativeChildProcess_MainPr
         return;
     }
     report.pid = getpid();
-#ifdef HONGUO_TEST_ROOT
     report.exitCode = honguo_graphics_probe(report);
     report.error = report.exitCode ? EIO : 0;
-#endif
 #ifdef HONGUO_VGPU
     if (!report.error) {
         report.error = runHost(request);
