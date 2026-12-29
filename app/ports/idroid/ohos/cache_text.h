@@ -10,6 +10,7 @@
 #ifdef HONGUO_DEBUG_FAULTS
 #include "fetch_stats.h"
 #include "cache_read.h"
+#include "cache_data.h"
 #endif
 #include <cstring>
 
@@ -155,13 +156,21 @@ inline bool materialize(size_t index, size_t count = 1)
 inline void warm()
 {
     constexpr auto order = std::memory_order_relaxed;
-    if (!history || leader != getpid()) return;
-    const unsigned forkNumber = history->forks.fetch_add(1, order) + 1;
 #ifdef HONGUO_DEBUG_FAULTS
-    cache_read::trace(forkNumber);
-#else
-    (void)forkNumber;
+    // Standalone VM tests do not run the application supervisor.
+    static pid_t owner = -1;
+    static unsigned forks = 0;
+    if (owner < 0) owner = getpid();
+    if (owner == getpid()) {
+        cache_read::trace(++forks);
+        if (const auto *p = cache_data::seen; p && !(forks % 5)) {
+            ILOG(kLoad, "host-data fork=%u roKiB=%u rwKiB=%u changedKiB=%u faults=%u", forks,
+                 p->pages[0].load() * 16, p->pages[1].load() * 16, p->changes.load() * 16, p->faults.load());
+        }
+    }
 #endif
+    if (!history || leader != getpid()) return;
+    history->forks.fetch_add(1, order);
     constexpr unsigned maxPages = (64 << 20) / page;
     const unsigned prior = history->warmed.load(order);
     if (prior >= maxPages) return;

@@ -10,6 +10,9 @@
 #include <sys/mman.h>
 #include <sys/syscall.h>
 #include <unistd.h>
+#ifdef HONGUO_DEBUG_FAULTS
+#include "cache_data.h"
+#endif
 
 namespace honguo::cache_image {
 
@@ -21,6 +24,9 @@ inline std::atomic<int> descriptor{-1};
 
 inline void reset()
 {
+#ifdef HONGUO_DEBUG_FAULTS
+    cache_data::reset();
+#endif
     const int old = descriptor.exchange(-1);
     if (old >= 0) close(old);
 }
@@ -104,6 +110,9 @@ template<class Mapping> int prepare(const Mapping *maps, int count, int firstPri
         else descriptor.store(fd);
     }
     close(temp);
+#ifdef HONGUO_DEBUG_FAULTS
+    if (!error && enabled) cache_data::begin(maps, count);
+#endif
     return error;
 }
 
@@ -113,8 +122,12 @@ inline void *restore(uint64_t addr, size_t length, int protection)
         errno = EINVAL;
         return MAP_FAILED;
     }
-    return mmap(reinterpret_cast<void *>(addr), length, protection, MAP_PRIVATE | MAP_FIXED,
-                descriptor.load(), static_cast<off_t>(addr));
+    void *mapped = mmap(reinterpret_cast<void *>(addr), length, protection, MAP_PRIVATE | MAP_FIXED,
+                         descriptor.load(), static_cast<off_t>(addr));
+#ifdef HONGUO_DEBUG_FAULTS
+    if (mapped != MAP_FAILED) cache_data::track(addr, length, protection);
+#endif
+    return mapped;
 }
 
 } // namespace honguo::cache_image

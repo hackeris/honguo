@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ohos/cache_image.h"
+#include "ohos/cache_data.h"
 #include <cassert>
 #include <cstdio>
 #include <sys/stat.h>
@@ -13,8 +14,69 @@ struct Mapping {
     int init_prot;
 };
 
+static void testAccess()
+{
+    namespace data = honguo::cache_data;
+    constexpr unsigned n = 9;
+    constexpr uint32_t readFault = 0x9000000f, writeFault = readFault | 64;
+    const int rw = PROT_READ | PROT_WRITE;
+    auto *p = static_cast<uint8_t *>(mmap(nullptr, n * data::page, rw,
+        MAP_PRIVATE | MAP_ANONYMOUS, -1, 0));
+    assert(p != MAP_FAILED);
+    const auto base = reinterpret_cast<uintptr_t>(p);
+    if (base % data::page) {
+        assert(!munmap(p, n * data::page));
+        p = static_cast<uint8_t *>(mmap(reinterpret_cast<void *>(0x248000000ull), n * data::page,
+            rw, MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
+        assert(p != MAP_FAILED);
+    }
+    const auto start = reinterpret_cast<uintptr_t>(p);
+    Mapping maps[] = {{start, 5 * data::page, PROT_READ}, {start + 5 * data::page, 4 * data::page, rw}};
+    p[0] = 52;
+    assert(data::begin(maps, 2));
+    for (const auto &m : maps) data::track(m.addr, m.size, m.init_prot);
+    assert(!data::fault(SEGV_MAPERR, 1, start, readFault));
+    assert(!data::fault(SEGV_ACCERR, start, start, readFault));
+    assert(!data::fault(SEGV_ACCERR, 1, start, writeFault));
+    assert(!data::fault(SEGV_ACCERR, 1, start - 1, readFault));
+    assert(!data::protect(start, maps[0].size, PROT_EXEC));
+    assert(!data::protect(start, maps[0].size, PROT_NONE));
+    assert(!data::protect(start, data::page, rw));
+    assert(data::protect(start, maps[0].size, rw));
+    assert(data::protect(start, maps[0].size, PROT_READ));
+    assert(!data::seen->pages[0] && !data::seen->faults);
+    data::forget(start + data::page, data::page);
+    assert(p[data::page] == 0);
+    assert(!data::protect(start, maps[0].size, rw));
+    assert(!data::fault(SEGV_ACCERR, 1, start + data::page, readFault));
+    assert(data::fault(SEGV_ACCERR, 1, start, readFault) && p[0] == 52);
+    assert(data::seen->changes == 1 && data::seen->pages[0] == 2 && data::seen->faults == 1);
+    assert(data::fault(SEGV_ACCERR, 1, start, readFault) && data::seen->faults == 1);
+    assert(!data::fault(SEGV_ACCERR, 1, start, writeFault));
+    auto pid = fork();
+    assert(pid >= 0);
+    if (!pid) {
+        assert(data::fault(SEGV_ACCERR, 1, maps[1].addr + 3, writeFault));
+        p[5 * data::page] = 90;
+        _exit(0);
+    }
+    int status;
+    assert(waitpid(pid, &status, 0) == pid && WIFEXITED(status) && !WEXITSTATUS(status));
+    assert(data::fault(SEGV_ACCERR, 1, maps[1].addr, readFault));
+    assert(data::seen->pages[1] == 4 && data::seen->faults == 3 && p[5 * data::page] == 0);
+    assert(data::protect(maps[1].addr, maps[1].size, PROT_READ));
+    assert(!data::fault(SEGV_ACCERR, 1, maps[1].addr, writeFault));
+    assert(data::protect(maps[1].addr, maps[1].size, rw));
+    p[5 * data::page] = 27;
+    assert(data::fault(SEGV_ACCERR, 1, start + 4 * data::page, readFault));
+    assert(data::seen->pages[0] == 3);
+    data::reset();
+    assert(!munmap(p, n * data::page));
+}
+
 int main()
 {
+    testAccess();
     constexpr size_t size = 4 * 1024 * 1024 + 16384;
     const int rw = PROT_READ | PROT_WRITE;
     auto *p = static_cast<uint32_t *>(mmap(reinterpret_cast<void *>(0x260000000ull), size, rw,

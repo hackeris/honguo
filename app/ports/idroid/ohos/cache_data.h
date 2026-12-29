@@ -1,0 +1,167 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <atomic>
+#include <cerrno>
+#include <csignal>
+#include <cstdint>
+#include <cstring>
+#include <new>
+#include <sys/mman.h>
+
+namespace honguo::cache_data {
+
+// Keep guest data permissions independent of executable cache pages.
+// The shared bitmap records first access only, while protections and
+// mapping lifetimes are per-process. All offsets use Darwin's 16 KiB pages.
+constexpr size_t page = 16384;
+constexpr size_t limit = (1u << 30) / page;
+constexpr size_t group = 4;
+struct Region {
+    uintptr_t base, length;
+    size_t start;
+    int protection, current;
+};
+struct Seen {
+    std::atomic<unsigned> faults{}, changes{}, pages[2]{};
+    std::atomic<uint64_t> bits[limit / 64]{};
+};
+inline Seen *seen = nullptr;
+inline Region regions[256]{};
+inline int count = 0;
+enum Status : uint8_t { Off, Cold, Live };
+inline Status state[limit]{};
+inline std::atomic_flag gate = ATOMIC_FLAG_INIT;
+inline void lock() { while (gate.test_and_set(std::memory_order_acquire)) asm volatile("yield"); }
+inline void unlock() { gate.clear(std::memory_order_release); }
+struct Guard {
+    Guard() { lock(); }
+    ~Guard() { unlock(); }
+};
+
+inline void reset()
+{
+    if (seen) munmap(seen, sizeof(Seen));
+    seen = nullptr;
+    count = 0;
+    memset(state, Off, sizeof state);
+}
+
+template<class Mapping> bool begin(const Mapping *maps, int n)
+{
+    if (seen || n < 1 || n > 256) return false;
+    size_t first = 0;
+    for (int i = 0; i < n; ++i) {
+        const auto &m = maps[i];
+        if (!m.size || m.size > UINTPTR_MAX - m.addr || (m.addr | m.size) % page ||
+            (m.init_prot != PROT_READ && m.init_prot != (PROT_READ | PROT_WRITE)) ||
+            m.size / page > limit - first) return false;
+        regions[i] = {m.addr, m.size, first, static_cast<int>(m.init_prot), static_cast<int>(m.init_prot)};
+        first += m.size / page;
+    }
+    void *p = mmap(nullptr, sizeof(Seen), PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+    if (p == MAP_FAILED) return false;
+    seen = new (p) Seen{};
+    count = n;
+    return true;
+}
+
+inline Region *find(uintptr_t address)
+{
+    for (int i = 0; i < count; ++i)
+        if (address - regions[i].base < regions[i].length) return &regions[i];
+    return nullptr;
+}
+
+// A new exec discards every process-private protection and dirty page.
+inline void track(uintptr_t base, size_t length, int protection)
+{
+    auto *r = find(base);
+    if (!r || r->base != base || r->length != length || r->protection != protection) return;
+    r->current = protection;
+    memset(state + r->start, Off, length / page);
+    if (mprotect(reinterpret_cast<void *>(base), length, PROT_NONE)) return;
+    memset(state + r->start, Cold, length / page);
+}
+
+inline void account(const Region &r, size_t index, bool change)
+{
+    constexpr auto order = std::memory_order_relaxed;
+    const uint64_t mask = UINT64_C(1) << (index & 63);
+    if (!(seen->bits[index / 64].fetch_or(mask, order) & mask)) {
+        seen->pages[(r.protection & PROT_WRITE) != 0].fetch_add(1, order);
+        if (change) seen->changes.fetch_add(1, order);
+    }
+}
+
+// dyld switches __DATA_CONST between read-only and writable as a whole.
+// A protection change alone says nothing about which bytes it actually uses.
+inline bool protect(uintptr_t base, size_t length, int prot)
+{
+    if (!seen || (prot != PROT_READ && prot != (PROT_READ | PROT_WRITE))) return false;
+    auto *r = find(base);
+    if (!r || r->base != base || r->length != length) return false;
+    Guard guard;
+    const size_t end = length / page;
+    auto *p = state + r->start;
+    if (memchr(p, Off, end)) return false;
+    if (prot == r->current) return true;
+    for (size_t j = 0; j < end;) {
+        if (p[j] != Live) { ++j; continue; }
+        const size_t first = j++;
+        while (j < end && p[j] == Live) ++j;
+        if (mprotect(reinterpret_cast<void *>(base + first * page), (j - first) * page, prot)) return false;
+    }
+    r->current = prot;
+    return true;
+}
+
+// Before handing off to a general VM operation remove pending restrictions.
+// If that operation fails, the original mapping must remain accessible.
+inline void forget(uintptr_t base, size_t length)
+{
+    if (!seen || !length) return;
+    const auto end = length > UINTPTR_MAX - base ? UINTPTR_MAX : base + length;
+    for (int i = 0; i < count; ++i) {
+        const auto &r = regions[i];
+        if (base >= r.base + r.length || end <= r.base) continue;
+        const auto lo = base <= r.base ? 0 : (base - r.base) / page;
+        const auto hi = end >= r.base + r.length ? r.length / page : (end - r.base + page - 1) / page;
+        Guard guard;
+        for (size_t j = lo; j < hi;) {
+            if (state[r.start + j] != Cold) { ++j; continue; }
+            const size_t first = j++;
+            while (j < hi && state[r.start + j] == Cold) ++j;
+            mprotect(reinterpret_cast<void *>(r.base + first * page), (j - first) * page, r.current);
+        }
+        for (size_t j = lo; j < hi; ++j) {
+            auto &s = state[r.start + j];
+            if (s == Cold) account(r, r.start + j, true);
+            s = Off;
+        }
+    }
+}
+
+inline bool fault(int code, uintptr_t pc, uintptr_t address, uint32_t esr)
+{
+    if (code != SEGV_ACCERR || !seen || pc == address) return false;
+    const auto *r = find(address);
+    if (!r || (esr && (esr >> 26) != 0x24)) return false;
+    const auto offset = (address - r->base) / page;
+    Guard guard;
+    if ((esr & (1u << 6)) && !(r->current & PROT_WRITE)) return false;
+    auto &s = state[r->start + offset];
+    if (s != Cold) return s == Live && esr;
+    size_t lo = offset, hi = offset + 1;
+    while (lo % group && state[r->start + lo - 1] == Cold) --lo;
+    while (hi % group && hi < r->length / page && state[r->start + hi] == Cold) ++hi;
+    if (mprotect(reinterpret_cast<void *>(r->base + lo * page), (hi - lo) * page, r->current)) return false;
+    for (size_t j = lo; j < hi; ++j) {
+        state[r->start + j] = Live;
+        account(*r, r->start + j, false);
+    }
+    seen->faults.fetch_add(1, std::memory_order_relaxed);
+    return true;
+}
+
+} // namespace honguo::cache_data
