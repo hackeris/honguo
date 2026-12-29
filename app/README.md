@@ -183,7 +183,9 @@ tools/run-debug-command.sh "$target" macos-desktop --services standard
 服务配置在启动 `launchd` 之前生效，不能通过 `macos-limits` 在运行中改变。
 
 精简配置用于本地文件和桌面交互测试。它关闭部分来宾音频、定位、无线硬件、系统下载、
-Spotlight、照片和通知服务。安装软件、测试更新、系统设置或相关功能时请使用标准配置。
+Spotlight、照片和通知服务。第三版还关闭了专注模式、日历、实时活动、应用预测和部分跨设备
+同步服务。仍保留输入法菜单、辅助功能、账户、屏幕捕获和下载调度。安装软件、测试更新、
+系统设置或相关功能时请使用标准配置。精简服务能减少部分反复唤起，进程仍可能被系统终止。
 两种配置共用同一数据盘。切换由 Pad 上的 fwprep 使用原始服务定义更新启动缓存和目录，
 无需重新传输或解包 IPSW。名单和版本号见 [services.go](ports/idroid/ohos/installer/services.go)。
 

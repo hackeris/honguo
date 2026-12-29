@@ -279,11 +279,21 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 	}
 	jobs := map[string]any{}
 	selected := map[string]bool{}
-	for label, agent := range map[string]bool{
-		"com.apple.audio.coreaudiod": false, "com.apple.chronod": true,
+	registry := map[string]bool{
 		"com.apple.WindowServer": false, "com.apple.securityd": false, "com.apple.Finder": true,
 		"com.apple.tccd": true, "com.apple.imklaunchagent": true,
-	} {
+		"com.apple.TextInputMenuAgent": true, "com.apple.replayd": true, "com.apple.dasd": false,
+		"com.apple.universalaccessd": true, "com.apple.accountsd": true,
+	}
+	omitted := map[string]bool{
+		"com.apple.audio.coreaudiod": false, "com.apple.chronod": true, "com.apple.usernoted": true,
+		"com.apple.usernotificationsd": true, "com.apple.liveactivitiesd": true, "com.apple.calaccessd": true,
+		"com.apple.donotdisturbd": true, "com.apple.replicatord": true, "com.apple.duetexpertd": true,
+	}
+	for label, agent := range omitted {
+		registry[label] = agent
+	}
+	for label, agent := range registry {
 		dir := "LaunchDaemons"
 		if agent {
 			dir = "LaunchAgents"
@@ -291,7 +301,7 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 		path := "/System/Library/" + dir + "/" + label + ".plist"
 		job := map[string]any{"Label": label, "Program": "/usr/libexec/job", "RunAtLoad": true}
 		jobs[path] = job
-		selected[path] = label == "com.apple.audio.coreaudiod" || label == "com.apple.chronod"
+		_, selected[path] = omitted[label]
 		b, err := plist.Marshal(job, plist.XMLFormat)
 		if err != nil {
 			t.Fatal(err)

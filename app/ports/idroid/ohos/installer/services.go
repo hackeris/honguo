@@ -48,6 +48,17 @@ var leanAgents = []string{
 	"com.apple.cloudphotod",
 	"com.apple.contactsd",
 	"com.apple.contacts.donation-agent",
+	// The optional offline profile already omits Notification Center
+	// and WidgetKit. Also omit their notification, Focus, live-activity
+	// and cross-device status agents. Calendar and app predictions are
+	// unavailable here. Restore standard jobs to test these features.
+	"com.apple.usernoted",
+	"com.apple.usernotificationsd",
+	"com.apple.donotdisturbd",
+	"com.apple.liveactivitiesd",
+	"com.apple.replicatord",
+	"com.apple.calaccessd",
+	"com.apple.duetexpertd",
 }
 
 // Each refresh owns a dedicated child and holds the installation lock.
@@ -69,6 +80,6 @@ func withServiceProfile(lean bool, refresh func() error) error {
 	for _, label := range leanAgents {
 		macDisabledAgents[label] = true
 	}
-	macLaunchdPruneVersion = strings.TrimSuffix(version, "\n") + "+honguo-lean-2\n"
+	macLaunchdPruneVersion = strings.TrimSuffix(version, "\n") + "+honguo-lean-3\n"
 	return refresh()
 }

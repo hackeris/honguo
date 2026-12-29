@@ -158,7 +158,7 @@ struct Index {
     Row({ space: 14 }) {
       Column({ space: 4 }) {
         Text('精简后台服务').fontColor(INK).fontSize(17).fontWeight(FontWeight.Medium)
-        Text(this.leanServices ? '适合本地桌面测试。部分音频、定位和系统下载服务将关闭。' :
+        Text(this.leanServices ? '适合本地桌面测试。会关闭通知、日历和部分音频、定位、同步及下载服务。' :
           '使用标准服务。安装软件或测试系统设置时建议保持关闭。')
           .fontSize(14).lineHeight(21).fontColor(SECONDARY)
       }.alignItems(HorizontalAlign.Start).layoutWeight(1)
