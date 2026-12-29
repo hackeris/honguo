@@ -4,6 +4,7 @@
 #include <atomic>
 #include <cerrno>
 #include <cstdint>
+#include <cstring>
 #include <fcntl.h>
 #include <linux/memfd.h>
 #include <sys/mman.h>
@@ -48,10 +49,22 @@ inline int save(int fd, const void *bytes, uint64_t length, off_t offset)
 inline int transfer(int fd, uint64_t addr, uint64_t length, int protection)
 {
     constexpr uint64_t chunk = 2 * 1024 * 1024;
+    static constexpr uint8_t zero[4096]{};
     while (length) {
         const uint64_t size = length < chunk ? length : chunk;
         void *at = reinterpret_cast<void *>(addr);
-        if (const int error = save(fd, at, size, static_cast<off_t>(addr))) return error;
+        // The template was sized once, with holes. Coalesce runs of nonzero
+        // blocks so BSS does not become resident just to save a copy of it.
+        uint64_t run = 0;
+        for (uint64_t i = 0; i <= size; i += sizeof zero) {
+            if (i != size && memcmp(reinterpret_cast<void *>(addr + i), zero, sizeof zero)) continue;
+            if (run < i) {
+                const int error = save(fd, reinterpret_cast<void *>(addr + run), i - run,
+                                       static_cast<off_t>(addr + run));
+                if (error) return error;
+            }
+            run = i + sizeof zero;
+        }
         if (mmap(at, size, protection, MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(addr)) == MAP_FAILED)
             return errno;
         addr += size;
@@ -66,19 +79,22 @@ inline int transfer(int fd, uint64_t addr, uint64_t length, int protection)
 template<class Mapping> int prepare(const Mapping *maps, int count, int firstPrivate)
 {
     if (count <= 0 || ready()) return EINVAL;
-    int temp = static_cast<int>(syscall(SYS_memfd_create, "honguo-cache", MFD_CLOEXEC | MFD_ALLOW_SEALING));
-    if (temp < 0) return errno;
-    int error = 0;
+    uint64_t end = 0;
     for (int i = 0; i < count; ++i) {
         const auto &m = maps[i];
         if (!(m.init_prot & PROT_READ) || (m.init_prot & PROT_EXEC) || !m.size ||
             (m.addr | m.size) % 16384 ||
-            m.addr > INT64_MAX || m.size > INT64_MAX - m.addr) {
-            error = EINVAL;
-            break;
-        }
+            m.addr > INT64_MAX || m.size > INT64_MAX - m.addr) return EINVAL;
+        for (int j = 0; j < i; ++j)
+            if (m.addr < maps[j].addr + maps[j].size && maps[j].addr < m.addr + m.size) return EINVAL;
+        if (end < m.addr + m.size) end = m.addr + m.size;
+    }
+    int temp = static_cast<int>(syscall(SYS_memfd_create, "honguo-cache", MFD_CLOEXEC | MFD_ALLOW_SEALING));
+    if (temp < 0) return errno;
+    int error = ftruncate(temp, static_cast<off_t>(end)) ? errno : 0;
+    for (int i = 0; !error && i < count; ++i) {
+        const auto &m = maps[i];
         error = transfer(temp, m.addr, m.size, m.init_prot & (PROT_READ | PROT_WRITE));
-        if (error) break;
     }
     const int seals = F_SEAL_GROW | F_SEAL_SHRINK | F_SEAL_WRITE | F_SEAL_SEAL;
     if (!error && fcntl(temp, F_ADD_SEALS, seals) < 0) error = errno;

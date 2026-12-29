@@ -2,6 +2,7 @@
 #include "ohos/cache_image.h"
 #include <cassert>
 #include <cstdio>
+#include <sys/stat.h>
 #include <sys/wait.h>
 
 using namespace honguo::cache_image;
@@ -27,6 +28,8 @@ int main()
     assert(prepare(&tail, 1, 100) == EINVAL && !ready());
     Mapping partial[] = {sample, text};
     assert(prepare(partial, 2, 100) == EINVAL && !ready());
+    Mapping overlap[] = {sample, sample};
+    assert(prepare(overlap, 2, 100) == EINVAL && !ready());
     for (size_t i = 0; i < size / sizeof *p; ++i) assert(p[i] == 37 + i);
     assert(!prepare(&sample, 1, 100) && ready());
     for (size_t i = 0; i < size / sizeof *p; ++i) assert(p[i] == 37 + i);
@@ -53,6 +56,19 @@ int main()
     assert(restore(sample.addr, size, rw) == p && p[0] == 37);
     reset();
     assert(!ready());
+    memset(p, 0, size);
+    p[4095] = 0x42;
+    p[524288] = 0x99;
+    assert(!prepare(&sample, 1, 100));
+    struct stat file{};
+    assert(!fstat(descriptor.load(), &file));
+    assert(static_cast<uint64_t>(file.st_size) == sample.addr + size);
+    assert(file.st_blocks * 512 < static_cast<off_t>(size / 4));
+    for (size_t i = 0; i < size / sizeof *p; ++i)
+        assert(p[i] == (i == 4095 ? 0x42u : (i == 524288 ? 0x99u : 0)));
+    p[9000] = 1;
+    assert(restore(sample.addr, size, rw) == p && p[9000] == 0 && p[4095] == 0x42);
+    reset();
     assert(munmap(p, size) == 0);
-    puts("cache data: sealed initial image, fork isolation and exec reset OK");
+    puts("cache data: sealed sparse image, chunk boundaries, fork isolation and exec reset OK");
 }
