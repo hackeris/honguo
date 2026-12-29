@@ -1,0 +1,14 @@
+diff --git a/kernel/iokit.cpp b/kernel/iokit.cpp
+index bd59fe6cf99b37f8af77c6d64ebfae128e72493e..a72524f0ea1159536438a2b8d94093fe5869f403 100644
+--- a/kernel/iokit.cpp
++++ b/kernel/iokit.cpp
+@@ -164,6 +164,9 @@ struct Value {
+ struct DictEntry {
+   std::string first;
+   Value second;
++
++  // Clang 15 lacks parenthesized aggregate initialization in emplace_back.
++  DictEntry(std::string key, Value value) : first(std::move(key)), second(std::move(value)) {}
+ };
+
+ inline const Value* Value::get(const char* key) const {

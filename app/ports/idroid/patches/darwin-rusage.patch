@@ -1,0 +1,49 @@
+diff --git a/kernel/darwin.cpp b/kernel/darwin.cpp
+index 3b4ac7de5ba6cbd5b7f75722f0afd1b1bb5d82ab..56cc230cbde26af1ad5fa7d0734bc6ed540de0bf 100644
+--- a/kernel/darwin.cpp
++++ b/kernel/darwin.cpp
+@@ -112,10 +112,25 @@ int32_t dev_from_linux(uint64_t dev) {
+ }
+
+ void rusage_from_linux(const struct ::rusage& in, void* out) {
+-  struct ::rusage r = in;
+-  r.ru_maxrss *= 1024;
+-  static_assert(sizeof r == 144, "Darwin's struct rusage is 144 bytes");
+-  memcpy(out, &r, sizeof r);
++  struct DarwinTimeval {
++    int64_t seconds;
++    int32_t microseconds;
++    int32_t padding;
++  };
++  struct DarwinRusage {
++    DarwinTimeval user;
++    DarwinTimeval system;
++    int64_t counters[14];
++  };
++  static_assert(sizeof(DarwinRusage) == 144, "Darwin's struct rusage is 144 bytes");
++  const DarwinRusage usage{
++      {in.ru_utime.tv_sec, static_cast<int32_t>(in.ru_utime.tv_usec), 0},
++      {in.ru_stime.tv_sec, static_cast<int32_t>(in.ru_stime.tv_usec), 0},
++      {static_cast<int64_t>(in.ru_maxrss) * 1024, in.ru_ixrss, in.ru_idrss, in.ru_isrss,
++       in.ru_minflt, in.ru_majflt, in.ru_nswap, in.ru_inblock, in.ru_oublock, in.ru_msgsnd,
++       in.ru_msgrcv, in.ru_nsignals, in.ru_nvcsw, in.ru_nivcsw},
++  };
++  memcpy(out, &usage, sizeof usage);
+ }
+
+ void stat_from_linux(const struct ::stat& s, stat64_* o) {
+diff --git a/kernel/darwin.h b/kernel/darwin.h
+index efeada8a80901fc7fcacba7465d687df7068fe0b..ba60b9f08aef687e293eb6cfd5dac6667f0cf5e1 100644
+--- a/kernel/darwin.h
++++ b/kernel/darwin.h
+@@ -115,9 +115,7 @@ struct stat;
+ struct rusage;
+ namespace idroid::darwin {
+ void stat_from_linux(const struct ::stat& in, stat64_* out);
+-// struct rusage as Darwin lays it out (144 bytes): the same fields in the same places as
+-// Linux's on arm64 (a timeval's microseconds are an int and padding there), but the maximum
+-// resident size is in bytes, not KiB.
++// Write Darwin's 144-byte struct rusage and convert maxrss from KiB to bytes.
+ void rusage_from_linux(const struct ::rusage& in, void* out);
+ inline constexpr char kModeAttr[] = "user.idroid.mode";
+ inline constexpr char kBlobLinks[] = "user.idroid.bloblinks";

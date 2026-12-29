@@ -1,0 +1,6 @@
+embed-ikernel.patch
+ohos-headers.patch
+darwin-rusage.patch
+iokit-dict-entry.patch
+ohos-code-pages.patch
+ohos-native-pauth.patch

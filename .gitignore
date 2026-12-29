@@ -2,6 +2,24 @@
 /.temp/
 /.worktrees/
 
+__pycache__/
+*.pyc
+*.o
+*.a
+*.so
+*.ko
+*.cpio
+*.ext4
+*.ipsw
+*.ipsw.part
+*.ipa
+*.pkg
+*.hsp
+*.pfx
+*.csr
+*.pem
+*.key
+
 .env
 .env.local
 .ohos/
@@ -15,5 +33,4 @@
 *.app
 *.dmg
 *.hap
-*.hsp
 *.macho

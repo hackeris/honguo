@@ -1,0 +1,55 @@
+diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
+index fbdb150fa4290b6915d40f2ad5e0b539e67584f7..e6ffa23c73f88fbbafe49c1c188d676b1336ad3f 100644
+--- a/kernel/bsd.cpp
++++ b/kernel/bsd.cpp
+@@ -4,6 +4,9 @@
+ #include <dirent.h>
+ #include <fcntl.h>
+ #include <optional>
++#ifdef __OHOS__
++#include <linux/fs.h>
++#endif
+ #include <linux/futex.h>
+ #include <linux/magic.h>
+ #include <netinet/in.h>
+diff --git a/kernel/bsd_net.cpp b/kernel/bsd_net.cpp
+index 1e203296289380961a972cd74e8b1a2c9dd46876..4653708b89d3f8157b46b77f03f110d86ef4ccf1 100644
+--- a/kernel/bsd_net.cpp
++++ b/kernel/bsd_net.cpp
+@@ -9,6 +9,7 @@
+ #include <dirent.h>
+ #include <fcntl.h>
+ #include <ifaddrs.h>
++#include <time.h>
+ #include <linux/errqueue.h>
+ #include <linux/filter.h>
+ #include <linux/tcp.h>
+diff --git a/kernel/isa_compat.cpp b/kernel/isa_compat.cpp
+index 5d2f543c1a4f9f8dcdca431ec899df716a81b031..d9bf06f419313010273a3b659129cb8d22834967 100644
+--- a/kernel/isa_compat.cpp
++++ b/kernel/isa_compat.cpp
+@@ -2,7 +2,9 @@
+
+ #include "isa_compat.h"
+
++#ifndef __OHOS__
+ #include <asm/sigcontext.h>
++#endif
+ #include <sys/auxv.h>
+ #include <sys/random.h>
+ #include <sys/uio.h>
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index b3f3244ddd0883c51b32bd7822ee3736831331eb..11d2b767d24edfdebe3b9528a7423bc631862363 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -2,7 +2,10 @@
+
+ #include "signals.h"
+
++// The HarmonyOS libc signal header already declares the AArch64 signal records.
++#ifndef __OHOS__
+ #include <asm/sigcontext.h>
++#endif
+ #include <climits>
+ #include <cstdio>
+ #include <cstdint>

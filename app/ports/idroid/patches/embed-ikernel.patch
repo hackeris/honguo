@@ -1,0 +1,30 @@
+diff --git a/CMakeLists.txt b/CMakeLists.txt
+index f510f40c7c9ec986cf1d3b9510a27d015b132d71..163c3b662ff57b67ea3ba47df9ed6a0afe6fddf5 100644
+--- a/CMakeLists.txt
++++ b/CMakeLists.txt
+@@ -14,7 +14,7 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -fno-exceptions -fno-rtt
+ # Atomic operations must not call host runtime dispatch helpers either.
+ set_source_files_properties(kernel/avc.cpp PROPERTIES COMPILE_OPTIONS "-ffixed-x18;-mno-outline-atomics")
+
+-add_executable(ikernel
++set(ikernel_sources
+   kernel/main.cpp
+   kernel/avc.cpp
+   kernel/log.cpp
+@@ -73,5 +73,15 @@ add_executable(ikernel
+   kernel/threads.cpp
+   kernel/kevent.cpp
+ )
++if(HONGUO_EMBED_IKERNEL)
++  add_library(ikernel OBJECT ${ikernel_sources})
++  set_source_files_properties(kernel/main.cpp PROPERTIES COMPILE_DEFINITIONS main=honguo_ikernel_main)
++  set_target_properties(ikernel PROPERTIES POSITION_INDEPENDENT_CODE ON CXX_VISIBILITY_PRESET hidden)
++else()
++  add_executable(ikernel ${ikernel_sources})
++  target_link_options(ikernel PRIVATE -static)
++endif()
+ target_include_directories(ikernel PRIVATE kernel)
+-target_link_options(ikernel PRIVATE -static)
++if(HONGUO_HOST_INCLUDE)
++  target_include_directories(ikernel PRIVATE "${HONGUO_HOST_INCLUDE}")
++endif()

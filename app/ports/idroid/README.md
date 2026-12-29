@@ -1,0 +1,103 @@
+# iDroid 移植与上游合并
+
+Honguo 的 Git 提交同时记录 [iDroid](https://github.com/tiann/iDroid) 的完整
+[提交号](upstream.lock)、[补丁顺序](patches/series)、鸿蒙实现和测试。iDroid 的
+`kernel/`、`CMakeLists.txt` 和相应的移植补丁按上游 GPL-3.0-or-later 维护。
+上游检出的 `LICENSE`、`CONTRIBUTING.md` 和文件头记录许可与贡献要求。
+分发时随制品提供适用的许可、版权声明、对应源码和重建说明。系统文件由使用者在本地准备。
+
+## 谁维护哪些代码
+
+| 路径 | 变更方式 |
+| --- | --- |
+| `app/entry/src/main/cpp/macos/`、`app/entry/src/main/ets/` | Honguo 的子进程、会话、显示、输入和应用界面。直接改源码并提交。 |
+| `app/ports/idroid/ohos/` | 与上游相接的鸿蒙宿主实现。CLI 和 HAP 使用相同头文件。 |
+| `app/ports/idroid/patches/` | 只保存必须改上游文件的差异。按单一目的拆分，一行一个补丁。上游接受后随下次升级删除。 |
+| `app/ports/idroid/tests/`、`app/entry/src/main/cpp/fixtures/` | 升级演练、ABI 和 ARM64 端到端样例。只提交源文件。 |
+| `.temp/iDroid` | 只读参考检出。构建只读已锁定的 Git 对象，忽略参考检出中的工作区改动。 |
+| `.worktrees/` | 独立审查仓库。上游差异在这里分提交维护，审查后导出到 Honguo。 |
+| `app/.generated/idroid/` | 自动重放得到的源码和编译结果。不能在这里维护代码。修改暂存源码、缺补丁或更改版本锁后，校验失败。 |
+| `.local/`、`app/.local/` | 个人配置、缓存、固件、验收包与原始日志。没有需要提交的实现。 |
+
+## 从源码构建
+
+在 Honguo 根目录执行。需要 Git、Python 3.11+、CMake 3.22+、Ninja 和鸿蒙 ARM64 SDK。
+用 `OHOS_SDK_NATIVE` 指向包含 `llvm` 和 `build/cmake` 的 native SDK 目录。
+已有包含锁定提交的 `.temp/iDroid` 可跳过克隆。构建和升级命令支持在子命令前用
+`--source PATH` 指定另一份本地 Git 检出。
+
+```sh
+git clone https://github.com/tiann/iDroid.git .temp/iDroid
+python3 app/ports/idroid/upstream.py prepare
+python3 app/ports/idroid/upstream.py resolve
+bash app/ports/idroid/build-cli.sh
+python3 app/ports/idroid/tests/test_upstream.py
+bash app/ports/idroid/tests/check-abi.sh
+```
+
+`prepare` 在新目录应用完整补丁，成功后原子更新 `active`。目录名取决于版本和
+有序补丁的摘要。重复执行会校验现有目录，发现手改时保留现场并报错。
+`build-cli.sh` 最后一行打印静态 ARM64 程序路径。`check-abi.sh` 用
+`qemu-aarch64` 检查 Darwin 的 144 字节 rusage 布局，再运行上游链路编号测试。
+
+按 [应用构建说明](../../README.md) 构建 HAP。启用后应在包内检查
+`libs/arm64-v8a/libhonguo_ikernel.so`。未执行 `prepare` 的全新应用检出可以单独构建
+早期样例，状态接口报告运行时不可用。带 iDroid 的验收必须核对库、启动和输出。
+
+使用有 virtio PCI 的 ARM64 Linux Image、`cpio`、`aarch64-linux-gnu-gcc` 和
+`qemu-system-aarch64` 运行自有探针及 Mach-O。测试只依赖自有引导程序和空映射。
+
+```sh
+python3 app/ports/idroid/tests/run-vm.py --kernel "$LINUX_IMAGE" --ikernel "$IKERNEL"
+```
+
+检查 `IKERNEL_LINUX_PROBE=PASS`、`guest stdout=[Honguo ikernel]`、`guest exit=42`
+和 `HONGUO_VM=PASS`。另可用 `--disk "$EXT4" --module "$VIRTIO_BLK_KO" -- --scratch /tmp /bin/echo Honguo`
+测试含 `/root` 目录的系统盘，写入只发生在 QEMU 临时快照。virtio_blk 内置时省略
+`--module`。Linux 结果和 Pad 结果分开记录。
+
+## 更新上游
+
+1. 在独立的版本跟踪检出中抓取目标版本，检查提交历史、许可和 macOS 支持范围。
+   若参考仓库是浅克隆，在另一份完整检出中操作。保留旧提交，选择新提交的完整 SHA。
+   脚本要求新提交包含旧提交历史。遇到上游改写历史，单独审查共同基线后再移植。
+2. 在独立目录重放。工具将现有队列转成一组仅供审查的 Git 提交，提交标题是补丁文件名。
+   `rebase` 使用 Git 的三方合并。冲突留在审查目录，不改当前应用依赖或版本锁。
+
+```sh
+port=app/ports/idroid
+upstream=.worktrees/idroid-upstream
+review=.worktrees/idroid-review
+proposal=.worktrees/idroid-proposal
+git clone https://github.com/tiann/iDroid.git "$upstream"
+git -C "$upstream" fetch --tags origin
+candidate=$(git -C "$upstream" rev-parse 'origin/HEAD^{commit}')
+python3 "$port/upstream.py" --source "$upstream" rebase "$candidate" "$review"
+git -C "$review" diff --stat refs/honguo/base refs/honguo/candidate -- kernel tools/fwprep gpu docs/contracts app
+```
+
+3. 冲突按功能判断。上游已覆盖的改动用 `git rebase --skip` 去掉。其余逐文件解决并在
+   审查仓库执行 `git add <路径>` 和 `git rebase --continue`。放弃时在该仓库执行
+   `git rebase --abort`。不要用整目录覆盖解决冲突。仅新增或调整移植补丁时，
+   以 `candidate=$(cat "$port/upstream.lock")` 创建同版本审查仓库，按主题提交，
+   用 `git rebase -i refs/honguo/candidate` 整理顺序和标题。
+4. 对比补丁意图。重点核对 `kernel/{signals,entry,vm,loader,bsd,proc}`、`hostlink.h`、
+   `docs/contracts/numbers.toml`、`gpu/sources.lock` 和 `tools/fwprep` 的系统布局。
+   交互、设备配置与应用行为对照 `app/src/dev/idroid/panel` 和上游 macOS 文档。
+
+```sh
+git -C "$review" range-diff refs/honguo/base..refs/honguo/before refs/honguo/candidate..HEAD
+python3 "$port/upstream.py" export "$review" "$proposal"
+bash "$port/build-cli.sh" --port "$proposal" --source "$upstream" --store "$proposal/build"
+bash "$port/tests/check-abi.sh" --port "$proposal" --store "$proposal/build"
+```
+
+5. `export` 只写新目录，并再次重放以核对整个 Git 文件树。为候选版本单独建 Honguo
+   主题分支，在同一提交里更新版本锁、补丁目录和所需配套更改。导入时只取
+   `upstream.lock` 和 `patches/`，逐个删除已退役的补丁，禁止把 `build/` 带入源码。
+   重跑上述构建与测试，按 [路线](../../docs/roadmap.md) 验证真实系统和 Pad。
+   合并说明列出旧版、新版、退役补丁、手工冲突、回归结果和未验收项。
+6. 通用修复与鸿蒙专有适配分开提交。向上游提交前按其贡献规范保留 SPDX 和作者署名，
+   经授权再对外发送。共享分支需要回退时 `git revert` 整个升级提交，重新 `prepare`。
+   涉及系统布局、cache 或 Data 版本变化时保留配套的旧系统与数据快照，
+   先在副本上验证迁移和回退，避免旧运行时直接打开已升级的唯一数据。

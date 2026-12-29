@@ -1,0 +1,5 @@
+*.sh text eol=lf
+*.py text eol=lf
+*.patch text eol=lf
+app/ports/idroid/patches/series text eol=lf
+app/ports/idroid/upstream.lock text eol=lf

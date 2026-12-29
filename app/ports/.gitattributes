@@ -1,2 +1,4 @@
 # Unified diff context lines begin with a space before source indentation.
 *.patch whitespace=-blank-at-eol,-space-before-tab
+# A final empty context line belongs to the hunk. git apply checks added lines.
+idroid/patches/*.patch whitespace=-space-before-tab,-blank-at-eof
