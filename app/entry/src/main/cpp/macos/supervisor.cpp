@@ -14,6 +14,7 @@
 #include <poll.h>
 #include <string>
 #include <sys/prctl.h>
+#include <sys/mman.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -22,11 +23,44 @@
 #include <vector>
 
 #ifdef HONGUO_TEST_ROOT
-int honguo_graphics_probe();
+#include "ohos/fetch_stats.h"
+int honguo_graphics_probe(honguo::Report &report);
 #endif
 
 namespace honguo {
 namespace {
+
+#ifdef HONGUO_TEST_ROOT
+struct FaultStats {
+    honguo::FetchStats *stats;
+    FaultStats()
+    {
+        void *p = mmap(nullptr, sizeof *stats, PROT_READ | PROT_WRITE, MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+        stats = p == MAP_FAILED ? nullptr : new (p) honguo::FetchStats{};
+        honguo::fetchStats = stats;
+    }
+    void describe(Report &report)
+    {
+        if (!stats) return;
+        char tail[sizeof report.diagnostic];
+        snprintf(tail, sizeof tail, "faults=%u live=%u stage=%u pc=%llx addr=%llx code=%d ",
+            stats->faults.load(), stats->live.load(), stats->stage.load(),
+            static_cast<unsigned long long>(stats->pc.load()), static_cast<unsigned long long>(stats->target.load()),
+            stats->code.load());
+        const auto n = strlen(tail);
+        const auto old = strlen(report.diagnostic);
+        const auto keep = std::min(old, sizeof tail - n - 1);
+        memcpy(tail + n, report.diagnostic + old - keep, keep);
+        memcpy(report.diagnostic, tail, n + keep);
+        report.diagnostic[n + keep] = 0;
+    }
+    ~FaultStats()
+    {
+        honguo::fetchStats = nullptr;
+        if (stats) munmap(stats, sizeof *stats);
+    }
+};
+#endif
 
 struct Scratch {
     std::string path;
@@ -42,9 +76,6 @@ struct Scratch {
 
 int arguments(const Request &request, const char *dir, Scratch &scratch, std::vector<std::string> &args)
 {
-#ifdef HONGUO_TEST_ROOT
-    if (request.mode == Mode::Graphics) return 0;
-#endif
     const std::string system = std::string(dir) + "/macos";
     std::string root = system + "/root";
     if (request.mode != Mode::Desktop) {
@@ -155,6 +186,16 @@ void publish(int fd, const Report &report)
 
 int run(int fd, const Request &request, const char *dir, Entry entry, Report &report)
 {
+#ifdef HONGUO_TEST_ROOT
+    // A GPU driver needs its platform IPC context. Probe before fork and
+    // never hand a live graphics context to the guest session.
+    if (request.mode == Mode::Graphics) {
+        report.pid = getpid();
+        report.exitCode = honguo_graphics_probe(report);
+        return report.exitCode ? EIO : 0;
+    }
+    FaultStats faults;
+#endif
     Scratch scratch;
     std::vector<std::string> args;
     if (int error = arguments(request, dir, scratch, args)) return error;
@@ -174,9 +215,6 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         if (getppid() != owner) _exit(125);
         closeInherited();
-#ifdef HONGUO_TEST_ROOT
-        if (request.mode == Mode::Graphics) _exit(honguo_graphics_probe());
-#endif
         _exit(entry(static_cast<int>(args.size()), argv.data()));
     }
     output.closeWriter();
@@ -226,7 +264,12 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     if (WIFSIGNALED(status)) report.signal = WTERMSIG(status);
     if (usage.ru_maxrss > 0) report.peakRssKiB = usage.ru_maxrss;
     if (error) return error;
-    if (report.signal) return EINTR;
+    if (report.signal) {
+#ifdef HONGUO_TEST_ROOT
+        faults.describe(report);
+#endif
+        return EINTR;
+    }
     if (request.mode == Mode::Fixture)
         return report.exitCode == HONGUO_GUEST_EXIT && !strcmp(report.output, HONGUO_GUEST_ARGUMENT) ? 0 : EPROTO;
     if (request.mode == Mode::Echo && strcmp(report.output, HONGUO_GUEST_ARGUMENT "\n")) return EPROTO;

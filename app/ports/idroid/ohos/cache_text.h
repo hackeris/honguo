@@ -5,7 +5,7 @@
 #include <atomic>
 #include <csignal>
 #ifdef HONGUO_DEBUG_FAULTS
-#include <unistd.h>
+#include "fetch_stats.h"
 #endif
 #include <cstring>
 
@@ -79,16 +79,12 @@ inline void release_reads(uint64_t addr, uint64_t len)
 inline bool fault(int code, uintptr_t pc, uintptr_t address)
 {
 #ifdef HONGUO_DEBUG_FAULTS
-    // No formatting library or locks on the asynchronous fault path.
-    static std::atomic_uint samples{0};
-    if (samples.fetch_add(1, std::memory_order_relaxed) < 12) {
-        char message[] = "fetch pc=0000000000000000 addr=0000000000000000 code=0\n";
-        for (unsigned i = 0; i < 16; ++i) {
-            message[24 - i] = "0123456789abcdef"[(pc >> (4 * i)) & 15];
-            message[46 - i] = "0123456789abcdef"[(address >> (4 * i)) & 15];
-        }
-        message[sizeof message - 3] = '0' + (code & 7);
-        (void)write(2, message, sizeof message - 1);
+    if (fetchStats) {
+        fetchStats->faults.fetch_add(1, std::memory_order_relaxed);
+        fetchStats->pc.store(pc, std::memory_order_relaxed);
+        fetchStats->target.store(address, std::memory_order_relaxed);
+        fetchStats->code.store(code, std::memory_order_relaxed);
+        fetchStats->stage.store(1, std::memory_order_relaxed);
     }
 #endif
     if (code != SEGV_ACCERR || address != pc || (pc & 3) || pc - base >= extent) return false;
@@ -99,6 +95,9 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address)
     void *at = reinterpret_cast<void *>(base + index * page);
     void *copy = mmap(nullptr, page, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (copy == MAP_FAILED) return false;
+#ifdef HONGUO_DEBUG_FAULTS
+    if (fetchStats) fetchStats->stage.store(2, std::memory_order_relaxed);
+#endif
     memcpy(copy, at, page);
     if (publish_code(copy, page, PROT_READ | PROT_EXEC) ||
         mremap(copy, page, page, MREMAP_MAYMOVE | MREMAP_FIXED, at) == MAP_FAILED) {
@@ -106,6 +105,12 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address)
         return false;
     }
     pages[index] = Live;
+#ifdef HONGUO_DEBUG_FAULTS
+    if (fetchStats) {
+        fetchStats->stage.store(3, std::memory_order_relaxed);
+        fetchStats->live.fetch_add(1, std::memory_order_relaxed);
+    }
+#endif
     return true;
 }
 

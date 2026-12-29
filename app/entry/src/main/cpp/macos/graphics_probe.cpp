@@ -1,29 +1,34 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Report the device available to the same app child that will run gpu-host.
+#include "session.h"
 #include <cstdio>
 #include <cstring>
 #include <vector>
 #include <vulkan/vulkan.h>
 
-int honguo_graphics_probe()
+int honguo_graphics_probe(honguo::Report &report)
 {
     VkApplicationInfo info{};
     info.sType = VK_STRUCTURE_TYPE_APPLICATION_INFO;
     info.pApplicationName = "Honguo";
-    info.apiVersion = VK_API_VERSION_1_1;
+    uint32_t loader = VK_API_VERSION_1_0;
+    auto version = reinterpret_cast<PFN_vkEnumerateInstanceVersion>(
+        vkGetInstanceProcAddr(nullptr, "vkEnumerateInstanceVersion"));
+    if (version) version(&loader);
+    info.apiVersion = loader >= VK_API_VERSION_1_1 ? VK_API_VERSION_1_1 : VK_API_VERSION_1_0;
     VkInstanceCreateInfo create{};
     create.sType = VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO;
     create.pApplicationInfo = &info;
     VkInstance instance{};
     VkResult rc = vkCreateInstance(&create, nullptr, &instance);
     if (rc != VK_SUCCESS) {
-        dprintf(2, "vkCreateInstance=%d", rc);
+        snprintf(report.diagnostic, sizeof report.diagnostic, "vkCreateInstance=%d loader=%x", rc, loader);
         return 1;
     }
     uint32_t count = 0;
     rc = vkEnumeratePhysicalDevices(instance, &count, nullptr);
     if (rc != VK_SUCCESS || !count) {
-        dprintf(2, "vkEnumeratePhysicalDevices=%d count=%u", rc, count);
+        snprintf(report.diagnostic, sizeof report.diagnostic, "vkEnumeratePhysicalDevices=%d count=%u", rc, count);
         vkDestroyInstance(instance, nullptr);
         return 2;
     }
@@ -44,10 +49,10 @@ int honguo_graphics_probe()
             return 0;
         };
         const uint32_t v = props.apiVersion;
-        dprintf(1, "%.48s Vulkan %u.%u.%u id=%04x driver=%x ext=%u", props.deviceName,
+        snprintf(report.output, sizeof report.output, "%.48s Vulkan %u.%u.%u id=%04x driver=%x ext=%u", props.deviceName,
             VK_VERSION_MAJOR(v), VK_VERSION_MINOR(v), VK_VERSION_PATCH(v),
             props.vendorID, props.driverVersion, n);
-        dprintf(2, "int64=%u atomics=%u indexing=%d timeline=%d dynamicRendering=%d sync2=%d "
+        snprintf(report.diagnostic, sizeof report.diagnostic, "int64=%u atomics=%u indexing=%d timeline=%d dynamicRendering=%d sync2=%d "
                    "bufferAddress=%d memoryFd=%d ohosBuffer=%d",
             features.shaderInt64, features.fragmentStoresAndAtomics, has("VK_EXT_descriptor_indexing"),
             has("VK_KHR_timeline_semaphore"), has("VK_KHR_dynamic_rendering"), has("VK_KHR_synchronization2"),
