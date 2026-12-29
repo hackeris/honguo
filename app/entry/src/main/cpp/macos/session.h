@@ -8,9 +8,12 @@ inline constexpr char kControl[] = "honguoSession";
 inline constexpr char kChild[] = "libhonguo_ikernel.so:RunHonguoSession";
 inline constexpr char kImage[] = "macImage";
 inline constexpr char kInstaller[] = "libhonguo_installer.so:RunHonguoInstaller";
-enum class Mode : int32_t { Fixture = 1, Echo, Desktop, Install, Shell };
+enum class Mode : int32_t { Fixture = 1, Echo, Desktop, Install, Shell, Graphics };
 inline bool isGuestMode(Mode mode)
 {
+#ifdef HONGUO_TEST_ROOT
+    if (mode == Mode::Graphics) return true;
+#endif
     return mode == Mode::Fixture || mode == Mode::Echo || mode == Mode::Desktop || mode == Mode::Shell;
 }
 enum class Stage : int32_t { Preparing, Running, Stopping, Exited, Failed };

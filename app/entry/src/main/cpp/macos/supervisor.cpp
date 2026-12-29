@@ -21,6 +21,10 @@
 #include <unistd.h>
 #include <vector>
 
+#ifdef HONGUO_TEST_ROOT
+int honguo_graphics_probe();
+#endif
+
 namespace honguo {
 namespace {
 
@@ -38,6 +42,9 @@ struct Scratch {
 
 int arguments(const Request &request, const char *dir, Scratch &scratch, std::vector<std::string> &args)
 {
+#ifdef HONGUO_TEST_ROOT
+    if (request.mode == Mode::Graphics) return 0;
+#endif
     const std::string system = std::string(dir) + "/macos";
     std::string root = system + "/root";
     if (request.mode != Mode::Desktop) {
@@ -72,7 +79,12 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
         args.insert(args.end(), {"--scratch", scratch.path, "--log", "load", "/bin/sh", "-c",
             "/usr/bin/uname -srm && /usr/bin/sw_vers -productVersion && /bin/echo 'Honguo macOS shell'"});
     } else {
-        args.insert(args.end(), {"--scratch", scratch.path, "--log", "load",
+#ifdef HONGUO_TEST_ROOT
+        const char *logging = request.mode == Mode::Echo ? "load,trap" : "load";
+#else
+        const char *logging = "load";
+#endif
+        args.insert(args.end(), {"--scratch", scratch.path, "--log", logging,
             request.mode == Mode::Fixture ? HONGUO_GUEST_PROGRAM : "/bin/echo", HONGUO_GUEST_ARGUMENT});
     }
     return 0;
@@ -162,6 +174,9 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         prctl(PR_SET_PDEATHSIG, SIGKILL);
         if (getppid() != owner) _exit(125);
         closeInherited();
+#ifdef HONGUO_TEST_ROOT
+        if (request.mode == Mode::Graphics) _exit(honguo_graphics_probe());
+#endif
         _exit(entry(static_cast<int>(args.size()), argv.data()));
     }
     output.closeWriter();

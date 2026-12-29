@@ -6,7 +6,8 @@ export enum MacOperation {
   Echo,
   Desktop,
   Install,
-  Shell
+  Shell,
+  Graphics
 }
 
 export function isActive(report: SessionReport): boolean {

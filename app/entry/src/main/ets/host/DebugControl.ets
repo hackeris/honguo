@@ -8,7 +8,7 @@ import { installMac, isActive, MacOperation } from './MacSession';
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
 type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc' | 'ikernel-host' |
-  'ikernel-cli' | 'macos-echo' | 'macos-shell' | 'macos-install' | 'macos-desktop' | 'macos-stop';
+  'ikernel-cli' | 'ikernel-gpu' | 'macos-echo' | 'macos-shell' | 'macos-install' | 'macos-desktop' | 'macos-stop';
 type DebugLaunch = 'cold' | 'hot';
 
 interface DebugRequest {
@@ -40,7 +40,7 @@ export class DebugControl {
     }
     if (typeof rawCommand !== 'string' || (rawCommand !== 'status' && rawCommand !== 'cli' &&
       rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc' &&
-      rawCommand !== 'ikernel-host' && rawCommand !== 'ikernel-cli' && rawCommand !== 'macos-echo' &&
+      rawCommand !== 'ikernel-host' && rawCommand !== 'ikernel-cli' && rawCommand !== 'ikernel-gpu' && rawCommand !== 'macos-echo' &&
       rawCommand !== 'macos-install' && rawCommand !== 'macos-shell' &&
       rawCommand !== 'macos-desktop' && rawCommand !== 'macos-stop')) {
       hilog.warn(0x0, 'HonguoDebug',
@@ -132,6 +132,7 @@ export class DebugControl {
             `checks=${result.checks} server=${result.serverPid} target=${result.targetPid}`);
           break;
         }
+        case 'ikernel-gpu':
         case 'ikernel-cli':
         case 'macos-desktop':
         case 'macos-shell':
@@ -139,7 +140,7 @@ export class DebugControl {
         case 'macos-echo': {
           const installing = request.command === 'macos-install';
           const desktop = request.command === 'macos-desktop';
-          const mode = request.command === 'ikernel-cli' ? MacOperation.Fixture :
+          const mode = request.command === 'ikernel-gpu' ? MacOperation.Graphics : request.command === 'ikernel-cli' ? MacOperation.Fixture :
             request.command === 'macos-shell' ? MacOperation.Shell : desktop ? MacOperation.Desktop : MacOperation.Echo;
           const id = installing ?
             await installMac(this.filesDir, this.filesDir + '/UniversalMac_27.2.1_26B131_Restore.ipsw') :
@@ -175,7 +176,7 @@ export class DebugControl {
             this.log(request, 'result', -125, 'session-replaced', '');
             break;
           }
-          const diagnostic = report.status !== 0 || desktop ?
+          const diagnostic = report.status !== 0 || desktop || mode === MacOperation.Graphics ?
             report.diagnostic.replace(/[\r\n]+/g, ' ') : '';
           const status = desktop && (!report.connected || !report.frames) ? report.status || -110 : report.status;
           this.log(request, 'result', status, report.stage,

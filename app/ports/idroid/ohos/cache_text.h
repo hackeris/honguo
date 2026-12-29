@@ -4,6 +4,9 @@
 #include "code_pages.h"
 #include <atomic>
 #include <csignal>
+#ifdef HONGUO_DEBUG_FAULTS
+#include <unistd.h>
+#endif
 #include <cstring>
 
 // Only immutable, verified Mac cache text is eligible. Keep the original
@@ -75,6 +78,19 @@ inline void release_reads(uint64_t addr, uint64_t len)
 
 inline bool fault(int code, uintptr_t pc, uintptr_t address)
 {
+#ifdef HONGUO_DEBUG_FAULTS
+    // No formatting library or locks on the asynchronous fault path.
+    static std::atomic_uint samples{0};
+    if (samples.fetch_add(1, std::memory_order_relaxed) < 12) {
+        char message[] = "fetch pc=0000000000000000 addr=0000000000000000 code=0\n";
+        for (unsigned i = 0; i < 16; ++i) {
+            message[24 - i] = "0123456789abcdef"[(pc >> (4 * i)) & 15];
+            message[46 - i] = "0123456789abcdef"[(address >> (4 * i)) & 15];
+        }
+        message[sizeof message - 3] = '0' + (code & 7);
+        (void)write(2, message, sizeof message - 1);
+    }
+#endif
     if (code != SEGV_ACCERR || address != pc || (pc & 3) || pc - base >= extent) return false;
     const size_t index = (pc - base) / page;
     Guard guard;
