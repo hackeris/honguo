@@ -22,19 +22,30 @@ int main()
     };
     for (size_t part = 1; part <= sizeof inputStream; ++part) {
         Decoder d;
+        assert(!d.hasColorVariation());
         const auto *bytes = reinterpret_cast<const uint8_t *>(inputStream);
         for (size_t offset = 0; offset < sizeof inputStream; offset += part)
             assert(d.feed(bytes + offset, std::min(part, sizeof inputStream - offset)));
         assert(d.dirty && d.frames == 1 && d.frame.width == 2 && d.frame.height == 1);
+        assert(d.hasColorVariation());
         uint32_t out[4] = {0, 0, 0x12345678, 0xaabbccdd};
         d.copy(reinterpret_cast<uint8_t *>(out), 16);
         assert(out[0] == 0xffff0000 && out[1] == 0xff00ff00);
         assert(out[2] == 0x12345678 && out[3] == 0xaabbccdd);
         const uint32_t off[] = {tag("IDPW"), 0, 0, 0};
         assert(d.feed(reinterpret_cast<const uint8_t *>(off), sizeof off));
+        assert(!d.hasColorVariation());
         d.copy(reinterpret_cast<uint8_t *>(out), 16);
         assert(out[0] == 0xff000000 && out[1] == out[0]);
     }
+    Decoder blank;
+    const uint32_t solid[] = {
+        tag("IDFB"), 2, 1, 1, 0xff202020, 0x80202020,
+        tag("IDCB"), 2, 1, 1, 0xffcccccc, 0xffff0000,
+        tag("IDCP"), 0x0000ffff, 0x10002, 0x80010002
+    };
+    assert(blank.feed(reinterpret_cast<const uint8_t *>(solid), sizeof solid));
+    assert(blank.frames == 1 && !blank.hasColorVariation());
     const uint32_t bad[][4] = {
         {0,0,0,0}, {tag("IDFB"),0,20,1}, {tag("IDCB"),1025,20,1},
         {tag("IDFB"),65536,65536,1}, {tag("IDFB"),4096,4096,1}, {tag("IDCX"),0,0,0}

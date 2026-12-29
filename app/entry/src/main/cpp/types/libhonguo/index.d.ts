@@ -2,6 +2,7 @@ export interface SessionReport {
   available: boolean;
   connected: boolean;
   frames: number;
+  firstVariedFrame: number;
   displayError: number;
   generation: number;
   stage: 'idle' | 'preparing' | 'running' | 'stopping' | 'exited' | 'failed';

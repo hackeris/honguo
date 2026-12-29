@@ -15,6 +15,7 @@ std::atomic<uint64_t> surfaceId{0};
 std::atomic<unsigned> revision{0};
 std::atomic<int> lastError{0};
 std::atomic<uint32_t> presented{0};
+std::atomic<uint32_t> firstVariedFrame{0};
 std::atomic<bool> running{false};
 std::mutex channel;
 int socketFd = -1;
@@ -24,6 +25,9 @@ void receive(int fd)
     Decoder decoder;
     Window window;
     unsigned seen = 0;
+#ifdef HONGUO_TEST_ROOT
+    uint32_t checked = 0;
+#endif
     std::vector<uint8_t> buffer(256 * 1024);
     while (running.load()) {
         const unsigned now = revision.load();
@@ -37,6 +41,12 @@ void receive(int fd)
             int rc = window.present(id, decoder);
             lastError.store(rc);
             if (!rc) {
+#ifdef HONGUO_TEST_ROOT
+                if (!firstVariedFrame.load() && decoder.power && decoder.frames != checked) {
+                    checked = decoder.frames;
+                    if (decoder.hasColorVariation()) firstVariedFrame.store(decoder.frames);
+                }
+#endif
                 presented.store(decoder.frames);
                 decoder.dirty = false;
             }
@@ -64,6 +74,7 @@ void listenPanel(std::string path)
                 std::lock_guard guard(channel);
                 socketFd = fd;
                 presented.store(0);
+                firstVariedFrame.store(0);
                 lastError.store(0);
             }
             receive(fd);
@@ -97,6 +108,7 @@ void start(const std::string &path)
     stop();
     lastError.store(0);
     presented.store(0);
+    firstVariedFrame.store(0);
     running.store(true);
     worker.thread = std::thread(listenPanel, path);
 }
@@ -110,11 +122,13 @@ void stop()
 void status(napi_env env, napi_value target)
 {
     std::lock_guard guard(channel);
-    napi_value connected, frames;
+    napi_value connected, frames, varied;
     napi_get_boolean(env, socketFd >= 0, &connected);
     napi_create_uint32(env, presented.load(), &frames);
+    napi_create_uint32(env, firstVariedFrame.load(), &varied);
     napi_set_named_property(env, target, "connected", connected);
     napi_set_named_property(env, target, "frames", frames);
+    napi_set_named_property(env, target, "firstVariedFrame", varied);
     napi_set_named_property(env, target, "displayError", result(env, lastError.load()));
 }
 

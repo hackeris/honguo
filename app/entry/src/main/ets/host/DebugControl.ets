@@ -158,10 +158,12 @@ export class DebugControl {
           const frameDeadline = Date.now() + 600000;
           while (report.generation === id && isActive(report)) {
             if (desktop) {
-              if ((report.frames > 0 && report.connected) || Date.now() >= frameDeadline) break;
+              if ((report.firstVariedFrame > 0 && report.connected && !report.displayError) ||
+                Date.now() >= frameDeadline) break;
               if (Date.now() - lastLog >= 10000) {
                 this.log(request, 'progress', 0, report.stage,
                   `pid=${report.pid} connected=${report.connected} displayError=${report.displayError} ` +
+                  `frames=${report.frames} firstVariedFrame=${report.firstVariedFrame} ` +
                   report.diagnostic.replace(/[\r\n]+/g, ' '));
                 lastLog = Date.now();
               }
@@ -181,10 +183,11 @@ export class DebugControl {
           }
           const diagnostic = report.status !== 0 || desktop || mode === MacOperation.Graphics ?
             report.diagnostic.replace(/[\r\n]+/g, ' ') : '';
-          const status = desktop && (!report.connected || !report.frames) ? report.status || -110 : report.status;
+          const status = desktop && (!report.connected || !report.firstVariedFrame || report.displayError !== 0) ?
+            report.status || report.displayError || -110 : report.status;
           this.log(request, 'result', status, report.stage,
             `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim().replace(/[\r\n]+/g, ' / ')}` +
-            ` frames=${report.frames} displayError=${report.displayError}` +
+            ` frames=${report.frames} firstVariedFrame=${report.firstVariedFrame} displayError=${report.displayError}` +
             ` installed=${mac.installed(this.filesDir)} peakRssKiB=${report.peakRssKiB} step=${report.phase} ` +
             `bytes=${report.bytes} files=${report.files} ${diagnostic}`);
           break;

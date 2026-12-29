@@ -87,6 +87,17 @@ public:
         return true;
     }
 
+    // Check the guest image before adding the separate cursor. A black
+    // initial frame or an alpha-only change is not a visible desktop.
+    bool hasColorVariation() const
+    {
+        if (!power || !frames || frame.pixels.size() < 8) return false;
+        const auto *p = frame.pixels.data();
+        for (size_t i = 4; i + 4 <= frame.pixels.size(); i += 4)
+            if (p[i] != p[0] || p[i + 1] != p[1] || p[i + 2] != p[2]) return true;
+        return false;
+    }
+
     // Render an immutable frame and its separate cursor into the window's
     // padded RGBA rows. A cursor move can be presented without a new frame.
     void copy(uint8_t *dst, size_t stride) const
