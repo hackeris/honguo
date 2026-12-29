@@ -39,13 +39,17 @@ int main()
     put<uint32_t>(&slide[8], 2);
     assert(fix() == ENOEXEC);
     assert(relocate(data.data(), data.size(), slide.data(), 0, base, 0x4000) == ENOEXEC);
-    void *page = mmap(nullptr, 16384, PROT_NONE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    assert(page != MAP_FAILED);
-    int empty = open("/dev/null", O_RDONLY);
-    assert(empty >= 0);
-    assert(honguo::stage_code(page, 16384, 16385, empty, 0) == MAP_FAILED && errno == EINVAL);
-    assert(honguo::stage_code(page, 16384, 8, empty, 0) == MAP_FAILED && errno == EIO);
-    close(empty);
+    void *page = mmap(reinterpret_cast<void *>(base), 16384, PROT_NONE,
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0);
+    assert(page == reinterpret_cast<void *>(base));
+    int file = memfd_create("short-code", MFD_CLOEXEC);
+    assert(file >= 0);
+    assert(honguo::stage_code(page, 16384, 16385, file, 0) == MAP_FAILED && errno == EINVAL);
+    assert(honguo::stage_code(page, 16384, 8, file, 0) == MAP_FAILED && errno == EIO);
+    assert(write(file, "abcd", 4) == 4);
+    assert(honguo::stage_code(page, 16384, 8, file, 0) == MAP_FAILED && errno == EIO);
+    assert(honguo::stage_code(page, 16384, 4, file, 0) == page && !memcmp(page, "abcd", 4));
+    close(file);
     munmap(page, 16384);
     puts("Cache v5: regular chains, page bounds and code loading errors OK");
 }
