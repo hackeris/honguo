@@ -40,3 +40,4 @@ ohos-session-ui.patch
 ohos-service-profile.patch
 ohos-gpu-queue-sample.patch
 ohos-panel-rows.patch
+ohos-application-link-flags.patch

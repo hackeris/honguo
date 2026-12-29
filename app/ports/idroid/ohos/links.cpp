@@ -1,12 +1,15 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Companion to installer/links.go. Targets remain inside ikernel's existing
 // resolver. These wrappers never make the host follow a guest symlink.
+#include "link_flags.h"
 #include <algorithm>
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <limits.h>
+#include <string>
+#include <string_view>
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
@@ -68,6 +71,40 @@ ssize_t readTarget(int dir, const char *path, char *out, size_t size, int origin
     return static_cast<ssize_t>(copied);
 }
 } // namespace
+
+// fwprep's ensureMacApplicationsLinks builds compatibility links for guests
+// whose Finder cannot merge the Data and System folders. The Finder in the
+// current macOS image lists both. Preserve open/readlink and all user files.
+uint32_t honguo::links::defaultFlags(const char *root, size_t length, const char *path, int fd)
+{
+    constexpr char prefix[] = "/Applications/";
+    if (!length || strncmp(path, root, length) || strncmp(path + length, prefix, sizeof prefix - 1)) return 0;
+    std::string_view name(path + length + sizeof prefix - 1);
+    constexpr std::string_view utilities{"Utilities/"};
+    const bool utility = name.substr(0, utilities.size()) == utilities;
+    if (utility) name.remove_prefix(utilities.size());
+    if (name.size() <= 4 || name.front() == '.' || name.find('/') != name.npos ||
+        name.substr(name.size() - 4) != ".app") return 0;
+
+    // Inspect the actual pinned record on getattrlistbulk, even if the
+    // path has been replaced since the open. No guest link is followed.
+    struct stat st{};
+    // In static musl builds even the original lstat may dispatch through
+    // the wrapped fstatat. Inspect the physical record exactly once.
+    const int rc = fd < 0 ? __real_fstatat(AT_FDCWD, path, &st, AT_SYMLINK_NOFOLLOW)
+                          : __real_fstatat(fd, "", &st, AT_EMPTY_PATH);
+    if (rc || !S_ISREG(st.st_mode) || st.st_size) return 0;
+    char target[NAME_MAX + 64];
+    const ssize_t n = fd < 0 ? targetAt(AT_FDCWD, path, target, sizeof target)
+                             : targetAt(fd, nullptr, target, sizeof target);
+    if (n <= 0) return 0;
+    const std::string_view parent = utility ? "../../System/Applications/Utilities/" : "../System/Applications/";
+    const std::string_view recorded(target, n);
+    if (recorded.substr(0, parent.size()) != parent || recorded.substr(parent.size()) != name) return 0;
+    const std::string bundled = std::string(root, length) + "/System" + (path + length);
+    constexpr uint32_t hidden = 0x00008000; // Darwin UF_HIDDEN
+    return !__real_lstat(bundled.c_str(), &st) && S_ISDIR(st.st_mode) ? hidden : 0;
+}
 
 extern "C" int __wrap_lstat(const char *path, struct stat *st)
 {

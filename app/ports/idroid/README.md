@@ -51,6 +51,14 @@ node app/ports/idroid/tests/check-desktop.cjs
 按原生缓冲区上一次写入的版本补齐变化行和光标。更新 iDroid 时复核 `IDCU` 保留字、
 `Picture` 像素格式、`IDFB` 头和行距，分别运行 `panel.cpp` 和 `panel_scan.cpp`。
 
+macOS 27.2.1 的 Finder 已会合并 `/Applications` 与 `/System/Applications`。在 Pad
+的截图中，同名系统应用和带箭头的兼容链接同时出现。鸿蒙在读取 BSD 标志时用
+`ohos-application-link-flags.patch` 和 `ohos/links.cpp` 对应上游
+`ensureMacApplicationsLinks` 的两种相对链接。只有同名系统应用目录存在、零长度记录
+和链接目标都匹配，且没有显式文件标志时才返回 `UF_HIDDEN`。不改盘，Safari 的
+Cryptex 路径和用户自建的不同名快捷方式不受影响。完全同名同目标的手工链接也会匹配。
+升级镜像或上游调整链接规则时，复查 Finder 的应用程序、实用工具两个目录以及 Dock 启动。
+
 HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
 先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
 编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。

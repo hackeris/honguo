@@ -9,7 +9,7 @@ build="$(dirname "$src")/build/$(basename "$src")"
 mkdir -p "$build"
 "$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
     -std=c++20 -O2 -ffunction-sections -fdata-sections -fno-exceptions -fno-rtti \
-    -I"$src/kernel" "$here/rusage.cpp" "$src/kernel/darwin.cpp" \
+    -I"$here/.." -I"$src/kernel" "$here/rusage.cpp" "$src/kernel/darwin.cpp" \
     -static -Wl,--gc-sections -o "$build/check-rusage"
 qemu-aarch64 "$build/check-rusage"
 "$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
@@ -30,7 +30,8 @@ for symbol in lstat fstat fstatat readlink readlinkat symlink; do
 done
 "$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
     -std=c++17 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
-    "$here/links.cpp" "$here/../ohos/links.cpp" "${wrap[@]}" -static -o "$build/check-links"
+    -ffunction-sections -fdata-sections -Wl,--gc-sections -I"$here/.." -I"$src/kernel" \
+    "$src/kernel/darwin.cpp" "$here/links.cpp" "$here/../ohos/links.cpp" "${wrap[@]}" -static -o "$build/check-links"
 qemu-aarch64 -cpu max "$build/check-links"
 # The upstream fileport test exercises both its default transport and
 # the explicit SCM_RIGHTS relay, including low RLIMIT_NOFILE and fork.

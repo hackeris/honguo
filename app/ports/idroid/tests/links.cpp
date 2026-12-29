@@ -1,20 +1,77 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "darwin.h"
 #include <cassert>
 #include <cerrno>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <fcntl.h>
+#include <string>
 #include <sys/stat.h>
 #include <sys/xattr.h>
 #include <unistd.h>
 
+namespace idroid::path {
+static const char *base;
+const char *root() { return base; }
+size_t root_len() { return strlen(base); }
+} // namespace idroid::path
+
+static void checkApplications(const char *dir)
+{
+    namespace d = idroid::darwin;
+    idroid::path::base = dir;
+    d::g_macos_ssv = true;
+    for (const char *path : {"System", "System/Applications", "System/Applications/Utilities",
+                             "Applications", "Applications/Utilities"})
+        assert(!mkdir(path, 0755));
+    for (const auto &prefix : {std::string("Applications/"), std::string("Applications/Utilities/")}) {
+        const std::string name = prefix + "Example.app";
+        const std::string bundled = "System/" + name;
+        const std::string path = std::string(dir) + "/" + name;
+        const std::string target = (prefix == "Applications/" ? "../" : "../../") + bundled;
+        assert(!symlink(target.c_str(), path.c_str()));
+        assert(!d::get_guest_flags(path.c_str(), -1, false)); // dangling
+        assert(!mkdir(bundled.c_str(), 0755));
+        assert(d::get_guest_flags(path.c_str(), -1, false) == 0x8000);
+        const int fd = open(path.c_str(), O_PATH | O_NOFOLLOW);
+        assert(fd >= 0 && d::get_guest_flags(nullptr, fd) == 0x8000);
+        const uint32_t custom = 1;
+        assert(!lsetxattr(path.c_str(), "user.idroid.flags", &custom, sizeof custom, XATTR_CREATE));
+        assert(d::get_guest_flags(path.c_str(), -1, false) == custom);
+        assert(d::get_guest_flags(nullptr, fd) == custom);
+        assert(!unlink(path.c_str()));
+        assert(!symlink("/Applications/Other.app", path.c_str()));
+        assert(d::get_guest_flags(nullptr, fd) == custom);
+        close(fd);
+        assert(!d::get_guest_flags(path.c_str(), -1, false));
+        assert(!unlink(path.c_str()));
+        assert(!mkdir(path.c_str(), 0755));
+        assert(!d::get_guest_flags(path.c_str(), -1, false));
+        assert(!rmdir(path.c_str()));
+        // A different name (a user's shortcut) and a nonempty file with
+        // unrelated leftover metadata are never installer records.
+        auto alias = path.substr(0, path.size() - 4) + " Alias.app";
+        assert(!symlink(target.c_str(), alias.c_str()));
+        assert(!d::get_guest_flags(alias.c_str(), -1, false) && !unlink(alias.c_str()));
+        const int file = open(path.c_str(), O_CREAT | O_RDWR | O_EXCL, 0600);
+        assert(file >= 0 && write(file, "x", 1) == 1);
+        assert(!fsetxattr(file, "user.idroid.symlink", target.c_str(), target.size(), XATTR_CREATE));
+        assert(!d::get_guest_flags(nullptr, file));
+        close(file);
+        assert(!unlink(path.c_str()) && !rmdir(bundled.c_str()));
+    }
+    for (const char *path : {"Applications/Utilities", "Applications", "System/Applications/Utilities",
+                             "System/Applications", "System"}) assert(!rmdir(path));
+    d::g_macos_ssv = false;
+}
 
 int main()
 {
     char pattern[] = "/tmp/honguo-link-XXXXXX";
     char *dir = mkdtemp(pattern);
     assert(dir && !chdir(dir));
+    checkApplications(dir);
     int dfd = open(".", O_DIRECTORY | O_RDONLY);
     assert(dfd >= 0);
     struct stat st{};
@@ -43,5 +100,5 @@ int main()
     close(fd);
     close(dfd);
     assert(!chdir("/") && !rmdir(dir));
-    puts("guest links: installer records, nofollow, directory and pinned handles OK");
+    puts("guest links: bundled application flags, installer records, nofollow, directory and pinned handles OK");
 }
