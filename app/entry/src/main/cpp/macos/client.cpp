@@ -5,12 +5,16 @@
 #include <napi/native_api.h>
 #include <cerrno>
 #include <chrono>
+#include <cstdio>
 #include <cstring>
 #include <fcntl.h>
 #include <mutex>
 #include <string>
 #include <sys/socket.h>
 #include <unistd.h>
+#ifdef HONGUO_TEST_ROOT
+#include <hilog/log.h>
+#endif
 
 namespace honguo {
 namespace {
@@ -27,16 +31,31 @@ std::string pendingDir;
 Request pendingDesktop{};
 bool pendingGpu = false;
 int graphics = -1;
+int32_t graphicsPid = -1;
 int launch(std::string dir, Request request, int image = -1, bool prepared = false);
+
+#ifdef HONGUO_TEST_ROOT
+void childExit(int32_t pid, int32_t signal)
+{
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0, "HonguoChild",
+        "exit pid=%{public}d signal=%{public}d", pid, signal);
+}
+#endif
 
 void disconnect(int error)
 {
+#ifdef HONGUO_TEST_ROOT
+    if (error) OH_LOG_Print(LOG_APP, LOG_WARN, 0, "HonguoChild",
+        "session=%{public}d worker=%{public}d graphics=%{public}d phase=%{public}s errno=%{public}d",
+        generation, child, graphicsPid, latest.phase, error);
+#endif
     if (activeMode == Mode::Desktop && pendingDir.empty()) panel::stop();
     pendingGpu = false;
     pendingDir.clear();
     if (control >= 0) close(control);
     if (graphics >= 0) close(graphics);
     graphics = -1;
+    graphicsPid = -1;
     control = -1;
     child = -1;
     if (error) {
@@ -55,6 +74,7 @@ void update()
             if (graphics >= 0 && latest.stage != Stage::Stopping) {
                 char msg;
                 if (recv(graphics, &msg, 1, MSG_PEEK | MSG_DONTWAIT) == 0) {
+                    snprintf(latest.phase, sizeof latest.phase, "gpu-exit");
                     disconnect(EPIPE);
                     return;
                 }
@@ -77,6 +97,7 @@ void update()
             std::string dir = pendingDir;
             if (pendingGpu) {
                 graphics = control;
+                graphicsPid = next.pid;
                 control = -1;
                 pendingGpu = false;
                 pendingDir.clear();
@@ -283,6 +304,11 @@ napi_value status(napi_env env, napi_callback_info)
 
 napi_value init(napi_env env, napi_value exports)
 {
+#ifdef HONGUO_TEST_ROOT
+    const auto error = OH_Ability_RegisterNativeChildProcessExitCallback(childExit);
+    if (error != NCP_NO_ERROR)
+        OH_LOG_Print(LOG_APP, LOG_WARN, 0, "HonguoChild", "exit callback error=%{public}d", int(error));
+#endif
     const napi_property_descriptor props[] = {
         {"surface", nullptr, panel::surface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"input", nullptr, panel::event, nullptr, nullptr, nullptr, napi_default, nullptr},
