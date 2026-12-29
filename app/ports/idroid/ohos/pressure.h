@@ -165,13 +165,23 @@ struct Monitor {
         if (mem.low()) return true;
         if (!initialTables) initialTables = mem.tables;
         const auto growth = mem.tables > initialTables ? mem.tables - initialTables : 0;
-        if (growth >= 112 * 1024 || mem.tables >= 272 * 1024) return true;
+        // A lower initial page-table footprint leaves room for additional
+        // guest services. Borrow only that headroom, with a separate cap
+        // covering slab growth (fork allocates mapping metadata as well).
+        constexpr uint64_t mib = 1024;
+        const bool accounted = mem.tables && mem.kernel;
+        const uint64_t extra = accounted && initialTables < 166 * mib
+            ? 166 * mib - (initialTables > 134 * mib ? initialTables : 134 * mib) : 0;
+        if (growth >= 112 * mib + extra || mem.tables >= 272 * mib) return true;
+        if (accounted && mem.kernel >= 536 * mib - mem.tables) return true;
         // While services start, several outstanding execs can allocate at
         // once. Leave more room than during the single-process cache build.
         if (services && mem.free < mem.reserve() * 7 / 6) return true;
-        if (growth >= 96 * 1024 || mem.tables >= 256 * 1024 ||
+        if (growth >= 96 * mib + extra || mem.tables >= 256 * mib ||
+            (accounted && mem.kernel >= 518 * mib - mem.tables) ||
             (services && mem.free < mem.reserve() * 4 / 3)) holding = true;
-        if (growth < 90 * 1024 && mem.tables < 250 * 1024 &&
+        if (growth < 90 * mib + extra && mem.tables < 250 * mib &&
+            (!accounted || mem.kernel < 510 * mib - mem.tables) &&
             (!services || mem.free >= mem.reserve() * 3 / 2)) holding = false;
         // Only treat the upper band as pressure when available memory
         // is also falling short, or page tables take a large fraction.

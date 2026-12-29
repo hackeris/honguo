@@ -54,6 +54,27 @@ int main()
     assert(monitor.stop(m));
     m.tables = 360000;
     assert(Monitor{}.stop(m));
+    {
+        Monitor headroom;
+        auto fresh = m;
+        fresh.free = 1480000;
+        fresh.tables = 138 * 1024;
+        fresh.kernel = 173 * 1024;
+        assert(!headroom.stop(fresh, true));
+        fresh.tables = 248 * 1024;
+        fresh.kernel = 235 * 1024;
+        assert(!headroom.stop(fresh, true) && !headroom.holding);
+        fresh.kernel = 271 * 1024;
+        assert(!headroom.stop(fresh, true) && headroom.holding);
+        fresh.kernel = 240 * 1024;
+        assert(!headroom.stop(fresh, true) && !headroom.holding);
+        fresh.tables = 259 * 1024;
+        assert(!headroom.stop(fresh, true) && headroom.holding);
+        fresh.kernel = 280 * 1024;
+        assert(headroom.stop(fresh, true));
+        fresh.kernel = UINT64_MAX;
+        assert(headroom.stop(fresh, true));
+    }
     struct Task { bool used, exited; };
     Task tasks[] = {{true, false}, {false, false}, {true, true}};
     {

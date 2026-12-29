@@ -50,7 +50,8 @@ export function installPhase(phase: string): string {
 }
 
 export function failureText(code: number, phase: string = ''): string {
-  if (phase === 'memory-guard') return '设备空闲内存不足，已停止本次桌面会话。请释放内存后重试。';
+  if (phase === 'memory-guard') return '设备内存压力过高，已停止本次桌面会话。请释放内存后重试。';
+  if (phase === 'memory-fork-limit') return 'macOS 服务持续等待进程名额，已停止本次桌面会话。';
   if (phase === 'memory-sample') return '暂时无法读取设备内存状态，已停止本次桌面会话。';
   if (phase === 'gpu-exit') return '图形服务已退出，请重新启动桌面。';
   switch (code) {
