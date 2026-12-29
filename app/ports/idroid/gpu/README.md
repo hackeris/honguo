@@ -1,0 +1,82 @@
+# iDroid 图形依赖
+
+Honguo 以 iDroid 的 `gpu/sources.lock` 为起点。上游的 `scripts/gpu-sources.sh`
+先分别检出 reims-vgpu 和 metal2vulkan，应用 iDroid 自己的补丁。
+`trees.json` 中的 `idroid` 记录这一步的 Git 树，`honguo` 记录叠加本目录补丁后的树。
+iDroid 本身的修订号在 [upstream.lock](../upstream.lock)。三者一同验收。
+
+## 构建
+
+在仓库根目录执行。使用含 OHOS 原生 SDK 的 DevEco 安装和带
+`aarch64-unknown-linux-ohos` 标准库的稳定版 Rust。测试环境的 Rust 为 1.98.1。
+`GUEST_ZIP` 指向 [guest.lock](../guest.lock) 对应的 iDroid guest 工作流制品。
+`guest.py` 核对修订号、SHA-256 和预期的文件集合。完整桌面需要与主机相同版本的
+macOS 驱动和服务。制品只留在本地的生成目录。
+
+```sh
+port=app/ports/idroid
+python3 "$port/upstream.py" prepare
+python3 "$port/guest.py" --archive "$GUEST_ZIP"
+rustup target add --toolchain stable aarch64-unknown-linux-ohos
+python3 "$port/gpu/build.py"
+python3 "$port/gpu/build.py" resolve
+```
+
+没有下载缓存时，构建脚本调用 iDroid 的源代码准备脚本。离线构建可指定
+`--sources "$SRC"`，其中两个子目录须是已应用 iDroid 补丁且 HEAD 树与记录一致的
+Git 仓库。Cargo 使用上游锁文件，可在依赖齐备后设置 `CARGO_NET_OFFLINE=true`。
+用 `OHOS_SDK_NATIVE` 覆盖原生工具链位置。只有两棵树通过检查、共享库链接和裁剪
+成功之后才会切换 `active`。CMake 在构建时复核源码树和库摘要。
+
+## 宿主接口
+
+- 应用使用 IPC 原生子进程加载系统 Vulkan。iDroid 的 gpu-host 维持 Wire 3 服务，
+  通过进程内的 reims-vgpu 库调用 metal2vulkan。macOS 的 Metal 框架从
+  `RgfxAccelerator` 找到工作流提供的 `reims-graphics.bundle`。
+- 在 OHOS 上，已登记的 BAR 2 映射直接提供独立的文件描述符。限定单一文件、
+  零起始偏移和完整长度，保留上游的控制环写入及第二个映射的读取验证。
+  关闭副本不会释放设备自身持有的映射。此流程无需利用 `/proc` 或 `fstat` 猜测所有权。
+- Vulkan 功能位来自查询。工作组和分层输出沿用上游的小工作组配置。
+  缺少 `shaderInt64` 时，专门化后的着色器经过 [spirv.rs](spirv.rs)。
+  根据 [Khronos 对物理缓冲区地址的定义](https://github.khronos.org/SPIRV-Registry/extensions/KHR/SPV_KHR_physical_storage_buffer.html)，
+  物理指针可与两个 32 位字的向量用 `OpBitcast` 互转。低字在前，
+  保留 8 字节宽度和原有数组步长。当前覆盖标量地址、加减乘、移位、比较和位操作。
+  64 位向量、原子操作和未支持的算术返回错误。原生支持 Int64 时直接使用上游输出。
+- 在 Linux 上执行 `python3 app/ports/idroid/tests/check-spirv.py`。
+  需要 glslang、SPIRV-Tools、Vulkan 加载器和支持设备地址与 Int64 的参考实现。
+  默认优先 Mesa lavapipe。脚本比较原始、优化两种输入各 6,144 项输出，
+  转换版创建设备时关闭 Int64。开发机测试与 Pad 上的客体驱动测试分别记录。
+
+## 跟进上游
+
+先按[主合并流程](../README.md)准备 iDroid 候选版本。保留旧 GPU 源码，
+在另一个目录执行候选版本的 GPU 准备脚本。以下路径均指向未叠加 Honguo 补丁的树。
+相同版本演练可让 `new` 与 `old` 指向同一个目录。
+
+```sh
+gpu=app/ports/idroid/gpu
+old="$PWD/app/.generated/idroid/gpu/src"
+new="$PWD/app/.generated/idroid/gpu/candidate"
+review="$PWD/.worktrees/gpu-update"
+proposal="$PWD/.worktrees/gpu-proposal"
+IDROID_GPU_SRC="$new" bash "$IDROID_CANDIDATE/scripts/gpu-sources.sh" reims-vgpu metal2vulkan
+python3 "$gpu/review.py" rebase "$old" "$new" "$review"
+for repo in reims-vgpu metal2vulkan; do
+  git -C "$review/$repo" range-diff refs/honguo/base..refs/honguo/before refs/honguo/candidate..HEAD
+done
+python3 "$gpu/review.py" export "$review" "$proposal"
+diff -ru "$gpu/patches" "$proposal/patches"
+diff -u "$gpu/trees.json" "$proposal/trees.json"
+```
+
+两个独立的审查检出各自处理三方合并。冲突留在相应 Git 检出中，
+执行 `git status`、按接口语义修正，然后 `git add` 和 `git rebase --continue`。
+上游已吸收的改动可以移除。新提交使用唯一的 `*.patch` 文件名作为标题。
+导出前确认分支为 `honguo-review`，两个工作区均干净。
+工具重放每套候选补丁并比较最终树，输出到新目录。输出不含编译结果或上游检出。
+
+审查后同步两个 `series`、补丁文件和 `trees.json`。更新 `guest.lock` 并核对
+驱动 Wire 版本、库 ABI、IPC 握手、共享内存的读写与寿命、着色器创建入口和
+工作组限制。在单独 Git 工作树用新源目录重建 HAP。验证安装、命令行、
+`ikernel-gpu`、`macos-metal` 和桌面首帧，再把锁文件与移植变更一起合并。
+回退使用上一个已验证提交重建，避免交叉使用两个版本的客体和宿主。

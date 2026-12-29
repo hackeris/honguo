@@ -12,6 +12,8 @@ Honguo 的 Git 提交同时记录 [iDroid](https://github.com/tiann/iDroid) 的�
 | --- | --- |
 | `app/entry/src/main/cpp/macos/`、`app/entry/src/main/ets/` | Honguo 的子进程、会话、显示、输入和应用界面。直接改源码并提交。 |
 | `app/ports/idroid/ohos/` | 与上游相接的鸿蒙宿主实现。CLI 和 HAP 使用相同头文件。 |
+| [`app/ports/idroid/gpu/`](gpu/README.md) | 两个图形依赖的源码树校验、分仓重放和导出。SPIR-V 地址转换保留为独立源码和测试。 |
+| [`guest.lock`](guest.lock)、[`guest.py`](guest.py) | 固定同一 iDroid 提交构建的 macOS 客体工具版本和校验值。驱动、音频和输入工具由构建脚本按清单选取。 |
 | `app/ports/idroid/patches/` | 只保存必须改上游文件的差异。按单一目的拆分，一行一个补丁。上游接受后随下次升级删除。 |
 | `app/ports/idroid/tests/`、`app/entry/src/main/cpp/fixtures/` | 升级演练、ABI 和 ARM64 端到端样例。只提交源文件。 |
 | `.temp/iDroid` | 只读参考检出。构建只读已锁定的 Git 对象，忽略参考检出中的工作区改动。 |
@@ -31,7 +33,7 @@ git clone https://github.com/tiann/iDroid.git .temp/iDroid
 python3 app/ports/idroid/upstream.py prepare
 python3 app/ports/idroid/upstream.py resolve
 bash app/ports/idroid/build-cli.sh
-python3 app/ports/idroid/tests/test_upstream.py
+python3 -m unittest discover -s app/ports/idroid/tests
 bash app/ports/idroid/tests/check-abi.sh
 ```
 
@@ -83,6 +85,7 @@ git -C "$review" diff --stat refs/honguo/base refs/honguo/candidate -- kernel to
    用 `git rebase -i refs/honguo/candidate` 整理顺序和标题。
 4. 对比补丁意图。重点核对 `kernel/{signals,entry,vm,loader,bsd,proc}`、`hostlink.h`、
    `docs/contracts/numbers.toml`、`gpu/sources.lock` 和 `tools/fwprep` 的系统布局。
+   同步检查 [GPU 补丁与客体制品](gpu/README.md)，用候选版本的 GPU 准备脚本生成两套新的依赖基线。
    交互、设备配置与应用行为对照 `app/src/dev/idroid/panel` 和上游 macOS 文档。
 
 ```sh
