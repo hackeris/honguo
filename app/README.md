@@ -272,6 +272,23 @@ tools/run-debug-command.sh "$target" macos-stacks --guest-host-pid "$pid"
 要求目标已经安装回溯信号处理函数。返回成功表示请求已发出。回溯时目标线程短暂停顿，
 需在分析耗时时排除取样区间。调用不需要更改系统权限。
 
+要定位来宾线程等待的框架，可以从同一台设备的同一安装取回主缓存索引与启动日志。
+在 `app` 下运行，`tid` 取日志中的宿主线程编号，省略 `--tid` 可查看全部线程。
+
+```sh
+base=/data/storage/el2/base/haps/entry/files
+cache=$base/macos/root/System/Volumes/Preboot/Cryptexes/OS/System/Library/dyld/dyld_shared_cache_arm64e
+mkdir -p .local
+hdc -t "$target" file recv -b app.hackeris.honguo "$cache" .local/mac-cache
+hdc -t "$target" file recv -b app.hackeris.honguo "$base/honguo-boot.log" .local/boot.log
+python3 tools/describe_macos_stacks.py .local/mac-cache .local/boot.log --tid "$tid"
+```
+
+工具针对 26B131 和当前加载器的固定地址，按 `imagesText` 的起点及长度标注模块和偏移。
+主缓存索引约 736 KiB。更换系统后重新取样与取回索引。不要把不同时期的索引和日志混用。
+模块之外的地址保持原值。主程序或其他单独装载的映像需要对应二进制和加载基址才能定位。
+连续多次同一调用要结合服务端进程、退出记录和界面变化判断，事件循环可以正常等待。
+
 启用图形驱动的调试包还会同时向本次图形子进程请求一次队列计数，保存在应用私有的
 `honguo-gpu.log`。该请求不阻塞抓栈，繁忙时可丢弃。对照两次 `queues ms=` 中同一客户的同一队列，
 `submit` 与 `reply` 是提交和完成环各自的生产、消费字节数，`size` 是提交环容量。
