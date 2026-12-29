@@ -401,6 +401,18 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     if (WIFEXITED(status)) report.exitCode = WEXITSTATUS(status);
     if (WIFSIGNALED(status)) report.signal = WTERMSIG(status);
     if (usage.ru_maxrss > 0) report.peakRssKiB = usage.ru_maxrss;
+#ifdef HONGUO_TEST_ROOT
+    if (request.mode == Mode::Desktop) {
+        // Only wait4 knows the leader's status. Its supervisor returns
+        // normally after sending this report, including after a crash.
+        char line[224];
+        const int n = snprintf(line, sizeof line, "\nhost-session-end ms=%llu leader=%d exit=%d "
+            "signal=%d supervisorError=%d phase=%s peakRssKiB=%llu\n",
+            monotonicUs() / 1000, pid, report.exitCode, report.signal, error,
+            report.phase[0] ? report.phase : "-", static_cast<unsigned long long>(report.peakRssKiB));
+        if (n > 0 && size_t(n) < sizeof line) log.diagnostics.record(line, n);
+    }
+#endif
     if (error) return error;
     if (report.signal) {
 #ifdef HONGUO_TEST_ROOT

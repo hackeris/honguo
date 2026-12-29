@@ -31,6 +31,13 @@ function load(name, modules = {}, globals = {}) {
   }, { filename: name });
   return exports;
 }
+const { failureText } = load('MacSession.ets', { '@kit.CoreFileKit': {}, 'libhonguo.so': {} });
+assert.match(failureText(-4, '', 9), /信号 9/);
+assert.match(failureText(-4, '', 11), /信号 11/);
+assert.doesNotMatch(failureText(-4, '', 9), /内存/);
+assert.match(failureText(-12, 'memory-tables-growth', 9), /页表/);
+assert.match(failureText(-32, 'gpu-exit', 9), /图形服务/);
+assert.match(failureText(-4), /错误码 -4/);
 const geometry = load('DesktopGeometry.ts');
 const { fitPanel, guestSize, movedCenter, dockOffset } = geometry;
 for (const [w, h] of [[2800, 1840], [1840, 2800], [1920, 1080], [320, 240], [1024, 1024], [1920, 1200]]) {

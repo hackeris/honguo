@@ -49,13 +49,14 @@ export function installPhase(phase: string): string {
   }
 }
 
-export function failureText(code: number, phase: string = ''): string {
+export function failureText(code: number, phase: string = '', signal: number = 0): string {
   if (phase === 'memory-available') return '设备可用内存不足，已停止本次桌面会话。';
   if (phase.startsWith('memory-free-') || phase === 'memory-tables-growth') {
     return '设备页表和内存压力达到限制，已停止本次桌面会话。';
   }
   if (phase === 'memory-sample') return '暂时无法读取设备内存状态，已停止本次桌面会话。';
   if (phase === 'gpu-exit') return '图形服务已退出，请重新启动桌面。';
+  if (code === -4 && signal > 0) return `会话进程收到信号 ${signal} 后退出，请重新启动。`;
   switch (code) {
     case -2: return '未找到完整系统，请先安装 macOS。';
     case -9: return '无法读取恢复镜像，请确认文件已下载到本机且可以打开。';

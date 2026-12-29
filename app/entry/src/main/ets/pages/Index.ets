@@ -54,7 +54,7 @@ struct Index {
     this.error = '';
     this.state = s;
     if (!isActive(s)) this.ready = mac.installed(this.filesDir);
-    if (s.stage === 'failed' && s.status !== -125) this.error = failureText(s.status, s.phase);
+    if (s.stage === 'failed' && s.status !== -125) this.error = failureText(s.status, s.phase, s.signal);
   }
 
   private async selectImage(): Promise<void> {

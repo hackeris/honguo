@@ -32,6 +32,10 @@ WindowServer 被 OOM 回收。此时 `MemAvailable` 仍有数 GiB。尚未证实
 另列系统页表与 GPU 统计。图形内存可能与进程统计重叠。启动时同步记录
 `host-memory`、`host-text`、`host-loader`、`host-data` 和 `host-limits`。
 `host-memory` 的 `stopped=1` 和 `reason` 字段记录监督进程主动停止的依据。
+`host-session-end` 记录监督进程通过 `wait4` 收到的桌面主进程 PID、退出码、
+信号、监督错误和阶段。先排查用户停止、图形服务退出和内存保护，再核对系统日志。
+例如 Pad 上一次双终端会话在 `stopped=0`、`supervisorError=0` 时记录到
+`signal=9`。它只确认了 SIGKILL，单凭这条记录无法确定发送方或判定 OOM。
 判定系统回收需要核对内核事件，单凭 signal 9 无法区分。
 
 诊断时的进程数上限曾在约 1.25 GiB 空闲时拦截第 43 个来宾进程。改为内存压力判断后，
