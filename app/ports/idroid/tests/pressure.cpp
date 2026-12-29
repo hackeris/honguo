@@ -1,0 +1,29 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "ohos/pressure.h"
+#include <cassert>
+#include <cstdio>
+
+using namespace honguo::pressure;
+
+int main()
+{
+    Memory m;
+    assert(!parse("", m));
+    assert(!parse("MemTotal: 1000000 kB\nMemFree: 340000 kB\n", m));
+    assert(!parse("MemTotal: 12087224 kB\nMemFree: -1 kB\nMemAvailable: 4096000 kB\n", m));
+    assert(!parse("MemTotal: 12087224 kB\nMemFree: 18446744073709551616 kB\nMemAvailable: 4096000 kB\n", m));
+    assert(!parse("MemTotal: 12087224 kB\nMemFree: 520000 MB\nMemAvailable: 4096000 kB\n", m));
+    assert(parse("MemTotal: 12087224 kB\nMemFree: 520000 kB\nMemAvailable: 4096000 kB\n", m));
+    assert(m.low());
+    assert(parse("MemTotal: 12087224 kB\nMemFree: 1106540 kB\nMemAvailable: 5518336 kB\n"
+        "SwapFree: 11274432 kB\nShmem: 76680 kB\nPageTables: 137768 kB\nCmaFree: 948200 kB\n"
+        "GpuTotalUsed: 56252 kB\n", m));
+    assert(!m.low() && m.shmem == 76680 && m.tables == 137768 && m.gpu == 56252 && m.cma == 948200);
+    m.available = 1400000;
+    assert(m.low());
+    m.total = 32 * 1024 * 1024;
+    m.available = 4096000;
+    assert(!m.low());
+    assert(!sample(m) && m.total);
+    puts("desktop pressure: sampling, malformed inputs and low-free reserve OK");
+}
