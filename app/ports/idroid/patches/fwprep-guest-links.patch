@@ -1,0 +1,211 @@
+diff --git a/tools/fwprep/data.go b/tools/fwprep/data.go
+index 3c7959c9306bf6c5c8669e8082719a41c27f1587..f0a0c03699c1cbb6072052ef670955ab6b28581c 100644
+--- a/tools/fwprep/data.go
++++ b/tools/fwprep/data.go
+@@ -60,7 +60,7 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
+ 	}
+ 	localtime := filepath.Join(v, "db/timezone/localtime")
+ 	os.Remove(localtime)
+-	if err := os.Symlink("/usr/share/zoneinfo/UTC", localtime); err != nil {
++	if err := guestSymlink("/usr/share/zoneinfo/UTC", localtime); err != nil {
+ 		return err
+ 	}
+
+diff --git a/tools/fwprep/image.go b/tools/fwprep/image.go
+index 7e43f5d26718b4803e31e5daa2e2a3ef7b3b4b98..17736d38a6f8e416eecbdae3ffcc2b950debc5c5 100644
+--- a/tools/fwprep/image.go
++++ b/tools/fwprep/image.go
+@@ -35,6 +35,14 @@ type image struct {
+ 	size   int64
+ }
+
++// Allow an embedded installer to store symbolic links as guest metadata
++// on app volumes that reject host symlink creation.
++var (
++	guestSymlink  = os.Symlink
++	guestReadlink = os.Readlink
++	guestLinkStat = os.Lstat
++)
++
+ // workers is how many files are unpacked at once: one a processor.
+ var workers = runtime.NumCPU()
+
+@@ -384,7 +392,7 @@ func (e *extractor) dirWalk(r volumeReader, id uint64, dest, rel string, stop <-
+ 				return fmt.Errorf("%s: %w", childRel, err)
+ 			}
+ 			unlink(path)
+-			if err := os.Symlink(target, path); err != nil {
++			if err := guestSymlink(target, path); err != nil {
+ 				return err
+ 			}
+ 		case uint16(types.DT_REG):
+diff --git a/tools/fwprep/install.go b/tools/fwprep/install.go
+index 7200e9aa7a7f861e7f6b51138ec6d981a970dc69..3b829527ce3f5dc8cdf85c408b4bbf0cec109a0f 100644
+--- a/tools/fwprep/install.go
++++ b/tools/fwprep/install.go
+@@ -330,7 +330,7 @@ func install(args []string) error {
+ 			}
+ 			link := filepath.Join(linkDir, "OS")
+ 			if _, lerr := os.Lstat(link); os.IsNotExist(lerr) {
+-				if err := os.Symlink("../Volumes/Preboot/Cryptexes/OS", link); err != nil {
++				if err := guestSymlink("../Volumes/Preboot/Cryptexes/OS", link); err != nil {
+ 					return err
+ 				}
+ 			}
+diff --git a/tools/fwprep/macos.go b/tools/fwprep/macos.go
+index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f25533bb3 100644
+--- a/tools/fwprep/macos.go
++++ b/tools/fwprep/macos.go
+@@ -592,7 +592,7 @@ func copyTreeIfMissing(src, dst string) error {
+ 			return err
+ 		}
+ 		target := filepath.Join(dst, rel)
+-		info, err := os.Lstat(p)
++		info, err := guestLinkStat(p)
+ 		if err != nil {
+ 			return err
+ 		}
+@@ -600,12 +600,12 @@ func copyTreeIfMissing(src, dst string) error {
+ 			if _, err := os.Lstat(target); err == nil {
+ 				return nil
+ 			}
+-			link, err := os.Readlink(p)
++			link, err := guestReadlink(p)
+ 			if err != nil {
+ 				return err
+ 			}
+ 			_ = os.MkdirAll(filepath.Dir(target), 0o755)
+-			return os.Symlink(link, target)
++			return guestSymlink(link, target)
+ 		}
+ 		if info.IsDir() {
+ 			mode := info.Mode().Perm() | 0o700
+@@ -1204,7 +1204,7 @@ func ensureMacFirmlinkDataAliases(root string) error {
+ 		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
+ 			return err
+ 		}
+-		if err := os.Symlink("/"+rel, dst); err != nil {
++		if err := guestSymlink("/"+rel, dst); err != nil {
+ 			return err
+ 		}
+ 	}
+@@ -2372,7 +2372,7 @@ func ensureMacApplicationsLinks(root string) error {
+ 		}
+ 		osLink := filepath.Join(cryptexLinkDir, "OS")
+ 		if _, err := os.Lstat(osLink); os.IsNotExist(err) {
+-			if err := os.Symlink("../Volumes/Preboot/Cryptexes/OS", osLink); err != nil {
++			if err := guestSymlink("../Volumes/Preboot/Cryptexes/OS", osLink); err != nil {
+ 				return err
+ 			}
+ 		}
+@@ -2382,11 +2382,11 @@ func ensureMacApplicationsLinks(root string) error {
+ 			return err
+ 		}
+ 		appLink := filepath.Join(cryptexLinkDir, "App")
+-		if target, err := os.Readlink(appLink); err != nil || target != "../Volumes/Preboot/Cryptexes/App" {
++		if target, err := guestReadlink(appLink); err != nil || target != "../Volumes/Preboot/Cryptexes/App" {
+ 			if _, lerr := os.Lstat(appLink); lerr == nil {
+ 				_ = os.RemoveAll(appLink)
+ 			}
+-			if err := os.Symlink("../Volumes/Preboot/Cryptexes/App", appLink); err != nil {
++			if err := guestSymlink("../Volumes/Preboot/Cryptexes/App", appLink); err != nil {
+ 				return err
+ 			}
+ 		}
+@@ -2396,12 +2396,12 @@ func ensureMacApplicationsLinks(root string) error {
+ 		}
+ 		safariLink := filepath.Join(appsDir, "Safari.app")
+ 		const wantSafari = "../System/Cryptexes/App/System/Applications/Safari.app"
+-		if st, err := os.Lstat(safariLink); os.IsNotExist(err) {
+-			if err := os.Symlink(wantSafari, safariLink); err != nil {
++		if st, err := guestLinkStat(safariLink); os.IsNotExist(err) {
++			if err := guestSymlink(wantSafari, safariLink); err != nil {
+ 				return err
+ 			}
+ 		} else if err == nil && st.Mode()&os.ModeSymlink != 0 {
+-			target, rerr := os.Readlink(safariLink)
++			target, rerr := guestReadlink(safariLink)
+ 			replace := rerr != nil ||
+ 				target == "../System/Applications/Safari.app" ||
+ 				target == "/System/Applications/Safari.app"
+@@ -2418,7 +2418,7 @@ func ensureMacApplicationsLinks(root string) error {
+ 			}
+ 			if replace {
+ 				_ = os.Remove(safariLink)
+-				if err := os.Symlink(wantSafari, safariLink); err != nil {
++				if err := guestSymlink(wantSafari, safariLink); err != nil {
+ 					return err
+ 				}
+ 			}
+@@ -2445,7 +2445,7 @@ func ensureMacApplicationsLinks(root string) error {
+ 			}
+ 			dst := filepath.Join(dstDir, name)
+ 			if _, err := os.Lstat(dst); os.IsNotExist(err) {
+-				_ = os.Symlink(relPrefix+"/"+name, dst)
++				_ = guestSymlink(relPrefix+"/"+name, dst)
+ 			}
+ 		}
+ 		return nil
+@@ -3292,13 +3292,13 @@ func preferMacLoginJPEG(root string) error {
+ 	const aerial = "/System/Library/Wallpapers/.default/DefaultAerial"
+ 	dir := filepath.Join(root, "System/Library/CoreServices")
+ 	heic := filepath.Join(dir, "DefaultDesktop.heic")
+-	if target, _ := os.Readlink(heic); target != aerial+".heic" {
++	if target, _ := guestReadlink(heic); target != aerial+".heic" {
+ 		return nil
+ 	}
+-	if target, _ := os.Readlink(filepath.Join(dir, "DefaultBackground.jpg")); target != aerial+".jpg" {
++	if target, _ := guestReadlink(filepath.Join(dir, "DefaultBackground.jpg")); target != aerial+".jpg" {
+ 		return nil
+ 	}
+-	if st, err := os.Lstat(filepath.Join(root, aerial+".jpg")); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
++	if st, err := guestLinkStat(filepath.Join(root, aerial+".jpg")); err != nil || !st.Mode().IsRegular() || st.Size() == 0 {
+ 		return nil
+ 	}
+ 	backup := heic + ".idroid-original"
+@@ -3404,7 +3404,7 @@ func prepareMacOSData(root string) error {
+ 	// /.resolve/33/private/var/db/.AppleSetupDone; without it loginwindow loops SetupAssistant.
+ 	resolve33 := filepath.Join(root, ".resolve/33")
+ 	_ = os.Remove(resolve33)
+-	if err := os.Symlink("..", resolve33); err != nil {
++	if err := guestSymlink("..", resolve33); err != nil {
+ 		return err
+ 	}
+ 	setupDone := filepath.Join(root, "private/var/db/.AppleSetupDone")
+@@ -3414,10 +3414,10 @@ func prepareMacOSData(root string) error {
+ 	_ = os.Chmod(setupDone, 0o644)
+ 	tzDir := filepath.Join(root, "private/var/db/timezone")
+ 	_ = os.Remove(filepath.Join(tzDir, "zoneinfo"))
+-	_ = os.Symlink("/usr/share/zoneinfo.default", filepath.Join(tzDir, "zoneinfo"))
++	_ = guestSymlink("/usr/share/zoneinfo.default", filepath.Join(tzDir, "zoneinfo"))
+ 	tz := filepath.Join(tzDir, "localtime")
+ 	_ = os.Remove(tz)
+-	_ = os.Symlink("/usr/share/zoneinfo/UTC", tz)
++	_ = guestSymlink("/usr/share/zoneinfo/UTC", tz)
+
+ 	if err := ensureMacFirmlinkDataAliases(root); err != nil {
+ 		return err
+@@ -3642,7 +3642,7 @@ func repairMacOSData(root string) error {
+ 				}
+ 				dst := filepath.Join(root, sub, rel)
+ 				if st, serr := os.Stat(dst); serr == nil && st.IsDir() {
+-					if tinfo, terr := os.Lstat(p); terr == nil {
++					if tinfo, terr := guestLinkStat(p); terr == nil {
+ 						_ = os.Chmod(dst, tinfo.Mode().Perm()|0o700)
+ 					}
+ 				}
+@@ -3673,12 +3673,12 @@ func repairMacOSData(root string) error {
+ 	}
+ 	resolve33 := filepath.Join(root, ".resolve/33")
+ 	_ = os.Remove(resolve33)
+-	if err := os.Symlink("..", resolve33); err != nil {
++	if err := guestSymlink("..", resolve33); err != nil {
+ 		return err
+ 	}
+ 	tzZoneinfo := filepath.Join(root, "private/var/db/timezone/zoneinfo")
+ 	if _, err := os.Lstat(tzZoneinfo); os.IsNotExist(err) {
+-		_ = os.Symlink("/usr/share/zoneinfo.default", tzZoneinfo)
++		_ = guestSymlink("/usr/share/zoneinfo.default", tzZoneinfo)
+ 	}
+ 	setupDone := filepath.Join(root, "private/var/db/.AppleSetupDone")
+ 	if _, err := os.Stat(setupDone); os.IsNotExist(err) {

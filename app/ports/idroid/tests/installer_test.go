@@ -147,3 +147,40 @@ func TestHonguoDiagnostic(t *testing.T) {
 		}
 	}
 }
+
+func TestGuestLinks(t *testing.T) {
+	dir := t.TempDir()
+	p := filepath.Join(dir, "guest")
+	for _, target := range []string{"../Volumes/Preboot/Cryptexes/OS", "/usr/share/zoneinfo/UTC", ".."} {
+		if err := putLink(target, p); err != nil {
+			t.Fatal(err)
+		}
+		if err := putLink("other", p); !os.IsExist(err) {
+			t.Fatal("link replaced", err)
+		}
+		if info, err := os.Lstat(p); err != nil || info.Size() != 0 || !info.Mode().IsRegular() {
+			t.Fatal("host link", err)
+		}
+		if info, err := linkStat(p); err != nil || info.Size() != int64(len(target)) || info.Mode()&os.ModeSymlink == 0 {
+			t.Fatal("missing guest link", err)
+		}
+		if got, err := getLink(p); err != nil || got != target {
+			t.Fatal("target", got, err)
+		}
+		if err := os.Remove(p); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.WriteFile(p, nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if info, err := linkStat(p); err != nil || !info.Mode().IsRegular() {
+		t.Fatal("empty file mistaken for link", err)
+	}
+	if _, err := getLink(p); !errors.Is(err, syscall.EINVAL) {
+		t.Fatal("readlink empty regular", err)
+	}
+	if err := putLink("a\x00b", p); !errors.Is(err, syscall.EINVAL) {
+		t.Fatal("embedded NUL", err)
+	}
+}

@@ -18,6 +18,7 @@ trap 'rm -rf -- "$work"' EXIT
 # Build in a disposable module. The upstream checkout remains verifiable.
 cp -R "$1/tools/fwprep" "$work/module"
 cp "$port/ohos/installer/adapter.go" "$work/module/honguo.go"
+cp "$port/ohos/installer/links.go" "$work/module/honguo_links.go"
 python3 - "$port/macos.json" > "$work/module/honguo_baseline.go" <<'PY'
 import json, sys
 with open(sys.argv[1]) as f:

@@ -248,7 +248,7 @@ func installDiagnostic(err error) string {
 	case errors.As(err, &path):
 		kind = "filesystem"
 		switch path.Op {
-		case "open", "openat", "stat", "lstat", "mkdir", "read", "write", "chmod", "unlink", "readdirent":
+		case "open", "openat", "stat", "lstat", "mkdir", "read", "write", "chmod", "unlink", "readdirent", "link-metadata", "readlink":
 			kind += "-" + path.Op
 		}
 	case errors.Is(err, io.ErrUnexpectedEOF), errors.Is(err, io.EOF):
@@ -267,6 +267,7 @@ func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C
 		workers = 4
 	}
 	runtime.GOMAXPROCS(4)
+	installLinks()
 	debug.SetMemoryLimit(768 << 20)
 	syscall.Umask(0022)
 	image := os.NewFile(uintptr(imageFD), "IPSW")
