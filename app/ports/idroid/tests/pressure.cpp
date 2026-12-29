@@ -1,9 +1,18 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "pressure.h"
+#include "ohos/session_ui.h"
 #include <cassert>
 #include <cstdio>
 
 using namespace honguo::pressure;
+
+static_assert(honguo::sessionUi("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
+                                 "SecurityAgent.bundle/Contents/MacOS/SecurityAgent"));
+static_assert(honguo::sessionUi("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"));
+static_assert(honguo::sessionUi("/usr/libexec/storagekitd"));
+static_assert(!honguo::sessionUi("/Applications/Other.app/Contents/MacOS/SecurityAgent"));
+static_assert(!honguo::sessionUi("/usr/libexec/storagekitd-helper"));
+static_assert(!honguo::sessionUi("/usr/libexec/other"));
 
 int main()
 {

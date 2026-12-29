@@ -1,0 +1,34 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#pragma once
+
+#include <string_view>
+
+namespace honguo {
+
+// The macOS login session spans several processes. Give its UI and
+// synchronous system-volume queries the same host priority as loginwindow
+// and WindowServer. Otherwise the host can kill the agent or its XPC
+// peer during initialization and leave the login field unresponsive.
+// Match complete paths so a user app with the same name is unaffected.
+constexpr bool sessionUi(std::string_view executable)
+{
+    constexpr std::string_view paths[] = {
+        "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
+        "SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
+        "/System/Library/Frameworks/Security.framework/Versions/A/XPCServices/authd.xpc/Contents/MacOS/authd",
+        "/usr/libexec/storagekitd",
+        "/usr/libexec/fskitd",
+        "/usr/libexec/syspolicyd",
+        "/System/Library/CoreServices/PreloginSystemBannerRenderer.app/Contents/MacOS/PreloginSystemBannerRenderer",
+        "/System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent",
+        "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
+        "/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock",
+        "/System/Library/CoreServices/WindowManager.app/Contents/MacOS/WindowManager",
+        "/System/Library/CoreServices/SystemUIServer.app/Contents/MacOS/SystemUIServer",
+    };
+    for (auto path : paths)
+        if (executable == path) return true;
+    return false;
+}
+
+} // namespace honguo

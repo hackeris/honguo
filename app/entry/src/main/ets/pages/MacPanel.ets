@@ -142,7 +142,7 @@ export struct MacPanel {
 
   @Builder
   private ModeButton(label: string, kind: Input) {
-    Button(label).fontSize(14).height(32).fontColor(Color.White)
+    Button(label).focusable(false).fontSize(14).height(32).fontColor(Color.White)
       .backgroundColor(this.mode === kind ? '#267E69' : '#253833')
       .onClick(() => {
         this.release();
@@ -158,7 +158,7 @@ export struct MacPanel {
         this.ModeButton('触控板', Input.Trackpad)
         this.ModeButton('鼠标', Input.Pointer)
         Blank()
-        Button('停止').id('stop-macos').height(32).fontSize(14).backgroundColor('#773C38')
+        Button('停止').id('stop-macos').focusable(false).height(32).fontSize(14).backgroundColor('#773C38')
           .onClick(() => {
             this.release();
             mac.stop();
@@ -168,7 +168,11 @@ export struct MacPanel {
         Stack() {
           XComponent({ id: 'macos-display', type: XComponentType.SURFACE, controller: this.surface })
             .width('100%').height('100%').hitTestBehavior(HitTestMode.None)
-          Row().width('100%').height('100%').id('macos-input').focusable(true).defaultFocus(true)
+          // A Row is a focus scope. With no focusable child, Tab skips it
+          // and the toolbar can keep all subsequent keyboard events.
+          Text('').width('100%').height('100%').id('macos-input')
+            .focusable(true).defaultFocus(true).focusOnTouch(true)
+            .onAppear(() => this.focusPanel())
             .onTouch((ev: TouchEvent) => {
               if (ev.type === TouchType.Down) this.focusPanel();
               this.touch(ev);
@@ -180,8 +184,6 @@ export struct MacPanel {
             .onAxisEvent((ev: AxisEvent) => {
               mac.input(Input.Scroll, 0, 0, ev.getHorizontalAxisValue(), ev.getVerticalAxisValue());
             })
-            .onBlur(() => this.release())
-            .onKeyEvent((ev: KeyEvent) => this.handleKey(ev))
           if (!this.showing || !this.connected || this.displayError !== 0) {
             Column({ space: 16 }) {
               LoadingProgress().width(36).height(36).color('#95D9C9')
@@ -199,5 +201,8 @@ export struct MacPanel {
       })
     }
     .width('100%').height('100%').backgroundColor('#080D0C')
+    .focusable(true).focusOnTouch(true)
+    .onBlur(() => this.release())
+    .onKeyEvent((ev: KeyEvent): boolean => this.handleKey(ev))
   }
 }

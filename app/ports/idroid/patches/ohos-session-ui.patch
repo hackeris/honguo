@@ -1,0 +1,24 @@
+diff --git a/kernel/proc.cpp b/kernel/proc.cpp
+index 296c3356f71d28c9c3d6eacb82075433c0da895c..298fe4aec10ffdf7fe047a3823a931cf8c305ae5 100644
+--- a/kernel/proc.cpp
++++ b/kernel/proc.cpp
+@@ -12,6 +12,9 @@
+ #include "home_cores.h"
+ #include "hostlink.h"
+ #include "identity.h"
++#ifdef __OHOS__
++#include "ohos/session_ui.h"
++#endif
+ #include "launch_boost.h"
+ #include "panel_clients.h"
+ #include "iokit.h"
+@@ -2252,6 +2255,9 @@ int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy) {
+ int oom_score_adj(const char* path, bool suspended) {
+   if (!path || !*path || is_protected_daemon(path)) return 0;
+   const std::string_view gp(path);
++#ifdef __OHOS__
++  if (!suspended && identity::mac() && honguo::sessionUi(gp)) return 0;
++#endif
+   if (is_webkit_helper(gp)) return 200;  // on macOS in an .xpc, not an extension
+   if (gp.find(".appex/") != std::string_view::npos) return 500;
+   if (gp.find(".app/") != std::string_view::npos) {
