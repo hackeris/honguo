@@ -23,6 +23,14 @@ var leanDaemons = []string{
 	"com.apple.perfpowermetricd",
 	"com.apple.powerdatad",
 	"com.apple.usbctelemetryd",
+	// Offline testing only. Restore standard jobs before installing
+	// software, using Settings or testing downloads.
+	"com.apple.mobile.softwareupdated",
+	"com.apple.softwareupdated",
+	"com.apple.bootinstalld",
+	"com.apple.suhelperd",
+	"com.apple.mobileassetd",
+	"com.apple.contextstored",
 }
 
 var leanAgents = []string{
@@ -33,6 +41,13 @@ var leanAgents = []string{
 	"com.apple.CoreLocationAgent",
 	"com.apple.chronod",
 	"com.apple.photoanalysisd",
+	"com.apple.notificationcenterui.agent",
+	"com.apple.Spotlight",
+	"com.apple.spotlightknowledged",
+	"com.apple.linkd",
+	"com.apple.cloudphotod",
+	"com.apple.contactsd",
+	"com.apple.contacts.donation-agent",
 }
 
 // Each refresh owns a dedicated child and holds the installation lock.
@@ -54,6 +69,6 @@ func withServiceProfile(lean bool, refresh func() error) error {
 	for _, label := range leanAgents {
 		macDisabledAgents[label] = true
 	}
-	macLaunchdPruneVersion = strings.TrimSuffix(version, "\n") + "+honguo-lean-1\n"
+	macLaunchdPruneVersion = strings.TrimSuffix(version, "\n") + "+honguo-lean-2\n"
 	return refresh()
 }

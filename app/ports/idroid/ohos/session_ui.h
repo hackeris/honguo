@@ -21,6 +21,16 @@ constexpr bool sessionUi(std::string_view executable)
         "/usr/libexec/storagekitd",
         "/usr/libexec/fskitd",
         "/usr/libexec/syspolicyd",
+        // LaunchServices, Finder and the menu bar synchronously wait
+        // for these services before presenting the first window.
+        "/usr/libexec/secd",
+        "/System/Library/CoreServices/talagentd",
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/"
+        "Frameworks/ATS.framework/Versions/A/Support/fontd",
+        "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/"
+        "Frameworks/ATS.framework/Versions/A/Support/fontworker",
+        "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+        "/System/Library/CoreServices/WallpaperAgent.app/Contents/MacOS/WallpaperAgent",
         "/System/Library/CoreServices/PreloginSystemBannerRenderer.app/Contents/MacOS/PreloginSystemBannerRenderer",
         "/System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent",
         "/System/Library/CoreServices/Finder.app/Contents/MacOS/Finder",
