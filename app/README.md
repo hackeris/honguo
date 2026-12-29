@@ -148,6 +148,23 @@ Metal 设备和队列，提交缓冲区写入并检查数据与边界。命令�
 [Pad 验收记录](docs/compatibility-validation.md)。`macos-desktop` 启动受内存保护的实验会话，
 `macos-stop` 关闭本次会话。收到一帧只能证明显示链路有输出，桌面验收还需要检查画面和实际操作。
 
+### 调试版桌面服务配置
+
+```bash
+tools/run-debug-command.sh "$target" macos-desktop --services lean
+tools/run-debug-command.sh "$target" macos-stop
+tools/run-debug-command.sh "$target" macos-desktop --services standard
+```
+
+调试 Ability 接受 `--ps honguoServices lean` 或 `--ps honguoServices standard`。
+未指定时使用 iDroid 标准配置。切换前先关闭桌面，等待会话结束。
+服务配置在启动 `launchd` 之前生效，不能通过 `macos-limits` 在运行中改变。
+
+精简配置用于本地文件和桌面交互测试。它关闭部分来宾音频、定位、无线硬件、系统下载、
+Spotlight、照片和通知服务。安装软件、测试更新、系统设置或相关功能时请使用标准配置。
+两种配置共用同一数据盘。切换由 Pad 上的 fwprep 使用原始服务定义更新启动缓存和目录，
+无需重新传输或解包 IPSW。名单和版本号见 [services.go](ports/idroid/ohos/installer/services.go)。
+
 ### 调试版桌面内存参数
 
 `macos-desktop` 在 `onCreate` 和 `onNewWant` 都读取下表参数。桌面正在运行时，

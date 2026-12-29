@@ -54,8 +54,8 @@ H1 使用同一组补丁构建静态 ARM64 CLI 和 HAP 原生服务库。
 [上游版本、构建、合并与回退](../ports/idroid/README.md)
 
 H2、H3 的[Pad 验收记录](compatibility-validation.md)包括设备端安装原始 IPSW、
-动态 shell、Metal 写回、登录输入和用户会话。已观察到 Finder 进程启动。
-桌面仍需验证窗口绘制、点击与拖动、启动应用和重开后读回文件。
+动态 shell、Metal 写回、登录输入和用户会话。Pad 上通过 Finder 新建并重命名目录，
+从 Dock 打开 TextEdit，输入正文并移动窗口。继续验证桌面长期运行、保存和重开后读回。
 
 ## 构建机验证
 
