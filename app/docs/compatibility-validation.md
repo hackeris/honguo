@@ -1,5 +1,38 @@
 # HarmonyOS ARM64 运行路径验收
 
+## Pad 原始镜像与 macOS 命令
+
+2026-12-29 在 SLG-W10、HarmonyOS API 26 验收。使用独立 Git 工作树构建
+`app.hackeris.honguo` 0.1.0（1）ARM64 调试签名 HAP。SDK 验签、权限签名校验、
+`hdc install -r` 及包名和版本复查均成功。使用方法见 [应用工程](../README.md)。
+
+| 项目 | 实测结果 |
+| --- | --- |
+| 安装输入 | 原始 `UniversalMac_27.2.1_26B131_Restore.ipsw` 共 25,595,954,706 字节。Pad 端 SHA-256 与 [基线](../ports/idroid/macos.json) 一致。 |
+| 设备安装 | `55f26ba` 的安装器在 Pad 上校验、展开、准备系统卷、数据卷和 dyld 索引。约 395 秒后退出码 0，`installed=true`，安装进程 `VmHWM` 为 737,568 KiB。 |
+| 动态命令 | `macos-echo` 输出 `Honguo ikernel`，退出码 0。与退出码 42 的内置 `ikernel-cli` 分开验收。 |
+| 进程创建与换像 | `macos-shell` 执行系统 `/bin/sh`，依次得到 `Darwin 27.2.0 arm64`、`27.2.1`、`Honguo macOS shell`，退出码 0。 |
+| 显卡 | Maleoon 920，Vulkan 1.3.309。驱动报告支持缓冲设备地址，未报告 `shaderInt64`。原生 IPC 子进程运行图形服务，`ikernel-gpu` 通过 Wire 3 握手。 |
+| 客体 Metal | `b26cc1c` 及后续版本的 `macos-metal` 输出 `device queue submitted readback OK`，退出码 0。客体驱动写入 64 KiB 缓冲区内的 65,024 字节，检查两端未写区域。当前通过中间缓冲区传输。 |
+
+## 桌面内存与显示
+
+早期版本启动了 `launchd`、WindowServer 和 `loginwindow`。图形服务收到 Metal 命令，
+应用收到首帧，但画面全黑。Pad 内核记录了 `launchd` 创建进程时的分配失败，以及
+WindowServer 被 OOM 回收。此时 `MemAvailable` 仍有数 GiB。尚未证实存在某个固定的应用内存限额。
+
+| 测量 | 数据与边界 |
+| --- | --- |
+| 整个应用 | 一次 `hidumper --mem` 采样匹配到 36 个应用进程，合计 1,490,276 KiB，含 13,773 KiB SwapPss。采样时进程集合在变化，不能据此确定峰值或触发线。 |
+| 数据页 | 缓存模板仅在本次会话内存在。分块转移并跳过全零页后，系统 `Shmem` 在该阶段的增量从约 568 MiB 降至约 439 MiB。 |
+| 页表 | 同一版本镜像，比较 `host-loader ready` 的 `launchd` 指标。原始头扫描为 5,320 KiB，完整索引优先为 1,228 KiB，`9d1f170` 用临时映射校验后为 640 KiB。服务运行后会继续分配页表。 |
+
+调试日志中的 `peakRssKiB` 取自单个等待结果。不能将所有进程的 RSS 直接相加，
+否则共享缓存会重复计算。汇总应用内存时记录采样进程数、PSS 和 SwapPss，
+另列系统页表与 GPU 统计。图形内存可能与进程统计重叠。启动时同步记录
+`host-memory`、`host-text`、`host-loader`。内存保护和进程预算引起的主动结束
+分别有 `memory-guard` 与 `memory-fork-limit` 标记。判定系统回收需要核对内核事件。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含

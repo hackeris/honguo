@@ -24,18 +24,18 @@ CPU 原生执行，Darwin 内核接口由 `ikernel` 实现，鸿蒙应用负责�
 
 | 层 | 移植方案 |
 | --- | --- |
-| 运行准备 | 沿用 iDroid `tools/fwprep/macos.go` 的系统布局契约。宿主工具先消费合法取得、可读且可以直接校验的材料，记录系统构建号、cache UUID 和文件摘要，预检空间后在暂存目录准备，再发布可启动的 System/Data。HAP 随包交付自有代码与测试材料，来宾材料保持在设备本地。 |
+| 运行准备 | Pad 通过文件选择器读取原始 IPSW。独立安装进程先检查 SHA-256 和空间，按 iDroid 的 `tools/fwprep/macos.go` 准备系统卷、数据卷和索引，核对构建号与缓存 UUID，再将暂存目录原子发布。图形版 HAP 包含固定版本的客体服务和驱动。 |
 | Darwin 语义 | 优先复用 iDroid 的 Mach-O 引导、BSD、Mach 端口与 MIG、VM、线程、信号、workqueue、`kqueue` 和 macOS 设备模型。以同一份状态模型处理 PID、端口权利、重复等待和退出回收。源码采用钉版本与小补丁的方式维护，逐组件核对上游许可和版权声明。 |
 | 鸿蒙宿主 | HAP 的 ARM64 原生服务库通过 NativeChildProcess 启动会话。兼容层与来宾代码在各客体进程内运行，共享进程和 Mach 状态。先验证 `fork`、共享映射和换像条件。由宿主适配层提供调用拦截、地址空间和 guest 内存、FD、进程线程、计时和信号，仍由 `ikernel` 决定 Darwin 返回语义。 |
 | 客体到宿主 | 沿用 iDroid 的设备链接边界。NativeChildProcess 启动时传读写端点，控制、显示和输入使用应用私有通道。以会话代次验证连接和 Surface 回调，关闭时收回输入、缓冲区、FD 与客体进程。 |
-| 图形与交互 | 复用 iDroid 的 Metal 客体设备链路，评估 `reims-vgpu → metal2vulkan → Vulkan` 在鸿蒙的能力。先用自有帧验证共享缓冲、色彩、stride 和尺寸变化，再接 WindowServer。呈现端使用 XComponent 和 OHNativeWindow，输入回送客体 HID。 |
+| 图形与交互 | 由独立的原生 IPC 子进程提供 `reims-vgpu → metal2vulkan → Vulkan` 图形服务。客体 Metal 缓冲区可写入和回读。WindowServer 的画面通过面板协议交给 XComponent 和 OHNativeWindow，输入回送客体 HID。需继续验收颜色、行跨度、窗口尺寸变化和应用交互。 |
 
 上游当前使用 Linux 进程内实现，许多调用直接依赖 Linux。iDroid 的
 `docs/contracts/platform.md` 将宿主接口标为计划项。鸿蒙移植从实际不兼容点逐步抽取
-边界。首选按来宾地址范围捕获系统调用，使用 HAP 自身权限实测 `seccomp` 过滤叠加、
-`SIGSYS`、寄存器回写和新线程继承。宿主也需实测匿名代码页发布、来宾所需的页对齐
-及地址区间、主机与来宾 TLS 和真实设备的 ARM64 指令能力。客体的签名、完整性检查和
-平台权限按各自机制验证。
+边界。当前版本在私有代码页内将 Darwin 的 `svc #0x80` 转换为专用指令陷阱，
+交由 iDroid 系统调用分派器处理。保留宿主的系统调用过滤和线程寄存器，客体通过
+`x18` 取得线程数据。匿名代码页完成适配后才发布为 RX。应用使用设备硬件指针认证。
+客体的签名、完整性检查和平台权限按各自机制验证。
 
 ## 实施顺序
 
@@ -62,11 +62,16 @@ H1 使用同一组补丁构建静态 ARM64 CLI 和 HAP 原生服务库。
 
 ## 鸿蒙代码参考
 
+这些项目提供设备行为、接口边界和可复现实验的参考。Honguo 的鸿蒙实现和测试
+在本仓库独立维护，iDroid 本体与图形依赖按各自的版本锁和补丁队列更新。
+
 | 项目 | 可复用的适配经验和代码入口 |
 | --- | --- |
 | Sandbox `05ce01ecd` | 用 `docs/design/compatibility.md` 的设备实测选取探针，对照 `entry/src/main/cpp/sandbox/elf_load.c` 的加载与指令缓存同步、`guest_memory.c` 的同进程读写与部分失败语义。 |
 | Hondows `a7711ff` | 对照 `native/host/application.cpp` 的 NativeChildProcess 启动、FD 传递与退出通知，`native/host/display.cpp` 的帧缓冲与显示大小协商，以及 `entry/src/main/ets/desktop/DesktopIme.ets` 的输入会话。 |
 | Game Punk `dbef3c8` | 对照 `entry/src/main/cpp/ohos/surface.c` 的帧提交与队列尺寸检查，`entry/src/main/ets/session/SessionDisplay.ts` 的画面坐标换算，及 `docs/design/product-architecture.md` 的输入归属与会话收尾。 |
+| Game Punk `9287270` | 从 `docs/design/game-mode.md` 和 `docs/validation/steam-client-pad.md` 核对相同代码页跨进程复用的条件和内存采样口径。 |
+| Sandbox `0562b0c` | 从 `docs/design/gpu.md` 核对原生 IPC 子进程访问 Vulkan 的条件。与上面的独立检出分开记录。 |
 
 早期 Mach-O、Cocoa 及 Darling 样例继续提供设备和诊断对照。早期验收条件和制品记录见
 [兼容性验证记录](compatibility-validation.md)。

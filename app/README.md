@@ -6,10 +6,22 @@
 
 ## 构建带 iDroid 的 HAP
 
-在仓库根目录准备锁定的 [iDroid 源码](ports/idroid/README.md)，运行
-`python3 app/ports/idroid/upstream.py prepare`，再按下方说明进入 `app/` 构建。
-确认 HAP 含 `libhonguo_ikernel.so`，安装签名包后用 `status` 核对 `ikernel=true`。
-升级版本锁或补丁后需要再次执行 `prepare`。
+先按 [iDroid 源码与升级流程](ports/idroid/README.md) 准备锁定的源码。
+图形版本还需要同一提交的客体组件和两套 Rust 依赖，详见[图形构建](ports/idroid/gpu/README.md)。
+在仓库根目录执行以下命令，`GUEST_ZIP` 指向 [guest.lock](ports/idroid/guest.lock) 对应的原始制品。
+
+```bash
+port=app/ports/idroid
+python3 "$port/upstream.py" prepare
+python3 "$port/guest.py" --archive "$GUEST_ZIP"
+python3 "$port/gpu/build.py"
+python3 "$port/gpu/build.py" resolve
+```
+
+然后进入 `app/` 按[构建步骤](#构建)生成 HAP。更新版本锁或补丁后重新准备对应输入。
+图形版 HAP 应包含 `libhonguo_ikernel.so`、`libhonguo_installer.so`、
+`libhonguo_graphics.so` 和 `libreims_vgpu.so`。安装签名包后用 `status` 核对
+`ikernel=true`。只有内置样例的 HAP 无法启动真实系统。
 
 ## 内置回归样例
 
@@ -112,6 +124,29 @@ tools/run-debug-command.sh "$target" ikernel-cli
 `getpid`、`close(-1)` 的进位标志和错误码、`write` 与 `exit`。
 预期为 `stage=exited`、`exit=42 signal=0 stdout=Honguo ikernel`。
 `macos-echo` 另用已安装的 macOS 系统执行 `/bin/echo`，没有系统时返回 `-ENOENT`。
+
+### Pad 安装与系统命令
+
+在 `app/` 执行。先确认 `target` 指向调试签名允许的平板。安装后在 Honguo 中从
+文件选择器打开[基线配置](ports/idroid/macos.json)指定的原始 IPSW。由 Pad 校验并
+安装系统。安装器要求镜像之外至少再有 35 GiB 可用空间，已安装的系统不会被覆盖。
+调试命令 `macos-install` 从应用私有 `files/` 目录读取同名原始文件。
+
+```bash
+hdc -t "$target" install -r entry/build/default/outputs/default/entry-default-signed.hap
+hdc -t "$target" shell bm dump -n app.hackeris.honguo
+tools/run-debug-command.sh "$target" status --cold
+tools/run-debug-command.sh "$target" ikernel-gpu
+# 完成 Pad 端安装后
+tools/run-debug-command.sh "$target" macos-echo
+tools/run-debug-command.sh "$target" macos-shell
+tools/run-debug-command.sh "$target" macos-metal
+```
+
+`macos-shell` 使用系统 shell 依次启动三个可执行文件。`macos-metal` 在客体内创建
+Metal 设备和队列，提交缓冲区写入并检查数据与边界。命令返回结果见
+[Pad 验收记录](docs/compatibility-validation.md)。`macos-desktop` 启动受内存保护的实验会话，
+`macos-stop` 关闭本次会话。收到一帧只能证明显示链路有输出，桌面验收还需要检查画面和实际操作。
 
 ## 代码组织
 

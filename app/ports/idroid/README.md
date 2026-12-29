@@ -40,7 +40,19 @@ bash app/ports/idroid/tests/check-abi.sh
 `prepare` 在新目录应用完整补丁，成功后原子更新 `active`。目录名取决于版本和
 有序补丁的摘要。重复执行会校验现有目录，发现手改时保留现场并报错。
 `build-cli.sh` 最后一行打印静态 ARM64 程序路径。`check-abi.sh` 用
-`qemu-aarch64` 检查 Darwin 的 144 字节 rusage 布局，再运行上游链路编号测试。
+`qemu-aarch64` 检查 Darwin 的 rusage 布局、文件事件、缓存重定位、跨进程代码页复用、
+换像、套接字、面板协议、内存保护、线程退出和符号链接，再运行上游链路编号测试。
+
+HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
+先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
+编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。
+
+```sh
+port=app/ports/idroid
+python3 "$port/guest.py" --archive "$GUEST_ZIP"
+bash "$port/build-installer.sh" "$(python3 "$port/upstream.py" resolve)" --test
+python3 "$port/tests/check-spirv.py"
+```
 
 按 [应用构建说明](../../README.md) 构建 HAP。启用后应在包内检查
 `libs/arm64-v8a/libhonguo_ikernel.so`。未执行 `prepare` 的全新应用检出可以单独构建
