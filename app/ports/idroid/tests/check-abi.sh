@@ -11,10 +11,11 @@ mkdir -p "$build"
     -I"$src/kernel" "$here/rusage.cpp" "$src/kernel/darwin.cpp" \
     -static -Wl,--gc-sections -o "$build/check-rusage"
 qemu-aarch64 "$build/check-rusage"
-for test in cache cache_text cache_image; do
+for test in cache cache_text cache_image panel; do
     "$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
         -std=c++20 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
-        -I"$here/.." "$here/$test.cpp" -static -o "$build/check-$test"
+        -I"$here/.." -I"$here/../../../entry/src/main/cpp/macos" -I"$src/kernel" \
+        "$here/$test.cpp" -static -o "$build/check-$test"
     qemu-aarch64 -cpu max "$build/check-$test"
 done
 python3 "$src/tests/host/test_link_numbers.py"

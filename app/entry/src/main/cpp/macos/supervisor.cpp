@@ -60,6 +60,9 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
         if (request.width < 800 || request.height < 600 || request.width > 4096 ||
             request.height > 4096 || request.width * request.height > 8294400) return EINVAL;
         if (system.size() + 12 >= 108) return ENAMETOOLONG;
+#ifdef HONGUO_TEST_ROOT
+        args.insert(args.end(), {"--log", "load,frames"});
+#endif
         args.insert(args.end(), {"--panel-socket", system + "/panel.sock", "--audio-socket",
             system + "/audio.sock", "--panel", std::to_string(request.width) + "x" +
             std::to_string(request.height) + "@113", "--touch-rotate", "0", "/sbin/launchd"});
@@ -168,6 +171,9 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
     publish(fd, report);
     using Clock = std::chrono::steady_clock;
     const auto deadline = Clock::now() + std::chrono::seconds(request.mode == Mode::Fixture ? 60 : 240);
+#ifdef HONGUO_TEST_ROOT
+    auto nextReport = Clock::now() + std::chrono::seconds(2);
+#endif
     int error = 0;
     int status = 0;
     rusage usage{};
@@ -181,6 +187,12 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         if (ready < 0) error = errno;
         if (events[1].revents) output.drain(report.output);
         if (events[2].revents) log.drain(report.diagnostic);
+#ifdef HONGUO_TEST_ROOT
+        if (request.mode == Mode::Desktop && Clock::now() >= nextReport) {
+            publish(fd, report);
+            nextReport = Clock::now() + std::chrono::seconds(2);
+        }
+#endif
         if (events[0].revents) error = ECANCELED;
         if (request.mode != Mode::Desktop && Clock::now() > deadline) error = ETIMEDOUT;
         if (error) {

@@ -4,6 +4,7 @@ import mac, { SessionReport } from 'libhonguo.so';
 import { DEBUG_CONTROL_ENABLED } from '../host/DebugControl';
 import { failureText, installMac, installPhase, isActive, MacOperation } from '../host/MacSession';
 import { Diagnostics } from './Diagnostics';
+import { MacPanel } from './MacPanel';
 
 const INK: string = '#132E2A';
 const SECONDARY: string = '#546B65';
@@ -43,6 +44,8 @@ struct Index {
   private refresh(): void {
     const s = mac.status();
     if (s.generation === this.state.generation && s.stage === this.state.stage &&
+      s.connected === this.state.connected && (s.frames > 0) === (this.state.frames > 0) &&
+      s.displayError === this.state.displayError &&
       s.bytes === this.state.bytes && s.files === this.state.files && s.phase === this.state.phase) return;
     this.error = '';
     this.state = s;
@@ -175,11 +178,13 @@ struct Index {
             .backgroundColor(PINE).fontColor(Color.White)
             .enabled(!this.picking).onClick(() => this.selectImage())
         } else {
-          Text('系统自检').fontColor(INK).fontSize(20).fontWeight(FontWeight.Medium)
-          Text('启动 macOS 的命令解释器，读取系统版本并检查子进程。')
+          Button('启动 macOS 桌面').id('start-macos').height(48).width('100%')
+            .fontSize(17).backgroundColor(PINE)
+            .onClick(() => this.run(MacOperation.Desktop))
+          Text('桌面功能处于实验阶段。可先运行自检，检查命令解释器、系统版本和子进程。')
             .fontSize(16).lineHeight(25).fontColor(SECONDARY)
           Button('运行系统自检').id('check-macos').height(48).width('100%')
-            .fontSize(17).backgroundColor(PINE)
+            .fontSize(17).fontColor(PINE).backgroundColor('#E3EFE9')
             .onClick(() => this.run(MacOperation.Shell))
           if (this.state.stage === 'exited' && this.state.generation > 0 && this.state.mode === MacOperation.Shell) {
             Text('自检通过\n' + this.state.output.trim()).id('macos-output').fontFamily('monospace')
@@ -200,10 +205,14 @@ struct Index {
 
   build() {
     Column() {
-      this.Header()
-      if (this.diagnostics) {
+      if (this.state.mode === MacOperation.Desktop && isActive(this.state)) {
+        MacPanel({ connected: this.state.connected, showing: this.state.frames > 0,
+          displayError: this.state.displayError })
+      } else if (this.diagnostics) {
+        this.Header()
         Diagnostics().layoutWeight(1)
       } else {
+        this.Header()
         Scroll() {
           Column() {
             this.SystemCard()

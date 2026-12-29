@@ -1,4 +1,5 @@
 #include "session.h"
+#include "panel.h"
 
 #include <AbilityKit/native_child_process.h>
 #include <napi/native_api.h>
@@ -25,6 +26,7 @@ Clock::time_point deadline;
 
 void disconnect(int error)
 {
+    if (activeMode == Mode::Desktop) panel::stop();
     if (control >= 0) close(control);
     control = -1;
     child = -1;
@@ -76,6 +78,7 @@ int launch(std::string dir, Request request, int image = -1)
     if (child <= 0 || child == getpid()) return EPROTO;
     if (!installing && send(control, &request, sizeof request, MSG_NOSIGNAL) != sizeof request)
         return errno ? errno : EIO;
+    if (request.mode == Mode::Desktop) panel::start(dir + "/macos/panel.sock");
     deadline = Clock::now() + std::chrono::seconds(15);
     return 0;
 #else
@@ -211,12 +214,15 @@ napi_value status(napi_env env, napi_callback_info)
     napi_get_boolean(env, false, &available);
 #endif
     napi_set_named_property(env, out, "available", available);
+    panel::status(env, out);
     return out;
 }
 
 napi_value init(napi_env env, napi_value exports)
 {
     const napi_property_descriptor props[] = {
+        {"surface", nullptr, panel::surface, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"input", nullptr, panel::event, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"install", nullptr, install, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"installed", nullptr, installed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, start, nullptr, nullptr, nullptr, napi_default, nullptr},

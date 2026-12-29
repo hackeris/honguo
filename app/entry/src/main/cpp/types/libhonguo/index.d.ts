@@ -1,5 +1,8 @@
 export interface SessionReport {
   available: boolean;
+  connected: boolean;
+  frames: number;
+  displayError: number;
   generation: number;
   stage: 'idle' | 'preparing' | 'running' | 'stopping' | 'exited' | 'failed';
   status: number;
@@ -19,4 +22,6 @@ export const start: (filesDir: string, mode: number, width: number, height: numb
 export const install: (filesDir: string, imageFD: number) => number;
 export const installed: (filesDir: string) => boolean;
 export const stop: () => number;
+export const surface: (id: string, attached: boolean) => number;
+export const input: (kind: number, a: number, b: number, x: number, y: number) => number;
 export const status: () => SessionReport;

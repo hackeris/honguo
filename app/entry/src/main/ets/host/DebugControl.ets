@@ -8,7 +8,7 @@ import { installMac, isActive, MacOperation } from './MacSession';
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
 type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc' | 'ikernel-host' |
-  'ikernel-cli' | 'macos-echo' | 'macos-shell' | 'macos-install';
+  'ikernel-cli' | 'macos-echo' | 'macos-shell' | 'macos-install' | 'macos-desktop' | 'macos-stop';
 type DebugLaunch = 'cold' | 'hot';
 
 interface DebugRequest {
@@ -41,7 +41,8 @@ export class DebugControl {
     if (typeof rawCommand !== 'string' || (rawCommand !== 'status' && rawCommand !== 'cli' &&
       rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc' &&
       rawCommand !== 'ikernel-host' && rawCommand !== 'ikernel-cli' && rawCommand !== 'macos-echo' &&
-      rawCommand !== 'macos-install' && rawCommand !== 'macos-shell')) {
+      rawCommand !== 'macos-install' && rawCommand !== 'macos-shell' &&
+      rawCommand !== 'macos-desktop' && rawCommand !== 'macos-stop')) {
       hilog.warn(0x0, 'HonguoDebug',
         'id=%{public}s command=- launch=%{public}s phase=result status=-22 stage=unknown-command', id, launch);
       return;
@@ -53,6 +54,12 @@ export class DebugControl {
       launch: launch,
       trace: want.parameters?.honguoDarlingTrace === true
     };
+    if (request.command === 'macos-stop' && this.windowStatus === 0) {
+      const session = mac.status();
+      const rc = session.mode === MacOperation.Desktop && isActive(session) ? mac.stop() : -2;
+      this.log(request, 'result', rc < 0 ? rc : 0, mac.status().stage, 'desktop');
+      return;
+    }
     if (this.pending !== undefined || this.running) {
       this.log(request, 'result', -16, 'busy', '');
       return;
@@ -95,12 +102,18 @@ export class DebugControl {
     this.log(request, 'start', 0, 'dispatch', '');
     try {
       switch (request.command) {
-        case 'status':
+        case 'macos-stop':
+          this.log(request, 'result', -2, 'no-desktop', '');
+          break;
+        case 'status': {
+          const session = mac.status();
           this.log(request, 'result', 0, 'ready',
             `build=${BUILD_MODE_NAME} version=${VERSION_NAME} memory=${fixture.isDarlingMemoryProbeEnabled()}` +
-            ` darling=${fixture.isDarlingBootEnabled()} ikernel=${mac.status().available}` +
-            ` installed=${mac.installed(this.filesDir)}`);
+            ` darling=${fixture.isDarlingBootEnabled()} ikernel=${session.available}` +
+            ` installed=${mac.installed(this.filesDir)} session=${session.stage} mode=${session.mode}` +
+            ` connected=${session.connected} frames=${session.frames} displayError=${session.displayError}`);
           break;
+        }
         case 'cli': {
           const result = fixture.runBuiltInCli('Honguo CLI');
           const status = result.stage === 'ok' ? result.exitCode : (result.errno || -1);
@@ -120,15 +133,17 @@ export class DebugControl {
           break;
         }
         case 'ikernel-cli':
+        case 'macos-desktop':
         case 'macos-shell':
         case 'macos-install':
         case 'macos-echo': {
           const installing = request.command === 'macos-install';
+          const desktop = request.command === 'macos-desktop';
           const mode = request.command === 'ikernel-cli' ? MacOperation.Fixture :
-            request.command === 'macos-shell' ? MacOperation.Shell : MacOperation.Echo;
+            request.command === 'macos-shell' ? MacOperation.Shell : desktop ? MacOperation.Desktop : MacOperation.Echo;
           const id = installing ?
             await installMac(this.filesDir, this.filesDir + '/UniversalMac_27.2.1_26B131_Restore.ipsw') :
-            mac.start(this.filesDir, mode, 0, 0);
+            mac.start(this.filesDir, mode, desktop ? 1280 : 0, desktop ? 800 : 0);
           if (id < 0) {
             this.log(request, 'result', id, 'start-session', '');
             break;
@@ -136,24 +151,36 @@ export class DebugControl {
           let report = mac.status();
           let lastPhase = '';
           let lastLog = 0;
+          const frameDeadline = Date.now() + 600000;
           while (report.generation === id && isActive(report)) {
+            if (desktop) {
+              if ((report.frames > 0 && report.connected) || Date.now() >= frameDeadline) break;
+              if (Date.now() - lastLog >= 10000) {
+                this.log(request, 'progress', 0, report.stage,
+                  `pid=${report.pid} connected=${report.connected} displayError=${report.displayError} ` +
+                  report.diagnostic.replace(/[\r\n]+/g, ' '));
+                lastLog = Date.now();
+              }
+            }
             if (installing && (report.phase !== lastPhase || Date.now() - lastLog >= 15000)) {
               this.log(request, 'progress', 0, report.phase || report.stage,
                 `bytes=${report.bytes} files=${report.files} peakRssKiB=${report.peakRssKiB}`);
               lastPhase = report.phase;
               lastLog = Date.now();
             }
-            await new Promise<void>((resolve) => { setTimeout(resolve, installing ? 500 : 100); });
+            await new Promise<void>((resolve) => { setTimeout(resolve, installing || desktop ? 500 : 100); });
             report = mac.status();
           }
           if (report.generation !== id) {
             this.log(request, 'result', -125, 'session-replaced', '');
             break;
           }
-          const diagnostic = !installing && report.status !== 0 ?
+          const diagnostic = !installing && (report.status !== 0 || desktop) ?
             report.diagnostic.replace(/[\r\n]+/g, ' ') : '';
-          this.log(request, 'result', report.status, report.stage,
+          const status = desktop && (!report.connected || !report.frames) ? report.status || -110 : report.status;
+          this.log(request, 'result', status, report.stage,
             `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim().replace(/[\r\n]+/g, ' / ')}` +
+            ` frames=${report.frames} displayError=${report.displayError}` +
             ` installed=${mac.installed(this.filesDir)} peakRssKiB=${report.peakRssKiB} step=${report.phase} ${diagnostic}`);
           break;
         }
