@@ -5,6 +5,7 @@ import { DEBUG_CONTROL_ENABLED } from '../host/DebugControl';
 import { failureText, installMac, installPhase, isActive, MacOperation } from '../host/MacSession';
 import { Diagnostics } from './Diagnostics';
 import { MacPanel } from './MacPanel';
+import { DesktopWindow } from '../host/DesktopWindow';
 
 const INK: string = '#132E2A';
 const SECONDARY: string = '#546B65';
@@ -45,6 +46,8 @@ struct Index {
     const s = mac.status();
     if (s.generation === this.state.generation && s.stage === this.state.stage &&
       s.connected === this.state.connected && (s.frames > 0) === (this.state.frames > 0) &&
+      s.panelWidth === this.state.panelWidth && s.panelHeight === this.state.panelHeight &&
+      s.panelConnection === this.state.panelConnection &&
       s.displayError === this.state.displayError &&
       s.bytes === this.state.bytes && s.files === this.state.files && s.phase === this.state.phase) return;
     this.error = '';
@@ -77,7 +80,8 @@ struct Index {
 
   private run(mode: MacOperation): void {
     this.error = '';
-    const id = mac.start(this.filesDir, mode, 1280, 800);
+    const panel = DesktopWindow.size();
+    const id = mac.start(this.filesDir, mode, panel.width, panel.height);
     if (id < 0) this.error = failureText(id);
     else this.refresh();
   }
@@ -207,7 +211,8 @@ struct Index {
     Column() {
       if (this.state.mode === MacOperation.Desktop && isActive(this.state)) {
         MacPanel({ connected: this.state.connected, showing: this.state.frames > 0,
-          displayError: this.state.displayError })
+          connection: this.state.panelConnection, panelWidth: this.state.panelWidth,
+          panelHeight: this.state.panelHeight, displayError: this.state.displayError })
       } else if (this.diagnostics) {
         this.Header()
         Diagnostics().layoutWeight(1)

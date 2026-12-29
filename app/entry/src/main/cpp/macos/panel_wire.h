@@ -5,6 +5,7 @@
 // ARM64. The Unix connection is a byte stream, not a packet socket.
 #include <algorithm>
 #include <array>
+#include <bitset>
 #include <cmath>
 #include <cstdint>
 #include <cstring>
@@ -28,7 +29,7 @@ inline uint32_t bits(float value)
     return word;
 }
 
-enum Input { Touch = 1, Pointer, Keyboard, Scroll, Trackpad };
+enum Input { Touch = 1, Pointer, Keyboard, Scroll, Trackpad, Stroke };
 
 inline bool input(Packet &out, int kind, uint32_t a, uint32_t b, float x, float y)
 {
@@ -48,6 +49,32 @@ inline bool input(Packet &out, int kind, uint32_t a, uint32_t b, float x, float 
     }
     return true;
 }
+
+using HeldKeys = std::bitset<0xe8>;
+
+// One write for a virtual keystroke and its optional HID modifiers.
+// A physical modifier already held by the user must survive the chord.
+struct KeyStroke {
+    std::array<Packet, 10> events;
+    size_t count = 0;
+
+    bool build(uint32_t key, uint32_t modifiers, const HeldKeys &held)
+    {
+        count = 0;
+        if (key < 4 || key >= 0xe0 || modifiers > 15 || held[key]) return false;
+        for (unsigned i = 0; i < 4; ++i)
+            if ((modifiers & (1u << i)) && !held[0xe0 + i] && !held[0xe4 + i])
+                input(events[count++], Keyboard, 0xe0 + i, 1, 0, 0);
+        size_t release = count;
+        input(events[count++], Keyboard, key, 1, 0, 0);
+        input(events[count++], Keyboard, key, 0, 0, 0);
+        while (release) {
+            const auto usage = events[--release][2];
+            input(events[count++], Keyboard, usage, 0, 0, 0);
+        }
+        return true;
+    }
+};
 
 struct Bitmap {
     uint32_t width = 0, height = 0;

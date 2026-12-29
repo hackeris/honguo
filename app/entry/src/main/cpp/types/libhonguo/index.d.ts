@@ -15,6 +15,9 @@ export interface SessionReport extends MemoryLimits {
   available: boolean;
   connected: boolean;
   frames: number;
+  panelWidth: number;
+  panelHeight: number;
+  panelConnection: number;
   firstVariedFrame: number;
   displayError: number;
   generation: number;

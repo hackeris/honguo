@@ -1,0 +1,130 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Run the real ArkTS session controller against window doubles on the host.
+// No ability, graphics driver or connected device is required.
+'use strict';
+const assert = require('node:assert/strict');
+const fs = require('node:fs');
+const path = require('node:path');
+const vm = require('node:vm');
+const sdk = process.env.DEVECO_SDK_HOME || '/apps/harmony/sdk';
+const ts = require(path.join(sdk, 'default/openharmony/ets/build-tools/ets-loader/node_modules/typescript'));
+const source = path.resolve(__dirname, '../../../entry/src/main/ets/host');
+function load(name, modules = {}) {
+  const code = fs.readFileSync(path.join(source, name), 'utf8');
+  const result = ts.transpileModule(code, {
+    compilerOptions: { module: ts.ModuleKind.CommonJS, target: ts.ScriptTarget.ES2020 },
+    reportDiagnostics: true
+  });
+  assert.equal(result.diagnostics.length, 0);
+  const exports = {};
+  vm.runInNewContext(result.outputText, {
+    exports,
+    require(id) {
+      assert(Object.hasOwn(modules, id), id);
+      return modules[id];
+    }
+  }, { filename: name });
+  return exports;
+}
+const geometry = load('DesktopGeometry.ts');
+const { fitPanel, guestSize, movedCenter, dockOffset } = geometry;
+for (const [w, h] of [[2800, 1840], [1840, 2800], [1920, 1080], [320, 240], [1024, 1024], [1920, 1200]]) {
+  const size = guestSize(w, h);
+  assert(size.width >= 800 && size.height >= 600 && Math.max(size.width, size.height) <= 1280);
+  assert(!(size.width % 8) && !(size.height % 8));
+  const ratio = size.width / size.height;
+  const fit = fitPanel(w, h, ratio);
+  assert(fit.width <= w && fit.height <= h && (fit.width === w || fit.height === h));
+  assert(Math.abs(fit.width / fit.height - ratio) < 1e-6);
+  if (w >= 800 && h >= 600) assert(fit.width * fit.height > w * h * 0.985);
+  for (const width of [44, 272]) {
+    for (const dx of [-5000, -23, 0, 8, 8000]) {
+      const x = movedCenter(w / 2, dx, w, width);
+      for (const extent of [w, h]) {
+        const left = dockOffset(x, extent, width);
+        assert(left >= 0 && left + width <= Math.max(width, extent));
+      }
+    }
+  }
+}
+assert.equal(guestSize(0, NaN).width, 1280);
+assert.equal(guestSize(2800, 1840).height, 840);
+
+const status = { UNDEFINED: 0, FULL_SCREEN: 1, MAXIMIZE: 2, FLOATING: 4, SPLIT_SCREEN: 5 };
+const view = { ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER: 3, EXIT_IMMERSIVE: 1 };
+const deviceInfo = { deviceType: 'tablet', DeviceTypes: { TYPE_2IN1: '2in1' } };
+const display = { getDisplayByIdSync: () => ({ width: 2800, height: 1840 }) };
+const window = { WindowStatusType: status, MaximizePresentation: view, AvoidAreaType: { TYPE_NAVIGATION_INDICATOR: 4 } };
+const { DesktopWindow } = load('DesktopWindow.ets', {
+  './DesktopGeometry': geometry,
+  '@kit.ArkUI': { display, window },
+  '@kit.BasicServicesKit': { deviceInfo },
+  '@kit.PerformanceAnalysisKit': { hilog: { warn() {} } }
+});
+
+function attach(mode, initial = {}) {
+  const log = [];
+  const main = {
+    log, mode,
+    getWindowProperties: () => ({ isLayoutFullScreen: false, isFullScreen: false, ...initial }),
+    getWindowStatus: () => main.mode,
+    getWindowAvoidArea: () => ({ bottomRect: { height: 8 } }),
+    async setWindowLayoutFullScreen(enabled) { log.push('layout ' + enabled); },
+    async setSpecificSystemBarEnabled(name, enabled) { log.push(name + ' ' + enabled); },
+    async maximize(value) {
+      log.push('maximize ' + value);
+      main.mode = value === 3 ? status.FULL_SCREEN : status.MAXIMIZE;
+    },
+    async recover() { log.push('recover'); main.mode = status.FLOATING; }
+  };
+  DesktopWindow.attach({ getMainWindowSync: () => main });
+  return main;
+}
+
+async function checkWindow() {
+  const { show, detach } = DesktopWindow;
+  const main = attach(status.FULL_SCREEN);
+  assert.equal(DesktopWindow.size().height, 840);
+  await Promise.all([show(true), show(true), show(false), show(false)]);
+  assert.deepEqual(main.log, ['layout true', 'status false', 'navigationIndicator false',
+    'navigationIndicator true', 'status true', 'layout false']);
+  detach();
+  const hidden = attach(status.FULL_SCREEN, { isLayoutFullScreen: true, isFullScreen: true });
+  hidden.getWindowAvoidArea = () => ({ bottomRect: { height: 0 }, leftRect: { width: 0 }, rightRect: { width: 0 } });
+  await show(true);
+  await show(false);
+  assert.deepEqual(hidden.log, []);
+  detach();
+  const split = attach(status.SPLIT_SCREEN);
+  await show(true);
+  await show(false);
+  assert.deepEqual(split.log, []);
+  detach();
+  deviceInfo.deviceType = '2in1';
+  for (const mode of [status.FLOATING, status.MAXIMIZE]) {
+    const pc = attach(mode);
+    await show(true);
+    await show(false);
+    assert.deepEqual(pc.log, ['maximize 3', mode === status.FLOATING ? 'recover' : 'maximize 1']);
+    detach();
+  }
+  const pc = attach(status.FLOATING);
+  await show(true);
+  pc.mode = status.FLOATING;
+  await show(false);
+  assert.deepEqual(pc.log, ['maximize 3']);
+  detach();
+  deviceInfo.deviceType = 'tablet';
+  const stale = attach(status.FULL_SCREEN);
+  const first = show(true);
+  detach();
+  const next = attach(status.FULL_SCREEN);
+  next.setWindowLayoutFullScreen = async () => { throw Error('unsupported'); };
+  await first;
+  assert.deepEqual(stale.log, []);
+  await show(true);
+  await show(false);
+  assert.deepEqual(next.log, ['status false', 'navigationIndicator false', 'navigationIndicator true', 'status true']);
+  console.log('desktop: aspect, drag, tablet bars, split, system maximize, recovery and stage replacement OK');
+}
+checkWindow().catch(e => { console.error(e); process.exitCode = 1; });

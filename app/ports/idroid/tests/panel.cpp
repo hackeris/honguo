@@ -131,6 +131,24 @@ int main()
         assert(!d.feed(reinterpret_cast<const uint8_t *>(packet), sizeof packet));
     }
     Packet p;
+    KeyStroke stroke;
+    HeldKeys held;
+    assert(stroke.build(0x16, 8, held) && stroke.count == 4); // Command-S
+    assert(stroke.events[0][2] == 0xe3 && stroke.events[0][3] == 1);
+    assert(stroke.events[1][2] == 0x16 && stroke.events[1][3] == 1);
+    assert(stroke.events[2][2] == 0x16 && stroke.events[2][3] == 0);
+    assert(stroke.events[3][2] == 0xe3 && stroke.events[3][3] == 0);
+    assert(stroke.build(0x10, 15, held) && stroke.count == 10);
+    for (unsigned i = 0; i < 5; ++i) {
+        assert(stroke.events[i][2] == stroke.events[9 - i][2]);
+        assert(stroke.events[i][3] && !stroke.events[9 - i][3]);
+    }
+    held[0xe7] = true; // A physical right Command must not be released.
+    assert(stroke.build(0x16, 8, held) && stroke.count == 2);
+    held[0x16] = true;
+    assert(!stroke.build(0x16, 8, held));
+    assert(!stroke.build(0xe0, 0, held) && !stroke.build(0, 0, held));
+    assert(!stroke.build(4, 16, held));
     assert(input(p, Pointer, 3, 0, .5f, 1) && p[0] == tag("IDPT") && p[1] == 3 && p[2] == 1);
     assert(p[3] == 0x3f000000 && p[4] == 0x3f800000);
     assert(input(p, Keyboard, 4, 1, 0, 0) && p[1] == 7 && p[2] == 4 && p[3] == 1);

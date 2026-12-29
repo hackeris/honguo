@@ -15,10 +15,13 @@ std::atomic<uint64_t> surfaceId{0};
 std::atomic<unsigned> revision{0};
 std::atomic<int> lastError{0};
 std::atomic<uint32_t> presented{0};
+std::atomic<uint32_t> panelSize{0};
+uint32_t connection = 0;
 std::atomic<uint32_t> firstVariedFrame{0};
 std::atomic<bool> running{false};
 std::mutex channel;
 int socketFd = -1;
+HeldKeys held;
 
 void receive(int fd)
 {
@@ -46,6 +49,7 @@ void receive(int fd)
                     if (decoder.hasColorVariation()) firstVariedFrame.store(decoder.frames);
                 }
 #endif
+                panelSize.store((decoder.frame.width << 16) | decoder.frame.height);
                 presented.store(decoder.frames);
                 decoder.dirty = false;
             }
@@ -70,6 +74,9 @@ void listenPanel(std::string path)
             {
                 std::lock_guard guard(channel);
                 socketFd = fd;
+                held.reset();
+                ++connection;
+                panelSize.store(0);
                 presented.store(0);
                 firstVariedFrame.store(0);
                 lastError.store(0);
@@ -103,6 +110,7 @@ napi_value result(napi_env env, int code)
 void start(const std::string &path)
 {
     stop();
+    panelSize.store(0);
     lastError.store(0);
     presented.store(0);
     firstVariedFrame.store(0);
@@ -125,6 +133,10 @@ void status(napi_env env, napi_value target)
     napi_create_uint32(env, firstVariedFrame.load(), &varied);
     napi_set_named_property(env, target, "connected", connected);
     napi_set_named_property(env, target, "frames", frames);
+    const auto dimensions = panelSize.load();
+    napi_set_named_property(env, target, "panelWidth", result(env, dimensions >> 16));
+    napi_set_named_property(env, target, "panelHeight", result(env, dimensions & 65535));
+    napi_set_named_property(env, target, "panelConnection", result(env, static_cast<int32_t>(connection)));
     napi_set_named_property(env, target, "firstVariedFrame", varied);
     napi_set_named_property(env, target, "displayError", result(env, lastError.load()));
 }
@@ -162,15 +174,20 @@ napi_value event(napi_env env, napi_callback_info info)
         napi_get_value_uint32(env, values[2], &b) != napi_ok ||
         napi_get_value_double(env, values[3], &x) != napi_ok ||
         napi_get_value_double(env, values[4], &y) != napi_ok ||
-        !input(packet, kind, a, b, x, y)) return result(env, -EINVAL);
+        (kind != Stroke && !input(packet, kind, a, b, x, y))) return result(env, -EINVAL);
     std::lock_guard guard(channel);
     if (socketFd < 0) return result(env, -ENOTCONN);
-    if (send(socketFd, packet.data(), sizeof packet, MSG_NOSIGNAL) != sizeof packet) {
+    KeyStroke stroke;
+    if (kind == Stroke && !stroke.build(a, b, held)) return result(env, -EINVAL);
+    const Packet *events = kind == Stroke ? stroke.events.data() : &packet;
+    const size_t bytes = (kind == Stroke ? stroke.count : 1) * sizeof(Packet);
+    if (send(socketFd, events, bytes, MSG_NOSIGNAL) != static_cast<ssize_t>(bytes)) {
         // Reconnect on back pressure. The server releases the old contacts,
         // buttons and modifiers instead of losing only a key-up.
         shutdown(socketFd, SHUT_RDWR);
         return result(env, -EPIPE);
     }
+    if (kind == Keyboard) held[a] = b != 0;
     return result(env, 0);
 }
 

@@ -35,6 +35,7 @@ python3 app/ports/idroid/upstream.py resolve
 bash app/ports/idroid/build-cli.sh
 python3 -m unittest discover -s app/ports/idroid/tests
 bash app/ports/idroid/tests/check-abi.sh
+node app/ports/idroid/tests/check-desktop.cjs
 ```
 
 `prepare` 在新目录应用完整补丁，成功后原子更新 `active`。目录名取决于版本和
