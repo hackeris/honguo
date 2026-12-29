@@ -153,7 +153,7 @@ func checkMac(stage string, model macBaseline) error {
 	return nil
 }
 
-func prepareMac(image *os.File, dir string, fd C.int) error {
+func prepareMac(image *os.File, dir string, fd C.int, width, height uint32) error {
 	var model macBaseline
 	if err := json.Unmarshal([]byte(honguoBaseline), &model); err != nil || model.Machine != macDevice {
 		return syscall.EINVAL
@@ -167,6 +167,9 @@ func prepareMac(image *os.File, dir string, fd C.int) error {
 		return err
 	}
 	dest := filepath.Join(dir, "macos")
+	if image == nil {
+		return refreshDesktop(dest, model, width, height, fd)
+	}
 	if _, err = os.Lstat(dest); !os.IsNotExist(err) {
 		if err == nil {
 			return syscall.EEXIST
@@ -203,6 +206,40 @@ func prepareMac(image *os.File, dir string, fd C.int) error {
 		return err
 	}
 	return os.Rename(stage, dest)
+}
+
+func refreshDesktop(dest string, model macBaseline, width, height uint32, fd C.int) error {
+	if width < 800 || width > 4096 || height < 600 || height > 4096 || width*height > 8294400 {
+		return syscall.EINVAL
+	}
+	if err := checkMac(dest, model); err != nil {
+		return err
+	}
+	root := filepath.Join(dest, "root")
+	sendProgress(fd, "services", 0, 0)
+	// Early Honguo installs used host stat on guest framework links, so
+	// their version stamp could be current even with missing launch jobs.
+	window := filepath.Join(root, "System/Library/LaunchDaemons/com.apple.WindowServer.plist")
+	if _, err := os.Stat(window); os.IsNotExist(err) {
+		if err = applyMacLaunchdPruning(root); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if err = refreshMacLaunchd(root); err != nil {
+		return err
+	}
+	if info, err := os.Stat(window); err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+		return syscall.ENOEXEC
+	}
+	if err := ensureMacGuestJobs(root); err != nil {
+		return err
+	}
+	panel := []byte(fmt.Sprintf("%dx%d@120\n", width, height))
+	if err := writeFileAtomic(filepath.Join(dest, "mac-panel"), panel); err != nil {
+		return err
+	}
+	return ensureMacDisplayOverride(root)
 }
 
 // Expose only a category and a numeric OS error. In particular, a URL,
@@ -262,7 +299,7 @@ func installDiagnostic(err error) string {
 }
 
 //export HonguoInstall
-func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int) C.int {
+func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int, width, height C.uint32_t) C.int {
 	if workers > 4 {
 		workers = 4
 	}
@@ -270,16 +307,19 @@ func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C
 	installLinks()
 	debug.SetMemoryLimit(768 << 20)
 	syscall.Umask(0022)
-	image := os.NewFile(uintptr(imageFD), "IPSW")
-	if image == nil {
-		return C.int(syscall.EBADF)
+	var image *os.File
+	if imageFD >= 0 {
+		image = os.NewFile(uintptr(imageFD), "IPSW")
+		if image == nil {
+			return C.int(syscall.EBADF)
+		}
+		defer image.Close()
 	}
-	defer image.Close()
 	dir := C.GoString(files)
 	if !filepath.IsAbs(dir) {
 		return C.int(syscall.EINVAL)
 	}
-	if err := prepareMac(image, dir, control); err != nil {
+	if err := prepareMac(image, dir, control, uint32(width), uint32(height)); err != nil {
 		if diagnostic != nil && capacity > 0 {
 			target := unsafe.Slice((*byte)(unsafe.Pointer(diagnostic)), int(capacity))
 			n := copy(target[:len(target)-1], installDiagnostic(err))

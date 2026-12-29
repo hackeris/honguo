@@ -5,12 +5,14 @@
 #include <cerrno>
 #include <cstdio>
 #include <cstring>
+#include <poll.h>
 #include <sys/resource.h>
 #include <sys/socket.h>
 #include <sys/time.h>
 #include <unistd.h>
 
-extern "C" int HonguoInstall(int image, int control, char *filesDir, char *diagnostic, int capacity);
+extern "C" int HonguoInstall(int image, int control, char *filesDir, char *diagnostic, int capacity,
+                             uint32_t width, uint32_t height);
 
 // One invocation per process. Go serializes progress and joins its scanner
 // before returning, so the terminal message retains the last useful counts.
@@ -37,7 +39,7 @@ extern "C" void HonguoProgress(int fd, const char *phase, uint64_t bytes, uint64
     send(fd, &report, sizeof report, MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
-extern "C" __attribute__((visibility("default"))) void RunHonguoInstaller(NativeChildProcess_Args args)
+static void run(NativeChildProcess_Args args, bool refresh)
 {
     int control = -1;
     int image = -1;
@@ -47,19 +49,37 @@ extern "C" __attribute__((visibility("default"))) void RunHonguoInstaller(Native
         if (!strcmp(item->fdName, honguo::kImage)) image = item->fd;
     }
     if (control < 0 || !args.entryParams || args.entryParams[0] != '/') return;
+    honguo::Request request{};
+    if (refresh) {
+        pollfd input{control, POLLIN, 0};
+        if (image >= 0 || poll(&input, 1, 10000) <= 0 ||
+            recv(control, &request, sizeof request, MSG_TRUNC | MSG_DONTWAIT) != sizeof request ||
+            request.mode != honguo::Mode::Desktop) return;
+    }
     HonguoProgress(control, "open", 0, 0);
     char diagnostic[sizeof lastProgress.diagnostic]{};
-    int error = image < 0 ? EBADF : HonguoInstall(image, control, args.entryParams, diagnostic, sizeof diagnostic);
+    int error = image < 0 && !refresh ? EBADF : HonguoInstall(image, control, args.entryParams, diagnostic,
+                                                              sizeof diagnostic, request.width, request.height);
     honguo::Report report = lastProgress;
     updateMemory(report);
     report.error = error;
     if (error) memcpy(report.diagnostic, diagnostic, sizeof diagnostic);
     report.stage = report.error ? honguo::Stage::Failed : honguo::Stage::Exited;
     report.exitCode = report.error ? 1 : 0;
-    if (!error) snprintf(report.phase, sizeof report.phase, "%s", "installed");
+    if (!error) snprintf(report.phase, sizeof report.phase, "%s", refresh ? "ready" : "installed");
     // The terminal packet must survive a full progress queue.
     timeval timeout{10, 0};
     setsockopt(control, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof timeout);
     send(control, &report, sizeof report, MSG_NOSIGNAL);
     close(control);
+}
+
+extern "C" __attribute__((visibility("default"))) void RunHonguoInstaller(NativeChildProcess_Args args)
+{
+    run(args, false);
+}
+
+extern "C" __attribute__((visibility("default"))) void RunHonguoRefresh(NativeChildProcess_Args args)
+{
+    run(args, true);
 }

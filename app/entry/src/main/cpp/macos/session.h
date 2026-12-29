@@ -8,6 +8,7 @@ inline constexpr char kControl[] = "honguoSession";
 inline constexpr char kChild[] = "libhonguo_ikernel.so:RunHonguoSession";
 inline constexpr char kImage[] = "macImage";
 inline constexpr char kInstaller[] = "libhonguo_installer.so:RunHonguoInstaller";
+inline constexpr char kRefresh[] = "libhonguo_installer.so:RunHonguoRefresh";
 enum class Mode : int32_t { Fixture = 1, Echo, Desktop, Install, Shell, Graphics };
 inline bool isGuestMode(Mode mode)
 {

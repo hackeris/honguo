@@ -101,7 +101,7 @@ func TestHonguoInstallerPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := prepareMac(f, dir, -1); !errors.Is(err, syscall.EINVAL) {
+	if err := prepareMac(f, dir, -1, 0, 0); !errors.Is(err, syscall.EINVAL) {
 		t.Fatalf("wrong size returned %v", err)
 	}
 	stage := filepath.Join(dir, ".macos-installing")
@@ -124,7 +124,7 @@ func TestHonguoInstallerPreflight(t *testing.T) {
 	if err := os.Mkdir(dest, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareMac(f, dir, -1); !errors.Is(err, syscall.EEXIST) {
+	if err := prepareMac(f, dir, -1, 0, 0); !errors.Is(err, syscall.EEXIST) {
 		t.Fatalf("existing system returned %v", err)
 	}
 }

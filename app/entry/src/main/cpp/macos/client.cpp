@@ -23,10 +23,14 @@ int32_t generation = 0;
 Report latest{Stage::Exited};
 Mode activeMode = Mode::Fixture;
 Clock::time_point deadline;
+std::string pendingDir;
+Request pendingDesktop{};
+int launch(std::string dir, Request request, int image = -1, bool prepared = false);
 
 void disconnect(int error)
 {
-    if (activeMode == Mode::Desktop) panel::stop();
+    if (activeMode == Mode::Desktop && pendingDir.empty()) panel::stop();
+    pendingDir.clear();
     if (control >= 0) close(control);
     control = -1;
     child = -1;
@@ -54,12 +58,21 @@ void update()
             return;
         }
         if (latest.stage == Stage::Stopping && next.stage == Stage::Running) continue;
+        if (next.stage == Stage::Exited && !next.error && !pendingDir.empty()) {
+            // fwprep has flushed the launch jobs. Start the kernel in a
+            // separate NCP: no Go threads or installer fds survive the fork.
+            std::string dir = pendingDir;
+            disconnect(0);
+            latest = {};
+            if (int error = launch(dir, pendingDesktop, -1, true)) disconnect(error);
+            return;
+        }
         latest = next;
         if (next.stage == Stage::Exited || next.stage == Stage::Failed) disconnect(0);
     }
 }
 
-int launch(std::string dir, Request request, int image = -1)
+int launch(std::string dir, Request request, int image, bool prepared)
 {
 #ifdef HONGUO_IKERNEL
     int sockets[2];
@@ -76,18 +89,25 @@ int launch(std::string dir, Request request, int image = -1)
     if (request.mode == Mode::Graphics) return startGraphics(sockets[1]);
 #endif
     const bool installing = request.mode == Mode::Install;
-    int error = OH_Ability_StartNativeChildProcess(installing ? kInstaller : kChild, args, options, &child);
+    const bool preparing = request.mode == Mode::Desktop && !prepared;
+    if (preparing) {
+        pendingDir = dir;
+        pendingDesktop = request;
+    }
+    const char *entry = installing ? kInstaller : (preparing ? kRefresh : kChild);
+    int error = OH_Ability_StartNativeChildProcess(entry, args, options, &child);
     close(sockets[1]);
     if (error) return error;
     if (child <= 0 || child == getpid()) return EPROTO;
     if (!installing && send(control, &request, sizeof request, MSG_NOSIGNAL) != sizeof request)
         return errno ? errno : EIO;
-    if (request.mode == Mode::Desktop) panel::start(dir + "/macos/panel.sock");
+    if (request.mode == Mode::Desktop && prepared) panel::start(dir + "/macos/panel.sock");
     return 0;
 #else
     (void)dir;
     (void)request;
     (void)image;
+    (void)prepared;
     return ENOSYS;
 #endif
 }
@@ -168,7 +188,7 @@ napi_value stop(napi_env env, napi_callback_info)
     std::lock_guard guard(lock);
     update();
     if (control >= 0 && latest.stage != Stage::Stopping) {
-        if (activeMode == Mode::Install) {
+        if (activeMode == Mode::Install || !pendingDir.empty()) {
             int rc = OH_Ability_KillChildProcess(child);
             if (rc) return number(env, -rc);
             disconnect(ECANCELED);

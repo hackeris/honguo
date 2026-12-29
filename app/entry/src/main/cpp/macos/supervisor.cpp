@@ -102,7 +102,7 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
 #endif
         args.insert(args.end(), {"--panel-socket", system + "/panel.sock", "--audio-socket",
             system + "/audio.sock", "--panel", std::to_string(request.width) + "x" +
-            std::to_string(request.height) + "@113", "--touch-rotate", "0", "/sbin/launchd"});
+            std::to_string(request.height) + "@120", "--touch-rotate", "0", "/sbin/launchd"});
     } else if (request.mode == Mode::Shell) {
         // Exercise exec, spawned processes, libpthread and system metadata.
         // No user-provided string is ever interpreted by the shell.
