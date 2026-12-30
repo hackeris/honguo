@@ -80,6 +80,8 @@ int runHost(const honguo::GraphicsRequest &request)
         setenv("XDG_CACHE_HOME", (home + "/.cache").c_str(), 1) ||
         setenv("TMPDIR", (home + "/tmp").c_str(), 1)) return errno;
 #ifdef HONGUO_TEST_ROOT
+    // The runtime samples these allocations already. Capture live and idle bytes in the debug log.
+    (void)setenv("REIMS_VGPU_LOG", "info,reims_vgpu::rt_gauges=debug", 0);
     int fds[2];
     if (!pipe2(fds, O_CLOEXEC)) {
         if (dup2(fds[1], STDERR_FILENO) >= 0) {

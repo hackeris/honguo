@@ -37,8 +37,16 @@
 用 [`measure_macos.py`](../README.md#测量整个应用的内存) 按应用 UID 采样。比较同一
 分辨率、相同的恢复窗口和固定起点。同时比较常驻 PSS、含 SwapPss 的总 PSS 和
 应用页表，避免把换页当作整体占用下降。
-GPU 统计可能与应用 PSS 重叠。用 [`measure_macos_services.py`](../README.md#定位桌面启动等待)
-比较同一时间窗内的服务启动次数和未预告的宿主信号 9。
+GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分配，数据变化时在
+`honguo-gpu.log` 记录 `rt gauges:`。对照 `private_allocation_bytes` 和 `private_idle_bytes`，再看
+`texture_block_held_bytes` 与 `texture_block_bytes`，区分内存池、闲置块和纹理实际占用。
+纹理块属于专用内存池，这些计数与同一时刻的设备 PSS 对照使用。用
+[`measure_macos_services.py`](../README.md#定位桌面启动等待) 比较同一时间窗内的服务启动次数
+和未预告的宿主信号 9。
+
+当驱动无法导出可映射的 dma-buf 时，reims-vgpu 会停用来宾的共享池。部分 Metal 无拷贝缓冲
+也会在宿主无法导入对应页面时使用副本，由运行时在提交和完成时同步。
+`rt-imports-copied` 记录这种回退的次数，`rt-copied-live-most-kib` 记录同时存活的副本峰值。
 
 自动分辨率在该 Pad 上为 2560 × 1682，原生为 2800 × 1840。分辨率影响图形内存，
 调试参数可按会话调整。应用总内存没有经过实测确认的固定终止值，也应同时记录
