@@ -1,0 +1,62 @@
+diff --git a/kernel/shm.cpp b/kernel/shm.cpp
+index 2d401d41327a02b717322a86059d9ef5710f7c9d..b67ef9c5c0762060290b00f70dbedf63d94a3bcb 100644
+--- a/kernel/shm.cpp
++++ b/kernel/shm.cpp
+@@ -498,28 +498,38 @@ void publish_head(Block*& head, Block* b) {
+ }
+
+ Block* pop_small(SizeClass& cls, uint64_t size, bool& punched) {
+-  Block* b = cls.head;
+-  if (!b) return nullptr;
+-  if (arena_block(reinterpret_cast<uintptr_t>(b), size)) {
+-    const auto word = b->link.load();
+-    if (BlockLink::is_free(word) && b->size == size) {
+-      auto* next = reinterpret_cast<Block*>(BlockLink::next(word));
+-      if (next == b) {
+-        logf("ikernel: detached a repeated shared-arena free link in class %llu",
+-             static_cast<unsigned long long>(size));
+-        next = nullptr;
++  while (Block* b = __atomic_load_n(&cls.head, __ATOMIC_ACQUIRE)) {
++    if (arena_block(reinterpret_cast<uintptr_t>(b), size)) {
++      const auto word = b->link.load();
++      const auto block_size = b->size;
++      if (BlockLink::is_free(word) && block_size == size) {
++        auto* next = reinterpret_cast<Block*>(BlockLink::next(word));
++        if (next == b) {
++          logf("ikernel: detached a repeated shared-arena free link in class %llu",
++               static_cast<unsigned long long>(size));
++          next = nullptr;
++        }
++        publish_head(cls.head, next);
++        b->link.detach_free();
++        punched = BlockLink::punched(word);
++        return b;
+       }
+-      publish_head(cls.head, next);
+-      b->link.detach_free();
+-      punched = BlockLink::punched(word);
+-      return b;
++
++      // A recovered lock may have no release from the former owner. If this
++      // load sees its final block state, re-read the head, which that owner
++      // had to update before setting the block private.
++      if (__atomic_load_n(&cls.head, __ATOMIC_ACQUIRE) != b) continue;
++      const char* state = word == 0 ? "private" : (word & 1) ? "queued" : "free-link";
++      logf("ikernel: detached an inconsistent shared-arena list in class %llu state=%s size=%llu",
++           static_cast<unsigned long long>(size), state, static_cast<unsigned long long>(block_size));
++    } else {
++      logf("ikernel: detached an out-of-range shared-arena head in class %llu",
++           static_cast<unsigned long long>(size));
+     }
++    // The suffix may still hold allocations. Leave it for session teardown.
++    publish_head(cls.head, nullptr);
++    return nullptr;
+   }
+-  // After an interrupted update we can lose the unreachable suffix. It may
+-  // still contain allocations, so neither follow it nor reuse its storage.
+-  logf("ikernel: detached an inconsistent shared-arena list in class %llu",
+-       static_cast<unsigned long long>(size));
+-  publish_head(cls.head, nullptr);
+   return nullptr;
+ }
+
