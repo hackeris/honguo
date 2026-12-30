@@ -4,6 +4,7 @@
 #include "cache_gate.h"
 #include "code_pages.h"
 #include "cache_history.h"
+#include "cache_pack.h"
 #include "cache_read.h"
 #include <algorithm>
 #include <atomic>
@@ -21,12 +22,16 @@
 // is published RX before it is moved atomically into the guest range.
 namespace honguo::cache_text {
 
-enum State : uint8_t { Absent, Cold, Live };
+enum State : uint8_t { Absent, Cold, Live, Packed };
 inline State pages[extent / page]{};
 inline cache::Gate gate;
 // Protected by the cache gate. A fork inherits the count and the exact
 // same set of translated pages. A new image can often keep that view.
 inline unsigned publishedSinceRefresh{};
+
+// The guest side of a packed page is still the unmodified, read-only
+// source. Refreshing it must not invalidate the translated copy.
+inline bool fileBacked(size_t i) { return pages[i] == Cold || pages[i] == Packed; }
 
 // Hold only validated TPIDRRO_EL0 sites from the cache index. Keep the
 // fault path independent of the vector and its allocator. The loader
@@ -89,6 +94,8 @@ inline bool eligible(uint64_t addr, uint64_t len)
 // Called by the loader before guest threads are runnable.
 inline void reset()
 {
+    pack.reset();
+    packSources.reset();
     cache_read::linkEdit.length = 0;
     threadReads = nullptr;
     readCount = 0;
@@ -123,29 +130,34 @@ inline void release_reads(uint64_t addr, uint64_t len)
     const auto first = (addr - base) / page;
     const auto end = first + len / page;
     for (auto i = first; i < end;) {
-        if (pages[i] != Cold) { ++i; continue; }
+        if (!fileBacked(i)) { ++i; continue; }
         auto lo = i++;
-        while (i < end && pages[i] == Cold) ++i;
+        while (i < end && fileBacked(i)) ++i;
         madvise(reinterpret_cast<void *>(base + lo * page), (i - lo) * page, MADV_DONTNEED);
     }
 }
 
 // Caller holds the cache gate and checked the state of the source mapping.
-inline bool materialize(size_t index, size_t count = 1)
+inline bool materialize(size_t index, size_t count = 1, bool compact = false)
 {
     if (!count || count > 64 || index > extent / page - count) return false;
     const size_t bytes = count * page;
     void *at = reinterpret_cast<void *>(base + index * page);
+    auto publish = [&](void *copy) {
+        if (!compact || !packSources.read(copy, base + index * page, bytes))
+            memcpy(copy, at, bytes);
+        for (size_t offset = 0; offset < bytes; offset += page)
+            if (!translateThreadReads(base + index * page + offset, static_cast<char *>(copy) + offset))
+                return false;
+        return !publish_code(copy, bytes, PROT_READ | PROT_EXEC);
+    };
+    if (compact && pack.append(index, static_cast<unsigned>(count), publish)) {
+        memset(pages + index, Packed, count);
+        return true;
+    }
     void *copy = mmap(nullptr, bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
     if (copy == MAP_FAILED) return false;
-    memcpy(copy, at, bytes);
-    for (size_t offset = 0; offset < bytes; offset += page) {
-        if (!translateThreadReads(base + index * page + offset, static_cast<char *>(copy) + offset)) {
-            munmap(copy, bytes);
-            return false;
-        }
-    }
-    if (publish_code(copy, bytes, PROT_READ | PROT_EXEC) ||
+    if (!publish(copy) ||
         mremap(copy, bytes, bytes, MREMAP_MAYMOVE | MREMAP_FIXED, at) == MAP_FAILED) {
         munmap(copy, bytes);
         return false;
@@ -176,7 +188,7 @@ inline void warm()
 #endif
     if (!history || leader != getpid()) return;
     history->forks.fetch_add(1, order);
-    constexpr unsigned maxPages = (64 << 20) / page;
+    constexpr unsigned maxPages = Pack::capacity;
     const unsigned prior = history->warmed.load(order);
     if (prior >= maxPages) return;
     unsigned budget = maxPages - prior;
@@ -193,13 +205,17 @@ inline void warm()
                 pending &= pending - 1;
                 ++count;
             }
+            // Reuse an existing guest leaf table if launchd already
+            // executed in this window, otherwise defer the guest mapping.
+            constexpr size_t span = Pack::span;
+            const bool compact = !memchr(pages + (index / span) * span, Live, span);
 #ifdef HONGUO_DEBUG_FAULTS
-            constexpr size_t span = (2 << 20) / page;
-            const bool fresh = !memchr(pages + (index / span) * span, Live, span);
+            const bool fresh = compact && !pack.containsWindow(index);
 #endif
-            if (!materialize(index, count)) return false;
+            if (!materialize(index, count, compact)) return false;
 #ifdef HONGUO_DEBUG_FAULTS
             if (fresh) history->warmWindows.fetch_add(1, order);
+            if (pages[index] == Packed) history->packed.fetch_add(count, order);
 #endif
             history->warmed.fetch_add(count, order);
             budget -= count;
@@ -227,8 +243,19 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address)
 #ifdef HONGUO_DEBUG_FAULTS
     if (fetchStats) fetchStats->stage.store(2, std::memory_order_relaxed);
 #endif
-    if (!materialize(index)) return false;
-    if (history) history->touch(index);
+    if (pages[index] == Packed) {
+        size_t first = index;
+        const auto count = pack.activate(index, first, [](size_t i) { return pages[i] == Packed; });
+        if (!count) return false;
+        memset(pages + first, Live, count);
+#ifdef HONGUO_DEBUG_FAULTS
+        if (history) history->activated.fetch_add(count, std::memory_order_relaxed);
+#endif
+        publishedSinceRefresh += count;
+    } else {
+        if (!materialize(index)) return false;
+        if (history) history->touch(index);
+    }
 #ifdef HONGUO_DEBUG_FAULTS
     if (fetchStats) {
         fetchStats->stage.store(3, std::memory_order_relaxed);

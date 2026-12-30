@@ -276,8 +276,9 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
             const int size = h->observe
                 ? snprintf(line, sizeof line, "host-text forks=%u copies=%u repeats=%u warmed=%u\n",
                     h->forks.load(), h->copies.load(), h->repeats.load(), h->warmed.load())
-                : snprintf(line, sizeof line, "host-text forks=%u warmed=%u windows=%u\n",
-                    h->forks.load(), h->warmed.load(), h->warmWindows.load());
+                : snprintf(line, sizeof line, "host-text forks=%u warmed=%u windows=%u packed=%u activated=%u\n",
+                    h->forks.load(), h->warmed.load(), h->warmWindows.load(), h->packed.load(),
+                    h->activated.load());
             if (size > 0 && size_t(size) < sizeof line) log->diagnostics.record(line, size);
         }
     }

@@ -227,6 +227,73 @@ static void checkLater()
     assert(!munmap(reinterpret_cast<void *>(base), size));
 }
 
+static void checkPackSources()
+{
+    PackSources sources;
+    const int fd = memfd_create("pack-source", MFD_CLOEXEC);
+    assert(fd >= 0 && !ftruncate(fd, page * 3));
+    const uint32_t value = 0x1234;
+    assert(pwrite(fd, &value, sizeof value, page + 4) == sizeof value);
+    struct stat st{};
+    assert(!fstat(fd, &st));
+    uint32_t actual = 0;
+    sources.remember(-1, base, page, st.st_dev, st.st_ino, page);
+    assert(!sources.read(&actual, base + 4, sizeof actual));
+    sources.remember(fd, base, page, st.st_dev, st.st_ino, page);
+    sources.remember(fd, base, page, st.st_dev, st.st_ino, 0);
+    assert(!sources.read(&actual, base - 4, sizeof actual));
+    assert(!sources.read(&actual, base + page - 1, sizeof actual));
+    assert(sources.read(&actual, base + 4, sizeof actual) && actual == value);
+    assert(lseek(fd, 0, SEEK_CUR) == 0);
+    assert(!ftruncate(fd, page));
+    assert(!sources.read(&actual, base, sizeof actual));
+    close(fd);
+    sources.reset();
+    assert(!sources.read(&actual, base, sizeof actual));
+}
+
+static void checkPacked()
+{
+    constexpr size_t count = 7;
+    constexpr size_t start = Pack::span * 2;
+    constexpr uintptr_t at = base + start * page;
+    auto *guest = static_cast<uint8_t *>(mmap(reinterpret_cast<void *>(at), count * page, PROT_READ,
+        MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0));
+    assert(guest != MAP_FAILED);
+    Pack sample;
+    uint8_t *original = nullptr;
+    auto fill = [&](uint8_t *data) {
+        original = data;
+        for (unsigned i = 0; i < count; ++i) memset(data + i * page, i + 1, page);
+        return !mprotect(data, count * page, PROT_READ);
+    };
+    assert(!sample.append(start, 0, fill));
+    assert(!sample.append(start - 1, 2, fill));
+    assert(!sample.append(start, count, [](uint8_t *) { return false; }));
+    assert(sample.append(start, count, fill));
+    size_t first = 0;
+    auto eligible = [&](size_t i) { return i != start + 2 && i != start + 5; };
+    assert(!sample.activate(start + 2, first, eligible));
+    assert(sample.activate(start + 4, first, eligible) == 2 && first == start + 3);
+    assert(guest[4 * page] == 5 && guest[3 * page] == 4);
+    assert(!guest[0] && !guest[2 * page] && !guest[5 * page]);
+    // A host allocation reuses the moved pages. It belongs to neither
+    // the original cache nor the guest. Reset must leave it untouched.
+    auto *reused = original + 3 * page;
+    assert(mmap(reused, 2 * page, PROT_READ | PROT_WRITE,
+                MAP_PRIVATE | MAP_ANONYMOUS | MAP_FIXED_NOREPLACE, -1, 0) == reused);
+    reused[0] = 96;
+    assert(!sample.activate(start + 3, first, eligible));
+    assert(sample.activate(start, first, eligible) == 2 && first == start);
+    assert(sample.activate(start + 6, first, eligible) == 1 && first == start + 6);
+    assert(guest[0] == 1 && guest[6 * page] == 7);
+    sample.reset();
+    sample.reset();
+    assert(!sample.containsWindow(start) && reused[0] == 96);
+    assert(!munmap(reused, 2 * page));
+    assert(!munmap(guest, count * page));
+}
+
 static void checkRuns()
 {
     constexpr auto begin = base + 60 * page;
@@ -252,6 +319,13 @@ static void checkRuns()
         warm();
     }
     assert(history->warmed.load() == before + 5);
+    for (size_t i = 0; i < 6; ++i) {
+        assert(pages[60 + i] == (i == 2 ? Absent : Packed));
+        assert(p[i * page / 4] == 0xd53bd065);
+    }
+    // One fetch per run. The bitmap boundary at page 64 splits the last pair.
+    for (size_t i : {0, 3, 4})
+        assert(fault(SEGV_ACCERR, begin + i * page, begin + i * page));
     for (size_t i = 0; i < 6; ++i) {
         assert(pages[60 + i] == (i == 2 ? Absent : Live));
         assert(p[i * page / 4] == (i == 2 ? 0xd53bd065 : 0xaa1203e5));
@@ -325,6 +399,8 @@ int main()
                 assert(pages[1] == Cold);
                 assert(fault(SEGV_ACCERR, base + page, base + page));
             } else {
+                assert(pages[1] == Packed);
+                assert(fault(SEGV_ACCERR, base + page, base + page));
                 assert(pages[1] == Live);
             }
             assert(second() == 77 && memory[page / 4 + 2] == 0xaa1203e3);
@@ -334,8 +410,9 @@ int main()
         assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && !WEXITSTATUS(status));
         Guard guard;
         warm();
-        assert(pages[1] == (i + 1 >= shareAfter ? Live : Cold));
+        assert(pages[1] == (i + 1 >= shareAfter ? Packed : Cold));
     }
+    assert(pages[1] == Packed);
     assert(history->copies == shareAfter && history->repeats == shareAfter - 1 && history->warmed == 1);
     forget(base + page, UINT64_MAX);
     for (unsigned i = 0; i < shareAfter; ++i) history->touch(0);
@@ -351,6 +428,8 @@ int main()
     history->observe = false;
     const auto previous = history->copies.load();
     const auto repeats = history->repeats.load();
+    checkPackSources();
+    checkPacked();
     checkRuns(); // Hot ranges still become executable without diagnostics.
     assert(history->copies == previous && history->repeats == repeats);
     puts("cache text: concurrent publication, sibling reuse and revocation OK");

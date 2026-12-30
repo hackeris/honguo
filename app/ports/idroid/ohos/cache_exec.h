@@ -39,11 +39,13 @@ inline int refreshCold(const char *path, dev_t device, ino_t inode, uint64_t off
     const auto first = (start - base) / page;
     const auto end = first + length / page;
     if (length < minimum) return 0;
+    if (pinned >= 0 && leader == getpid())
+        packSources.remember(pinned, start, length, device, inode, offset);
     int fd = -1;
     for (auto i = first; i < end;) {
-        if (pages[i] != Cold) { ++i; continue; }
+        if (!fileBacked(i)) { ++i; continue; }
         const auto lo = i++;
-        while (i < end && pages[i] == Cold) ++i;
+        while (i < end && fileBacked(i)) ++i;
         void *at = reinterpret_cast<void *>(base + lo * page);
         const size_t bytes = (i - lo) * page;
         if (bytes < minimum) continue;
