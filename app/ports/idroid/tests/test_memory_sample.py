@@ -23,7 +23,7 @@ class MemorySample(unittest.TestCase):
             '66 42 123 [unrelated]\n55 12 0 [gone]\nPageTables:    17 kB\n',
             'Total Memory Usage by PID:\n'
             '22 38(3 in SwapPss) kB   9 kB 0 app\n'
-            '23 45(0 in SwapPss) kB  11 kB 0 old\n'
+            '23 50(5 in SwapPss) kB  11 kB 0 old\n'
             '24 99(0 in SwapPss) kB  44 kB 0 go\n'
             '42 22(0 in SwapPss) kB   0 kB 0 unrelated\n'
             '22 38(3 in SwapPss) kB   9 kB 0 app\n',
@@ -38,7 +38,9 @@ class MemorySample(unittest.TestCase):
         self.assertEqual(report['changed'], 1)
         self.assertEqual(report['residentPssKiB'], 80)
         self.assertEqual(report['stableResidentPssKiB'], 35)
-        self.assertEqual(report['swapPssKiB'], 3)
+        self.assertEqual(report['swapPssKiB'], 8)
+        self.assertEqual(report['totalPssKiB'], 88)
+        self.assertEqual(report['stableTotalPssKiB'], 38)
         self.assertEqual(report['glKiB'], 20)
         self.assertEqual(report['appPageTablesKiB'], 4)
         self.assertEqual(report['pteSamples'], 1)

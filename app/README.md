@@ -302,7 +302,8 @@ python3 tools/measure_macos.py "$target" --details
 
 脚本按包名查 UID，在 `hidumper --mem --prune` 前后各采集一次进程表。
 `residentPssKiB` 累加匹配 PID 的 Total Pss 减 SwapPss，排除前后名称变化的 PID。
-`stableResidentPssKiB` 仅包含两次均在且同名的进程。比较 `before`、`after`、
+`totalPssKiB` 将 SwapPss 计回。常驻值下降时同时核对总值，区分占用减少与页面换出。
+`stableResidentPssKiB` 和 `stableTotalPssKiB` 仅包含两次均在且同名的进程。比较 `before`、`after`、
 `pssSamples`、`stableSamples`、`changed` 判断覆盖情况。图形内存可能已经记入
 PSS，不能再加一次。`appPageTablesKiB` 单独汇总第二次进程表中能核对 UID 的
 `VmPTE`，覆盖数为 `pteSamples`。加 `--details` 可按 PID 对照常驻 PSS 与

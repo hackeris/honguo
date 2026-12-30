@@ -78,6 +78,11 @@ def sample(shell):
     changed = {pid for pid in common if before[pid] != after[pid]}
     tasks = {pid: name for pid, name in (before | after).items() if pid not in changed}
     rows = usage(report, tasks)
+    stable = common & rows.keys()
+    resident = sum(row['residentPssKiB'] for row in rows.values())
+    swap = sum(row['swapPssKiB'] for row in rows.values())
+    stable_resident = sum(rows[pid]['residentPssKiB'] for pid in stable)
+    stable_swap = sum(rows[pid]['swapPssKiB'] for pid in stable)
     ptes = {}
     ids = sorted(after)
     for i in range(0, len(ids), 80):
@@ -95,10 +100,12 @@ def sample(shell):
     return {
         'begin': first.splitlines()[0], 'end': last.splitlines()[0],
         'before': len(before), 'after': len(after), 'changed': len(changed),
-        'pssSamples': len(rows), 'stableSamples': len(common & rows.keys()),
-        'residentPssKiB': sum(v['residentPssKiB'] for v in rows.values()),
-        'stableResidentPssKiB': sum(rows[p]['residentPssKiB'] for p in common & rows.keys()),
-        'swapPssKiB': sum(v['swapPssKiB'] for v in rows.values()),
+        'pssSamples': len(rows), 'stableSamples': len(stable),
+        'residentPssKiB': resident,
+        'swapPssKiB': swap,
+        'totalPssKiB': resident + swap,
+        'stableResidentPssKiB': stable_resident,
+        'stableTotalPssKiB': stable_resident + stable_swap,
         'glKiB': sum(v['glKiB'] for v in rows.values()),
         'pteSamples': len(ptes), 'appPageTablesKiB': sum(ptes.values()) if ptes else None,
         'systemBeforeKiB': {k: int(v) for k, v in VALUES.findall(first)},
