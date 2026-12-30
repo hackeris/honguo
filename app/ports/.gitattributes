@@ -2,3 +2,4 @@
 *.patch whitespace=-blank-at-eol,-space-before-tab
 # A final empty context line belongs to the hunk. git apply checks added lines.
 idroid/patches/*.patch whitespace=-space-before-tab,-blank-at-eof
+idroid/gpu/patches/**/*.patch whitespace=-space-before-tab,-blank-at-eof

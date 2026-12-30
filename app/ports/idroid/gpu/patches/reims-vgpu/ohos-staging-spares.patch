@@ -1,0 +1,58 @@
+diff --git a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
+index e690510a09117fc3cc3cf3b574dd8e18bb755e6f..67545aeaa1c51892e73b9286edbaa51285306b00 100644
+--- a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
++++ b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
+@@ -224,14 +224,14 @@
+ //!   the surface's bytes into them ([`CopiedPages`] hold them all), and a download's CPU copy
+ //!   reads only the bytes its GPU copy wrote, the surface's texels where its layout is known
+ //!   (rows alone, with no padding between them or bytes past the last), else all of them. The
+-//!   caches keep [`SPARE_BYTES`] of pieces, four whole ones ([`Spares`]), which circulate: a copy
++//!   caches keep [`SPARE_BYTES`] of pieces ([`Spares`]), which circulate: a copy
+ //!   takes an idle one for each piece it needs in place of a make, and gives it back once its
+ //!   command buffer has completed and its CPU copy is done, so a copy in flight never shares
+-//!   one. The first copy makes the first, whole, on its own thread; the other three are then made
++//!   one. The first copy makes the first, whole, on its own thread; the other kept pieces are made
+ //!   ahead of the copies that will need them, one at a time, on a thread of the pieces' own
+ //!   ([`PIECES_THREADS`]), so no frame waits for the driver's allocation of 16 MiB, and a copy
+ //!   that finds none idle while one is being made takes that one ([`Spares::take_ahead`]). A copy
+-//!   that finds none idle nor being made while fewer than four are kept makes the next itself.
++//!   that finds none idle nor being made while spare capacity remains makes the next itself.
+ //!   Nothing makes one after, and none is let go of. A copy that finds none idle once all four are
+ //!   kept makes a scratch piece of the length it needs on its own thread, let go of once its copy
+ //!   is done. A copy out whose bytes take more than two pieces
+@@ -13989,7 +13989,7 @@ impl<P: Platform> Staging<P> {
+ }
+
+ /// How many pieces a staged copy out longer than they hold circulates ([`Rounds`]): two of the
+-/// four whole ones the caches keep ([`SPARE_BYTES`]) where idle, else made.
++/// caches' kept pieces ([`SPARE_BYTES`]) where idle, else made.
+ const ROUND_PIECES: usize = 2;
+
+ /// The value of a circulating copy's own event once its first [`ROUND_PIECES`] rounds are done
+@@ -14310,15 +14310,19 @@ impl<P: Platform> Circulation<P> {
+     }
+ }
+
+-/// The bytes of the staged copies' kept pieces ([`Spares`]): four whole pieces, 64 MiB, all made
+-/// once a first copy needed one, which a desktop's copies come to hold at once anyway; copies that
+-/// hold more at once make scratch pieces for the rest, as a copy longer than they hold does.
+-const SPARE_BYTES: u64 = 4 * PIECE;
++/// Bytes retained for reuse by staged copies ([`Spares`]). OHOS keeps the two pieces used by a
++/// circulating copy. Concurrent copies can still allocate
++/// their remaining pieces as scratch storage, released on completion. This trades allocation
++/// churn during bursts for less idle graphics memory.
++const SPARE_BYTES: u64 = if cfg!(target_env = "ohos") {
++    ROUND_PIECES as u64 * PIECE
++} else {
++    4 * PIECE
++};
+
+ /// How many whole pieces the caches keep in a test that sets their length
+-/// ([`Caches::set_staging_piece`]): two, fewer than the four of [`SPARE_BYTES`], so a test's
+-/// copies find none idle once they hold a third piece at once. The tests' counts of kept, made
+-/// and scratch pieces are written for two.
++/// ([`Caches::set_staging_piece`]): two, so copies find none idle once they hold a third piece
++/// at once. The tests' counts of kept, made and scratch pieces are written for two.
+ #[cfg(test)]
+ const TEST_SPARE_PIECES: u64 = 2;
+

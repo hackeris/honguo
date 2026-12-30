@@ -30,6 +30,10 @@
 和 50 MiB 应用页表。进入桌面后，两种模式的图形占用和存活进程会变化，现有样本未见
 精简模式稳定降低整组常驻 PSS。桌面常驻内存应就具体场景测量。
 
+图形传输的[备用缓冲](../ports/idroid/gpu/README.md#宿主接口)在 Pad 上实测由
+64 MiB 降到 32 MiB，Metal 读回和标准桌面通过。整组常驻 PSS 仍受来宾应用和
+其他图形分配影响，本轮样本未显示同等幅度的整体下降。
+
 用 [`measure_macos.py`](../README.md#测量整个应用的内存) 按应用 UID 采样。比较同一
 分辨率、相同的恢复窗口和固定起点。常驻 PSS 扣除 SwapPss，应用页表独立汇总。
 GPU 统计可能与应用 PSS 重叠。用 [`measure_macos_services.py`](../README.md#定位桌面启动等待)

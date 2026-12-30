@@ -39,6 +39,10 @@ Git 仓库。Cargo 使用上游锁文件，可在依赖齐备后设置 `CARGO_NE
 - `ohos-private-pool.patch` 在 OHOS 上用 16 MiB 单元分配私有显存，采用上游
   `PoolSizing::low_ram()` 的闲置预留和回收策略。大对象仍按实际需求申请。
   合并上游时检查分配单元、预留策略和上限计算，并在 Pad 复测 Metal 回读和 WindowServer。
+- `ohos-staging-spares.patch` 让 OHOS 只常驻两块 16 MiB 的图形传输暂存缓冲。
+  两块缓冲可供一次循环复制复用，额外的并发传输仍按需申请暂存区，完成即释放。
+  在 Pad 上用 Metal 读回、桌面复用比例和 `rt-staging-spares-held-most-kib`
+  验证。标准桌面测试中，该指标的峰值由 65536 降至 32768 KiB。
 - Vulkan 功能位来自查询。工作组和分层输出沿用上游的小工作组配置。
   缺少 `shaderInt64` 时，专门化后的着色器经过 [spirv.rs](spirv.rs)。
   根据 [Khronos 对物理缓冲区地址的定义](https://github.khronos.org/SPIRV-Registry/extensions/KHR/SPV_KHR_physical_storage_buffer.html)，
