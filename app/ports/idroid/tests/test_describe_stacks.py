@@ -39,6 +39,21 @@ class StackDescriptions(unittest.TestCase):
             header.replace('pc 0x1000', 'pc 0x1000 [early+0x0]'),
             '  frame  0 0x2008 [late+0x8]', '  frame  1 0x3000'])
 
+    def test_pending_receive_needs_matching_contiguous_thread_and_session(self):
+        header = 'ikernel: thread 42 (/A pid 6): in a call pc 0 lr 0 x16 -47'
+        peer = 'host-exec ms=100 host=23 guest=9 loadUs=10 program=Server'
+        wait = 'host-receive tid=42 waitUs=32001 port=13 sent=24 to=9'
+        frame = '  frame  0 0x1000'
+        lines = [peer, wait, header.replace('42', '41'), wait, header, frame, wait, wait,
+                 header, wait.replace('42', '41'), header, 'host-memory KiB', wait,
+                 peer.replace('Server', 'New Server'), header, wait,
+                 'host-session-end status=0', header, wait, peer, 'host-runtime reserved=0',
+                 header, wait.replace('to=9', 'to=-1'), header, wait]
+        matches = list(stacks.frames(lines, stacks.Modules(fixture()), 42))
+        self.assertEqual([s for s in matches if 'host-receive' in s], [
+            '  ' + wait + ' lastExec=Server', '  ' + wait + ' lastExec=New Server',
+            '  ' + wait, '  ' + wait.replace('to=9', 'to=-1'), '  ' + wait])
+
     def test_invalid_cache(self):
         for data in (b'', bytes(400), fixture()[:120], fixture()[:248], fixture()[:298]):
             with self.assertRaises(ValueError):

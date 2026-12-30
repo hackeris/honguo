@@ -15,6 +15,8 @@ TEXT_TABLE = 0x88  # dyld_cache_header.imagesTextOffset, imagesTextCount
 TEXT = struct.Struct('<16xQII')  # UUID, loadAddress, textSegmentSize, pathOffset
 THREAD = re.compile(r'^ikernel: thread (\d+) \(.+ pid \d+\): .* pc (0x[\da-f]+|0) lr (0x[\da-f]+|0) x16 -?\d+\b')
 FRAME = re.compile(r'^  frame +\d+ (0x[\da-f]+|0)$')
+EXEC = re.compile(r'^host-exec ms=\d+ host=\d+ guest=(\d+) .* program=(.+)$')
+PENDING = re.compile(r'^host-receive tid=(\d+) waitUs=\d+ port=\d+ sent=\d+ to=(-?\d+)$')
 
 
 class Modules:
@@ -54,20 +56,28 @@ class Modules:
 
 
 def frames(lines, modules, tid=None):
-    selected = False
+    selected = None
+    names = {}
     for line in lines:
         line = line.rstrip('\r\n')
-        m = THREAD.match(line)
-        if m:
-            selected = tid is None or int(m[1]) == tid
-            if selected:
+        if m := THREAD.match(line):
+            selected = m[1] if tid is None or int(m[1]) == tid else None
+            if selected is not None:
                 yield (line[:m.start(2)] + modules.describe(m[2]) + line[m.end(2):m.start(3)]
                        + modules.describe(m[3]) + line[m.end(3):])
-        elif selected and (m := FRAME.match(line)):
+        elif selected is not None and (m := FRAME.match(line)):
             yield line[:m.start(1)] + modules.describe(m[1])
         else:
-            # Never attribute host frames, register data or a detached fragment.
-            selected = False
+            # Only a contiguous footer from this same thread belongs here.
+            # A destination can transfer the right or exec while we wait.
+            if (m := PENDING.match(line)) and selected == m[1]:
+                name = names.get(m[2])
+                yield '  ' + line + (f' lastExec={name}' if name else '')
+            elif m := EXEC.match(line):
+                names[m[1]] = m[2]
+            elif line.startswith(('host-session-end ', 'host-runtime ')):
+                names.clear()
+            selected = None
 
 
 def main():

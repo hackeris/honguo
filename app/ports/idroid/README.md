@@ -129,6 +129,14 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
   两者都按来宾的 16 KiB 计，同一共享页可被多个进程移入。不能把后者换算成物理内存增量。
   更新上游时运行 `tests/cache_text.cpp`，并复测同一组窗口下的启动与常驻页表、PSS 和进程退出。
 
+重放 `ohos-mach-waits.patch` 和 `ohos-mach-pending.patch` 时，核对 `mach_msg2` 的向量拆分、
+`ipc::mach_msg` 的入队与接收路径以及 `dump_guest_threads` 中当前调用的身份。
+`HONGUO_DEBUG_FAULTS` 下，只有选中计时的进程才记录进行中的接收。保持线程块的
+汇编偏移不变，在创建、派生、换像与返回时清除记录。回溯信号可能打断持锁线程，
+处理函数只读当前线程的无锁快照，不能再获取 IPC 锁或查询端口表。端口持有者
+只代表发送时的状态。升级后运行 `tests/mach_wait.cpp` 和 `tests/test_describe_stacks.py`，
+再在设备上检查收发合并、分离的向量缓冲区和事件循环纯接收。
+
 鸿蒙的 macOS 路径沿用硬件的 arm64e C 函数指针认证。`macos-pthread.patch`
 和 `ohos-signal-actions.patch` 对应两个转为程序计数器的位置。遵循
 [XNU 的信号结构转换](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_sig.c)

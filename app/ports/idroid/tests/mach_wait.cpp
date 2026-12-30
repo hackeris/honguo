@@ -1,5 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "ohos/mach_wait.h"
+#include "ohos/mach_pending.h"
+#include <type_traits>
 
 #include <cassert>
 #include <cstdio>
@@ -43,5 +45,24 @@ int main()
     wait.receiveStart = wait.start;
     wait.finish(Args{2, 311}, 42, capture);
     assert(calls == 2);
-    puts("Mach timing: opt-in, send, separate source and receive-only call OK");
+    static_assert(std::is_trivial_v<honguo::MachPending>);
+    honguo::MachPending pending;
+    pending.clear();
+    pending.report(17, never);
+    assert(calls == 2);
+    pending.begin(honguo::monotonicUs() - 30000, 321, 778, 49);
+    pending.report(17, [&](const char *, int tid, auto elapsed, unsigned port, unsigned msg, int peer) {
+        assert(tid == 17 && elapsed >= 30000 && port == 321 && msg == 778 && peer == 49);
+        ++calls;
+    });
+    pending.clear();
+    pending.report(17, never);
+    assert(calls == 3);
+    pending.begin(honguo::monotonicUs(), 322, 0, -1);
+    pending.report(18, [&](const char *, int tid, auto, unsigned port, unsigned msg, int peer) {
+        assert(tid == 18 && port == 322 && !msg && peer == -1);
+        ++calls;
+    });
+    assert(calls == 4);
+    puts("Mach timing: opt-in, send, receive-only, in-progress dump and reset OK");
 }

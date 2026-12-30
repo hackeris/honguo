@@ -1,0 +1,123 @@
+diff --git a/kernel/ipc.cpp b/kernel/ipc.cpp
+index 22c7e130c3cce20cba35088bdea85b39adc80615..1095461987ecb14fd487b8a42cebacecc31273b9 100644
+--- a/kernel/ipc.cpp
++++ b/kernel/ipc.cpp
+@@ -5089,6 +5089,7 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+                 if (sample.start) {
+                   const int task = g->ports[dest_id].recv_task;
+                   if (task >= 0 && g->tasks[task].used) sample.destination = g->tasks[task].pid;
++                  if (a.split_peer) *a.split_peer = sample.destination;
+                 }
+ #endif
+                 enqueue(dest_id, m);
+@@ -5160,8 +5161,13 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+ #ifdef HONGUO_DEBUG_FAULTS
+     if (sample.start) {
+       sample.receiving();
++      if (c.th) {
++        const int32_t target = a.split_peer ? *a.split_peer : sample.destination;
++        c.th->mach_pending.begin(sample.receiveStart, a.rcv_name, (a.options & 1) || a.split_peer ? a.id : 0, target);
++      }
+       const auto result = receive(a.rcv_name, a.options, reinterpret_cast<uint8_t*>(a.buf), a.rcv_size,
+                                   timeout, &out_size, nullptr, nullptr, 0, a.aux, &sample);
++      if (c.th) c.th->mach_pending.clear();
+       sample.finish(a, result, logf);
+       return result;
+     }
+diff --git a/kernel/ipc.h b/kernel/ipc.h
+index 2717e2c0f1c01a473676f7e33a2205ef0994301a..3f576a7b2951c03588b397a9d38872033f5f66d7 100644
+--- a/kernel/ipc.h
++++ b/kernel/ipc.h
+@@ -270,6 +270,9 @@ struct MsgArgs {
+   uint32_t rcv_name;
+   uint64_t timeout_ms;
+   uint64_t aux;       // vector receive's auxiliary buffer (empty aux header), 0 if none
++#ifdef HONGUO_DEBUG_FAULTS
++  int32_t* split_peer = nullptr;  // same vector trap, separate send and receive
++#endif
+ };
+ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& m);
+
+diff --git a/kernel/mach.cpp b/kernel/mach.cpp
+index d9a2e0e26b21eaa35c8f854e424f305959f8ad85..d475ee5d25ade9f868e6fff2e7443f11e07d85ea 100644
+--- a/kernel/mach.cpp
++++ b/kernel/mach.cpp
+@@ -108,6 +108,10 @@ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
+       m.voucher = static_cast<uint32_t>(a[4]);
+       m.id = static_cast<uint32_t>(a[4] >> 32);
+       m.timeout_ms = a[7];
++#ifdef HONGUO_DEBUG_FAULTS
++      int32_t peer = -1;
++      if ((options & 3) == 3) m.split_peer = &peer;
++#endif
+       if (options & 1) {
+         uint64_t r = ipc::mach_msg(c, m);
+         if (r) return r;
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index b022d8778a418b76b0e828c2a02b1242f07dc5e6..5d5fbcdea9579989bdfbe59413c40f8dfa5164f3 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -1540,6 +1540,9 @@ ThreadHost* thread_prepare() {
+   th->startup_lock = 0;
+   th->unstarted = 0;
+   th->cancel_flags = pthread_cancel::kInitialFlags;
++#ifdef HONGUO_DEBUG_FAULTS
++  th->mach_pending.clear();
++#endif
+   g_tls_th = th;
+   live_add(th);
+   stack_t ss{};
+@@ -2093,6 +2096,9 @@ void dump_guest_threads(siginfo_t* si, ucontext_t* uc) {
+          (unsigned long long)m.regs[30], (long long)m.regs[16], (unsigned long long)m.regs[0],
+          (unsigned long long)m.regs[1], (unsigned long long)m.regs[2]);
+     log_guest_frames(m.regs[29]);
++#ifdef HONGUO_DEBUG_FAULTS
++    if (th && g == th->in_call) th->mach_pending.report(self, logf);
++#endif
+   }
+   errno = saved;
+ }
+@@ -3001,6 +3007,9 @@ void guest_signals_on_fork(ThreadHost* th) {
+     th->startup_lock = 0;
+     th->unstarted = 0;
+     th->cancel_flags = pthread_cancel::kInitialFlags;
++#ifdef HONGUO_DEBUG_FAULTS
++    th->mach_pending.clear();
++#endif
+   }
+ }
+
+@@ -3039,6 +3048,9 @@ void guest_signals_on_exec(ThreadHost* th) {
+     th->startup_lock = 0;
+     th->unstarted = 0;
+     th->cancel_flags = pthread_cancel::kInitialFlags;
++#ifdef HONGUO_DEBUG_FAULTS
++    th->mach_pending.clear();
++#endif
+   }
+ }
+
+diff --git a/kernel/signals.h b/kernel/signals.h
+index 9a4ddba4c68faefd0b7a5e1dc137e315b6163f24..65622537fe1c5d46675d103a0703e215d51ba299 100644
+--- a/kernel/signals.h
++++ b/kernel/signals.h
+@@ -6,6 +6,9 @@
+ #include <poll.h>
+ #include <pthread.h>
+ #include <ucontext.h>
++#ifdef HONGUO_DEBUG_FAULTS
++#include "ohos/mach_pending.h"
++#endif
+
+ namespace idroid {
+
+@@ -102,6 +105,9 @@ struct ThreadHost {
+   // How many of suspend_count are ikernel's own holds (thread_get_state, thread_terminate, exec);
+   // the others are the guest's thread_suspends. Under RetiredHold.
+   int32_t suspend_holds;
++#ifdef HONGUO_DEBUG_FAULTS
++  honguo::MachPending mach_pending;
++#endif
+ };
+ static_assert(__builtin_offsetof(ThreadHost, host_x18) == 8);
+ static_assert(__builtin_offsetof(ThreadHost, host_tpidr) == 48);
