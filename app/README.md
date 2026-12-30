@@ -1,7 +1,11 @@
 # 鸿果（Honguo）
 
 工程目录为 `app/`，应用包名为 `app.hackeris.honguo`。新路线将 iDroid 的
-`ikernel` macOS 路径移植到 HarmonyOS。早期调试 HAP 及 Sandbox/Darling 样例提供回归基线。
+`ikernel` macOS 路径移植到 HarmonyOS。常规桌面构建只使用 `ports/idroid/`。
+`ports/sandbox/` 和 `ports/darling/` 仍供早期启动、内存和 IPC 回归脚本使用。
+启用 iDroid 后，这些探针默认关闭。只有在调试构建中显式开启 `HONGUO_WITH_DARLING_PROBES`
+并准备对应源码，才会把旧探针编入同一个 HAP。
+
 [macOS 用户态移植路线](docs/roadmap.md) · [与 iDroid 的差异](docs/idroid-macos-alignment.md) · [iDroid 上游合并](ports/idroid/README.md) · [Darling 构建与真机复验](ports/darling/README.md)
 
 ## 构建带 iDroid 的 HAP
