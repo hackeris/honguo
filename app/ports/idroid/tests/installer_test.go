@@ -327,9 +327,12 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 		"com.apple.WindowServer": false, "com.apple.securityd": false, "com.apple.Finder": true,
 		"com.apple.tccd": true, "com.apple.imklaunchagent": true,
 		"com.apple.TextInputMenuAgent": true, "com.apple.replayd": true, "com.apple.dasd": false,
-		"com.apple.universalaccessd": true, "com.apple.accountsd": true,
+		"com.apple.universalaccessd": true, "com.apple.accountsd": true, "com.apple.FileProvider": true,
+		"com.apple.applespell": true, "com.apple.TextInputSwitcher": true, "com.apple.keyboardservicesd": true,
 		"com.apple.audio.coreaudiod": false, "com.apple.audio.AudioComponentRegistrar": true,
 		"com.apple.audiomxd": false, "com.apple.audio.systemsoundserverd": false,
+		"com.apple.nearbyd": false, "com.apple.triald.system": false, "com.apple.BTServer.cloudpairing": true,
+		"com.apple.milod": true, "com.apple.triald": true, "com.apple.inputanalyticsd": true,
 	}
 	omitted := map[string]bool{
 		"com.apple.usbaudiod": false, "com.apple.chronod": true, "com.apple.usernoted": true,
@@ -344,7 +347,11 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 		if agent {
 			dir = "LaunchAgents"
 		}
-		path := "/System/Library/" + dir + "/" + label + ".plist"
+		base := label
+		if label == "com.apple.BTServer.cloudpairing" {
+			base = "com.apple.cloudpaird"
+		}
+		path := "/System/Library/" + dir + "/" + base + ".plist"
 		job := map[string]any{"Label": label, "Program": "/usr/libexec/job", "RunAtLoad": true}
 		jobs[path] = job
 		_, selected[path] = omitted[label]
