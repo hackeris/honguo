@@ -62,3 +62,4 @@ ohos-cache-profile.patch
 ohos-mach-queue.patch
 ohos-resolve4.patch
 ohos-socket-flags.patch
+ohos-shm-ownership.patch

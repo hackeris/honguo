@@ -1,0 +1,479 @@
+diff --git a/kernel/ipc.cpp b/kernel/ipc.cpp
+index 18f73b0c48515508523959e714db1062358892bf..2d365544fe7ec0378da8aeaa3c08f94e7237e8dd 100644
+--- a/kernel/ipc.cpp
++++ b/kernel/ipc.cpp
+@@ -894,8 +894,16 @@ static void check_queue(uint32_t id, bool walk = false) {
+   if (!p.head) port_clear_ready(p);
+   if (before > p.count && p.count < p.qlimit) on_queue_space(id);
+ }
++
++static void detach_message(uint32_t id, Msg* msg) {
++  const Port& p = g->ports[id];
++  // Clearing the tag publishes the preceding unlink, even if the thread
++  // dies before dropping the IPC lock. Only then can the block be freed.
++  shm::unbind_queue(msg, honguo::mach::queueKey(id, p.gen));
++}
+ #else
+ static void check_queue(uint32_t, bool = false) {}
++static void detach_message(uint32_t, Msg*) {}
+ #endif
+
+ void set_link(uint32_t port_id, uint32_t set_id) {
+@@ -998,6 +1006,7 @@ void drop_io_callbacks(uint32_t wake, uint64_t key) {
+       if (p.tail == m) p.tail = prev;
+       --p.count;
+       removed = true;
++      detach_message(wake, m);
+       m->next = dropped;
+       dropped = m;
+     } else {
+@@ -1093,7 +1102,8 @@ void drop_send(uint32_t id) {
+       if (p.kobj == mig::Kobj::kIoConnect && p.alive && (p.kobj_data & gpu::kEventPortTag))
+         gpu::event_port_gone(p.kobj_data & ~gpu::kEventPortTag);
+       if (p.interest_wake && p.alive) {
+-        destroy_msg(p.interest_pending);
++        Msg* pending = __atomic_exchange_n(&p.interest_pending, nullptr, __ATOMIC_ACQ_REL);
++        destroy_msg(pending);
+         const uint32_t wake = port_for_key(p.interest_wake);
+         drop_io_callbacks(wake, port_key(id));
+         drop_send(wake);
+@@ -1163,10 +1173,14 @@ void destroy_msg(Msg* m) {
+ // them (a task's end runs on its parent's observer thread, launchd's mostly). As in XNU, a port
+ // that a message carries ends, and says so, before the port whose queue held the message.
+ thread_local Msg** t_doomed_end = nullptr;  // where that list ends (null: no call is running)
+-void destroy_queue(Msg* msgs) {
++void destroy_queue(uint32_t id, Msg* msgs) {
+   if (!msgs) return;
+-  Msg** end = &msgs->next;
+-  while (*end) end = &(*end)->next;  // not Port::tail: a process killed under the lock may have left it wrong
++  Msg** end = &msgs;
++  // A process that died holding the lock may have left Port::tail wrong.
++  while (Msg* m = *end) {
++    detach_message(id, m);
++    end = &m->next;
++  }
+   if (t_doomed_end) {
+     *t_doomed_end = msgs;
+     t_doomed_end = end;
+@@ -1271,6 +1285,13 @@ void enqueue(uint32_t id, Msg* m) {
+     destroy_msg(m);
+     return;
+   }
++  check_queue(id);
++#ifdef __OHOS__
++  if (!shm::bind_queue(m, honguo::mach::queueKey(id, p.gen))) {
++    logf("ikernel: ignored an enqueue without a private message allocation on port %u", id);
++    return;
++  }
++#endif
+   each_receive_right(m, [&](uint32_t port) { g->ports[port].in_queue_of = id; });
+   ILOG(kTrap, "  enqueue id %u -> port %u (recv task %d, hook task %d, in %u sets, queued %u)", m->id, id,
+        p.recv_task, p.hook_task, p.nsets, p.count);
+@@ -1281,14 +1302,16 @@ void enqueue(uint32_t id, Msg* m) {
+         logf("ipc: msg id %#x from pid %d carries receive right of port %u to port %u (recv task %d, kind %d)",
+              m->id, m->sender_pid, m->descs[i].port, id, p.recv_task, static_cast<int>(p.kind));
+   }
+-  check_queue(id);
+   const bool was_empty = p.head == nullptr;
+   m->next = nullptr;
+ #ifdef __OHOS__
+-  shm::set_queue(m, honguo::mach::queueKey(id, p.gen));
+-#endif
++  // Publish the fully initialized message before updating the cached
++  // tail and count, which a recovered lock can reconstruct from head.
++  __atomic_store_n(p.tail ? &p.tail->next : &p.head, m, __ATOMIC_RELEASE);
++#else
+   if (p.tail) p.tail->next = m;
+   else p.head = m;
++#endif
+   p.tail = m;
+   ++p.count;
+   if ((p.count == 64 || p.count == 512) && log_on(Log::kMissing)) {
+@@ -1378,7 +1401,7 @@ void kill_port(uint32_t id, bool wake_self) {
+   p.head = nullptr;
+   p.tail = nullptr;
+   p.count = 0;
+-  destroy_queue(msgs);
++  destroy_queue(id, msgs);
+   p.sp_armed = 0;
+   wake_senders(id);
+   if (notify_alive(ns)) notify_send_once(ns.port);
+@@ -1995,8 +2018,7 @@ void activate_io_interest(uint64_t key) {
+   if (!id) return;
+   Port& notifier = g->ports[id];
+   notifier.interest_active = true;
+-  if (Msg* pending = notifier.interest_pending) {
+-    notifier.interest_pending = nullptr;
++  if (Msg* pending = __atomic_exchange_n(&notifier.interest_pending, nullptr, __ATOMIC_ACQ_REL)) {
+     if (const uint32_t wake = port_for_key(notifier.interest_wake)) {
+       notifier.interest_queued = true;
+       enqueue(wake, pending);
+@@ -2330,6 +2352,7 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
+             p.head = m->next;
+             if (!p.head) p.tail = nullptr;
+             --p.count;
++            detach_message(id, m);
+             if (!p.head) port_clear_ready(p);
+             if (p.count < p.qlimit) on_queue_space(id);
+             destroy_msg(m);
+@@ -2340,11 +2363,9 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
+           p.head = m->next;
+           if (!p.head) p.tail = nullptr;
+           --p.count;
++          detach_message(id, m);
+           if (!p.head) port_clear_ready(p);
+           if (p.count < p.qlimit) on_queue_space(id);
+-#ifdef __OHOS__
+-          shm::set_queue(m, 0);
+-#endif
+           meta = prepare_copyout_msg(m, id, options);
+           meta.size = msg_bytes;
+           *out_size = meta.size;
+@@ -4863,8 +4884,8 @@ bool io_interest_notify(uint64_t key, uint32_t msg_id, const void* body, uint32_
+     notifier.interest_queued = true;
+     enqueue(dest, m);
+   } else {
+-    destroy_msg(notifier.interest_pending);
+-    notifier.interest_pending = m;
++    Msg* pending = __atomic_exchange_n(&notifier.interest_pending, m, __ATOMIC_ACQ_REL);
++    destroy_msg(pending);
+   }
+   return true;
+ }
+diff --git a/kernel/shm.cpp b/kernel/shm.cpp
+index bdd969453f652d5a092cc6585c0e224c94d128d2..2d401d41327a02b717322a86059d9ef5710f7c9d 100644
+--- a/kernel/shm.cpp
++++ b/kernel/shm.cpp
+@@ -22,6 +22,7 @@
+ #include "commpage.h"
+ #include "log.h"
+ #include "pthread_cancel.h"
++#include "shm_link.h"
+
+ namespace idroid::shm {
+ namespace {
+@@ -31,21 +32,13 @@ namespace {
+ // (large blocks are kept on their own free list by exact page count).
+ constexpr uint64_t kArenaSize = 8ull << 30;  // virtual; pages are allocated on touch
+ constexpr int kClasses = 16;                 // 32 << 0 .. 32 << 15 (1 MiB)
+-// Low bit of Block::size on a queued large block marks that MADV_REMOVE already
+-// punched its pages past the first host page back to zero holes.
+-constexpr uint64_t kPunchedBit = 1;
++constexpr uint64_t kSmallMax = 32ull << (kClasses - 1);
+
+ struct Block {  // header in front of every allocation
+-  uint64_t size;  // class size or page-run size
+-#ifdef __OHOS__
+-  union {
+-    Block* next;      // free list link, cleared on allocation
+-    uint64_t queue;   // only while a live IPC message belongs to a port
+-  };
+-#else
+-  Block* next;    // free list link
+-#endif
++  uint64_t size;  // immutable class size or page-run size
++  BlockLink link;
+ };
++static_assert(sizeof(Block) == 16);
+
+ struct alignas(64) SizeClass {
+   Lock lock;
+@@ -493,6 +486,76 @@ void init() {
+
+ namespace {
+
++bool arena_block(uintptr_t address, uint64_t size) {
++  const auto offset = address - reinterpret_cast<uintptr_t>(g_base);
++  return offset >= sizeof(Header) && offset <= kArenaSize - size && !(offset & 31);
++}
++
++void publish_head(Block*& head, Block* b) {
++  // A process can die before unlocking, so order initialization of the link
++  // and of any newly reserved blocks before publishing this list head.
++  __atomic_store_n(&head, b, __ATOMIC_RELEASE);
++}
++
++Block* pop_small(SizeClass& cls, uint64_t size, bool& punched) {
++  Block* b = cls.head;
++  if (!b) return nullptr;
++  if (arena_block(reinterpret_cast<uintptr_t>(b), size)) {
++    const auto word = b->link.load();
++    if (BlockLink::is_free(word) && b->size == size) {
++      auto* next = reinterpret_cast<Block*>(BlockLink::next(word));
++      if (next == b) {
++        logf("ikernel: detached a repeated shared-arena free link in class %llu",
++             static_cast<unsigned long long>(size));
++        next = nullptr;
++      }
++      publish_head(cls.head, next);
++      b->link.detach_free();
++      punched = BlockLink::punched(word);
++      return b;
++    }
++  }
++  // After an interrupted update we can lose the unreachable suffix. It may
++  // still contain allocations, so neither follow it nor reuse its storage.
++  logf("ikernel: detached an inconsistent shared-arena list in class %llu",
++       static_cast<unsigned long long>(size));
++  publish_head(cls.head, nullptr);
++  return nullptr;
++}
++
++Block* pop_large(uint64_t size, bool& punched) {
++  auto unlink = [](Block* prev, Block* next) {
++    if (prev) prev->link.publish_free(next, BlockLink::punched(prev->link.load()));
++    else publish_head(g_hdr->free_large, next);
++  };
++  Block* prev = nullptr;
++  Block* b = g_hdr->free_large;
++  for (uint64_t visited = 0; b && visited < kArenaSize / kSmallMax; ++visited) {
++    const auto address = reinterpret_cast<uintptr_t>(b);
++    if (!arena_block(address, g_page) || (address & (g_page - 1))) break;
++    const auto word = b->link.load();
++    if (!BlockLink::is_free(word) || b->size <= kSmallMax ||
++        b->size > kArenaSize || (b->size & (g_page - 1)) ||
++        !arena_block(address, b->size)) break;
++    auto* next = reinterpret_cast<Block*>(BlockLink::next(word));
++    if (b->size == size) {
++      if (next == b) next = nullptr;
++      unlink(prev, next);
++      b->link.detach_free();
++      punched = BlockLink::punched(word);
++      return b;
++    }
++    if (next == b) break;
++    prev = b;
++    b = next;
++  }
++  if (b) {
++    logf("ikernel: detached an inconsistent shared-arena large list");
++    unlink(prev, nullptr);
++  }
++  return nullptr;
++}
++
+ void* alloc_impl(size_t n, bool zero_fill) {
+   if (n > kArenaSize - sizeof(Block)) fatal("shared arena allocation overflow");
+   int c = class_of(n + sizeof(Block));
+@@ -503,10 +566,7 @@ void* alloc_impl(size_t n, bool zero_fill) {
+     uint64_t size = 32ull << c;
+     {
+       Hold h(g_hdr->classes[c].lock);
+-      if ((b = g_hdr->classes[c].head)) {
+-        g_hdr->classes[c].head = b->next;
+-        punched = (b->size & kPunchedBit) != 0;
+-      }
++      b = pop_small(g_hdr->classes[c], size, punched);
+     }
+     if (!b) {
+       const int batch = (size <= 1024) ? 4 : 1;
+@@ -528,7 +588,7 @@ void* alloc_impl(size_t n, bool zero_fill) {
+         for (uint64_t cur = off + size; cur < off + total; cur += size) {
+           Block* e = reinterpret_cast<Block*>(g_base + cur);
+           e->size = size;
+-          e->next = extra_head;
++          e->link.publish_free(extra_head, false);
+           if (!extra_tail) extra_tail = e;
+           extra_head = e;
+         }
+@@ -536,43 +596,29 @@ void* alloc_impl(size_t n, bool zero_fill) {
+           // Publish spares before dropping g_hdr->lock so a concurrent refiller seeing
+           // bump exhausted is guaranteed to find any spares already on the class list.
+           Hold ch(g_hdr->classes[c].lock);
+-          extra_tail->next = g_hdr->classes[c].head;
+-          g_hdr->classes[c].head = extra_head;
++          extra_tail->link.publish_free(g_hdr->classes[c].head, false);
++          publish_head(g_hdr->classes[c].head, extra_head);
+         }
+       } else {
+         Hold ch(g_hdr->classes[c].lock);
+-        if ((b = g_hdr->classes[c].head)) {
+-          g_hdr->classes[c].head = b->next;
+-          punched = (b->size & kPunchedBit) != 0;
+-        }
++        b = pop_small(g_hdr->classes[c], size, punched);
+       }
+       if (!b) fatal("shared arena exhausted");
+     }
+-    b->size = size;
+   } else {
+     Hold h(g_hdr->lock);
+     const uint64_t mask = g_page - 1;
+     uint64_t size = (n + sizeof(Block) + mask) & ~mask;
+-    Block** prev = &g_hdr->free_large;
+-    for (b = g_hdr->free_large; b; prev = &b->next, b = b->next) {
+-      if ((b->size & ~kPunchedBit) == size) {
+-        *prev = b->next;
+-        punched = (b->size & kPunchedBit) != 0;
+-        break;
+-      }
+-    }
++    b = pop_large(size, punched);
+     if (!b) {
+       fresh = true;
+       g_hdr->bump = (g_hdr->bump + mask) & ~mask;
+       if (g_hdr->bump + size > kArenaSize) fatal("shared arena exhausted");
+       b = reinterpret_cast<Block*>(g_base + g_hdr->bump);
+       g_hdr->bump += size;
++      b->size = size;
+     }
+-    b->size = size;
+   }
+-  // The block is the caller's alone by now: cleared without the arena's lock, which every
+-  // message of every process takes.
+-  b->next = nullptr;
+   void* r = b + 1;
+   if (zero_fill && !fresh && n > 0) {
+     if (punched) {
+@@ -588,22 +634,21 @@ void* alloc_impl(size_t n, bool zero_fill) {
+ }  // namespace
+
+ #ifdef __OHOS__
+-// A dead sender can leave an inconsistent port queue. Use the otherwise
+-// idle free list word to bind a queued allocation to its port generation.
+-// Keep Block and Msg in the same size classes. Only IPC under its lock
+-// reads/writes this tag. Allocation and free overwrite it with a pointer.
+-static_assert(sizeof(Block) == 16);
+-void set_queue(void* msg, uint64_t key) {
+-  (static_cast<Block*>(msg) - 1)->queue = key;
++bool bind_queue(void* msg, uint64_t key) {
++  return (static_cast<Block*>(msg) - 1)->link.bind_queue(key);
++}
++
++void unbind_queue(void* msg, uint64_t key) {
++  if (!(static_cast<Block*>(msg) - 1)->link.unbind_queue(key)) {
++    logf("ikernel: shared-arena message ownership changed during dequeue");
++  }
+ }
+
+ bool in_queue(const void* msg, uint64_t key) {
+-  const auto offset = reinterpret_cast<uintptr_t>(msg) - reinterpret_cast<uintptr_t>(g_base) - sizeof(Block);
+-  if (offset < sizeof(Header) || offset > kArenaSize - 128 || (offset & 31)) return false;
+-  // Don't assume that a suspect address actually names a live Block.
+-  uint64_t words[2];
+-  memcpy(words, g_base + offset, sizeof words);
+-  return words[0] == 128 && words[1] == key;
++  const auto address = reinterpret_cast<uintptr_t>(msg) - sizeof(Block);
++  if (!arena_block(address, 128)) return false;
++  const auto* b = reinterpret_cast<const Block*>(address);
++  return b->link.load() == key && b->size == 128;
+ }
+ #endif
+
+@@ -625,26 +670,35 @@ void zero(void* p, size_t len) {
+ void free(void* p) {
+   if (!p) return;
+   Block* b = static_cast<Block*>(p) - 1;
+-  int c = class_of(b->size);
+-  const bool small = c >= 0 && (32ull << c) == b->size;
++  const auto address = reinterpret_cast<uintptr_t>(b);
++  if (!arena_block(address, 32)) {
++    logf("ikernel: ignored a shared-arena release outside its blocks");
++    return;
++  }
++  const uint64_t size = b->size;
++  const int c = class_of(size);
++  const bool small = c >= 0 && (32ull << c) == size;
++  if ((!small && (size <= kSmallMax || ((size | address) & (g_page - 1)))) ||
++      size > kArenaSize || !arena_block(address, size) || !b->link.reserve_free()) {
++    logf("ikernel: ignored a shared-arena release without an unlinked allocation");
++    return;
++  }
+   // Give a large block's pages back to the memfd (before the lock: it is still the
+   // caller's alone); the block stays reusable without re-faulting zeroed pages.
+   bool punched = false;
+-  const bool reclaim_small = small && b->size >= 65536 && b->size > g_page &&
+-                             (reinterpret_cast<uintptr_t>(b) & (g_page - 1)) == 0;
+-  if ((!small || reclaim_small) && b->size > g_page) {
+-    punched = madvise(reinterpret_cast<uint8_t*>(b) + g_page, b->size - g_page, MADV_REMOVE) == 0;
++  const bool reclaim_small = small && size >= 65536 && size > g_page &&
++                             (address & (g_page - 1)) == 0;
++  if ((!small || reclaim_small) && size > g_page) {
++    punched = madvise(reinterpret_cast<uint8_t*>(b) + g_page, size - g_page, MADV_REMOVE) == 0;
+   }
+   if (small) {
+     Hold h(g_hdr->classes[c].lock);
+-    if (punched) b->size |= kPunchedBit;
+-    b->next = g_hdr->classes[c].head;
+-    g_hdr->classes[c].head = b;
++    b->link.publish_free(g_hdr->classes[c].head, punched);
++    publish_head(g_hdr->classes[c].head, b);
+   } else {
+     Hold h(g_hdr->lock);
+-    if (punched) b->size |= kPunchedBit;
+-    b->next = g_hdr->free_large;
+-    g_hdr->free_large = b;
++    b->link.publish_free(g_hdr->free_large, punched);
++    publish_head(g_hdr->free_large, b);
+   }
+ }
+
+diff --git a/kernel/shm.h b/kernel/shm.h
+index fd7278f723cc0003085db2886e182142b6d9b3b0..8c379488283c49a09e1217d667f38bcdf8979884 100644
+--- a/kernel/shm.h
++++ b/kernel/shm.h
+@@ -21,7 +21,8 @@ void* alloc(size_t size);
+ void* alloc_raw(size_t size);
+ void free(void* p);
+ #ifdef __OHOS__
+-void set_queue(void* msg, uint64_t key);
++bool bind_queue(void* msg, uint64_t key);
++void unbind_queue(void* msg, uint64_t key);
+ bool in_queue(const void* msg, uint64_t key);
+ #endif
+ // Zeroes [p, p+len) of arena memory, giving whole pages back to the system.
+diff --git a/kernel/shm_link.h b/kernel/shm_link.h
+new file mode 100644
+index 0000000000000000000000000000000000000000..d24c9936aa362a6360c82da2e1dd094f3538c230
+--- /dev/null
++++ b/kernel/shm_link.h
+@@ -0,0 +1,49 @@
++// SPDX-License-Identifier: GPL-3.0-or-later
++#pragma once
++
++#include <cstdint>
++
++namespace idroid::shm {
++
++// Each arena block starts on a 32-byte boundary. Keep the state in the same word
++// as its link so that freeing a block and marking it as queued cannot race.
++// Zero is a private allocation, an odd value identifies a port generation,
++// and a free link uses bit 1 even when there is no successor.
++struct BlockLink {
++  static_assert(__atomic_always_lock_free(sizeof(uint64_t), nullptr));
++
++  static constexpr uint64_t kFree = 2;
++  static constexpr uint64_t kPunched = 4;
++  static constexpr uint64_t kFlags = kFree | kPunched;
++
++  uint64_t load() const {
++    return __atomic_load_n(&word_, __ATOMIC_ACQUIRE);
++  }
++
++  bool reserve_free() { return replace(0, kFree); }
++  bool bind_queue(uint64_t key) { return replace(0, key); }
++  bool unbind_queue(uint64_t key) { return replace(key, 0); }
++
++  void publish_free(const void* next, bool punched) {
++    store(reinterpret_cast<uintptr_t>(next) | kFree | (punched ? kPunched : 0));
++  }
++
++  void detach_free() { store(0); }
++
++  static bool is_free(uint64_t word) { return (word & 3) == kFree; }
++  static bool punched(uint64_t word) { return (word & kPunched) != 0; }
++  static uintptr_t next(uint64_t word) { return word & ~kFlags; }
++
++ private:
++  bool replace(uint64_t expected, uint64_t desired) {
++    return __atomic_compare_exchange_n(&word_, &expected, desired, false, __ATOMIC_ACQ_REL, __ATOMIC_ACQUIRE);
++  }
++
++  void store(uint64_t word) {
++    __atomic_store_n(&word_, word, __ATOMIC_RELEASE);
++  }
++
++  uint64_t word_;
++};
++
++}  // namespace idroid::shm

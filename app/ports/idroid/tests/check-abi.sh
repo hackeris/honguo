@@ -27,6 +27,11 @@ qemu-aarch64 -cpu max "$build/check-terminal"
     -I"$here/../../../entry/src/main/cpp/macos" "$here/downloads.cpp" \
     "$here/../../../entry/src/main/cpp/macos/download_store.cpp" -static -o "$build/check-downloads"
 qemu-aarch64 -cpu max "$build/check-downloads"
+"$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
+    -std=c++20 -O2 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+    -I"$src/kernel" "$here/shm.cpp" "$src/kernel/shm.cpp" "$src/kernel/counter.cpp" \
+    "$src/kernel/log.cpp" -static -Wl,--gc-sections -o "$build/check-shm"
+qemu-aarch64 -cpu max "$build/check-shm" --qemu-user
 for test in aqua audio_stream cache cache_sync cache_text cache_image cache_pager cache_profile code_pages disk_wire gpu_control link_socket mach_queue mach_wait panel panel_peer panel_scan pressure resolve4 runtime_fd socket_flags stack_target thread_exit; do
     "$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
         -std=c++20 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
