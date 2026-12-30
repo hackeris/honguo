@@ -10,6 +10,7 @@
 #include <cstring>
 #include <fcntl.h>
 #include <mutex>
+#include <optional>
 #include <string>
 #include <sys/socket.h>
 #include <unistd.h>
@@ -36,6 +37,14 @@ Request pendingDesktop{};
 bool pendingGpu = false;
 int graphics = -1;
 int32_t graphicsPid = -1;
+std::string desktopDir;
+gpu::DisplayRecovery graphicsRecovery;
+struct GraphicsLoss {
+    int error;
+    Clock::time_point settle;
+    bool stopping = false;
+};
+std::optional<GraphicsLoss> graphicsLoss;
 int launch(std::string dir, Request request, int image = -1, bool prepared = false);
 
 #ifdef HONGUO_TEST_ROOT
@@ -56,6 +65,7 @@ void disconnect(int error)
     if (activeMode == Mode::Desktop && pendingDir.empty()) panel::stop();
     pendingGpu = false;
     pendingDir.clear();
+    graphicsLoss.reset();
     if (control >= 0) close(control);
     if (graphics >= 0) close(graphics);
     graphics = -1;
@@ -68,23 +78,47 @@ void disconnect(int error)
     }
 }
 
-void update()
+bool requestStop()
+{
+    if (send(control, "S", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) return false;
+    deadline = Clock::now() + std::chrono::seconds(5);
+    latest.stage = Stage::Stopping;
+    return true;
+}
+
+void update(bool checkGraphics = true)
 {
     while (control >= 0) {
         Report next;
         ssize_t size = recv(control, &next, sizeof next, MSG_TRUNC | MSG_DONTWAIT);
         if (size < 0 && errno == EINTR) continue;
         if (size < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
-            if (graphics >= 0 && latest.stage != Stage::Stopping) {
+            if (checkGraphics && graphics >= 0 && latest.stage != Stage::Stopping && !graphicsLoss) {
                 const auto end = gpu::readCompletion(graphics, next);
                 if (end != gpu::Completion::Pending) {
                     const bool reported = end == gpu::Completion::Reported && next.pid == graphicsPid &&
                         (next.stage == Stage::Failed || next.stage == Stage::Exited);
                     snprintf(latest.phase, sizeof latest.phase, "%s", reported ? "gpu-return" : "gpu-exit");
-                    disconnect(reported ? (next.error > 0 ? next.error : EPIPE) :
-                        (end == gpu::Completion::Closed ? EPIPE : EPROTO));
+                    const int error = reported ? (next.error > 0 ? next.error : EPIPE) :
+                        (end == gpu::Completion::Closed ? EPIPE : EPROTO);
+                    if (activeMode == Mode::Desktop && latest.stage == Stage::Running &&
+                        (reported || end == gpu::Completion::Closed)) {
+                        // Give a simultaneous launchd exit time to report
+                        // its own status, as iDroid's watchDisplay does.
+                        graphicsLoss = GraphicsLoss{error, Clock::now() + std::chrono::milliseconds(300)};
+                    } else {
+                        disconnect(error);
+                    }
                     return;
                 }
+            }
+            if (graphicsLoss && !graphicsLoss->stopping && Clock::now() >= graphicsLoss->settle) {
+                if (!graphicsRecovery.restart(Clock::now()) || !requestStop()) {
+                    disconnect(graphicsLoss->error);
+                    return;
+                }
+                graphicsLoss->stopping = true;
+                snprintf(latest.phase, sizeof latest.phase, "gpu-restarting");
             }
             if ((latest.stage == Stage::Preparing || latest.stage == Stage::Stopping) && Clock::now() >= deadline)
                 disconnect(ETIMEDOUT);
@@ -97,6 +131,23 @@ void update()
             return;
         }
         if (latest.stage == Stage::Stopping && next.stage == Stage::Running) continue;
+        if (graphicsLoss && graphicsLoss->stopping &&
+            next.stage == Stage::Failed && next.error == ECANCELED) {
+            // The supervisor has reaped launchd and cleaned the old group.
+            // Reuse the installed system and the running session's options.
+            Request request = pendingDesktop;
+            if (latest.memory.revision > 0) request.limits = latest.memory.limits;
+#ifdef HONGUO_TEST_ROOT
+            OH_LOG_Print(LOG_APP, LOG_INFO, 0, "HonguoChild",
+                "restarting desktop session=%{public}d graphics=%{public}d errno=%{public}d",
+                generation, graphicsPid, graphicsLoss->error);
+#endif
+            disconnect(0);
+            latest = {};
+            snprintf(latest.phase, sizeof latest.phase, "gpu-restarting");
+            if (int error = launch(desktopDir, request)) disconnect(error);
+            return;
+        }
         if (!pendingDir.empty() && !next.error &&
             next.stage == (pendingGpu ? Stage::Running : Stage::Exited)) {
             // An installer exits after flushing jobs. The GPU instead keeps
@@ -202,6 +253,7 @@ int begin(const std::string &dir, Request request, int image = -1)
     if (control >= 0) return -EBUSY;
     latest = {};
     activeMode = request.mode;
+    desktopDir = request.mode == Mode::Desktop ? dir : std::string{};
     generation = generation == INT32_MAX ? 1 : generation + 1;
     const int error = launch(dir, request, image);
     if (error) disconnect(error);
@@ -363,7 +415,8 @@ napi_value installed(napi_env env, napi_callback_info info)
 napi_value stop(napi_env env, napi_callback_info)
 {
     std::lock_guard guard(lock);
-    update();
+    graphicsLoss.reset();
+    update(false);
     if (control >= 0 && latest.stage != Stage::Stopping) {
         if (pendingGpu || activeMode == Mode::Graphics) {
             disconnect(ECANCELED);
@@ -371,11 +424,7 @@ napi_value stop(napi_env env, napi_callback_info)
             int rc = OH_Ability_KillChildProcess(child);
             if (rc) return number(env, -rc);
             disconnect(ECANCELED);
-        } else if (send(control, "S", 1, MSG_NOSIGNAL | MSG_DONTWAIT) != 1) disconnect(EPIPE);
-        else {
-            deadline = Clock::now() + std::chrono::seconds(5);
-            latest.stage = Stage::Stopping;
-        }
+        } else if (!requestStop()) disconnect(EPIPE);
     }
     return number(env, generation);
 }

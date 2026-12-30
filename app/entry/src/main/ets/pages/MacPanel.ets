@@ -41,6 +41,7 @@ export struct MacPanel {
   @Prop panelWidth: number = 0;
   @Prop panelHeight: number = 0;
   @Prop showing: boolean = false;
+  @Prop recovering: boolean = false;
   @Prop displayError: number = 0;
   @Prop @Watch('downloadsChanged') downloadsVisible: boolean = false;
   onDownloads: () => void = () => {};
@@ -231,10 +232,11 @@ export struct MacPanel {
               this.send(Input.Scroll, 0, 0, ev.getHorizontalAxisValue(), ev.getVerticalAxisValue(), nowNs());
             }
           })
-        if (!this.showing || !this.connected || this.displayError !== 0) {
+        if (this.recovering || !this.showing || !this.connected || this.displayError !== 0) {
           Column({ space: 16 }) {
             LoadingProgress().width(36).height(36).color('#95D9C9')
-            Text(this.displayError ? '显示连接异常（' + this.displayError + '），正在重试' :
+            Text(this.recovering ? '图形服务已退出，正在重新启动桌面' :
+              this.displayError ? '显示连接异常（' + this.displayError + '），正在重试' :
               this.connected ? '等待 macOS 的首帧画面' : '正在启动 macOS 系统服务')
               .fontColor(Color.White).fontSize(16)
           }.hitTestBehavior(HitTestMode.None)

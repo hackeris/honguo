@@ -9,6 +9,14 @@ using namespace honguo::gpu;
 
 int main()
 {
+    using namespace std::chrono;
+    const steady_clock::time_point now{seconds(10)};
+    DisplayRecovery recovery;
+    assert(recovery.restart(now));
+    assert(!recovery.restart(now + milliseconds(179999)));
+    assert(recovery.restart(now + minutes(3)));
+    assert(!recovery.restart(now + minutes(4)));
+
     int pair[2];
     assert(socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair) == 0);
     pollfd monitor{pair[1], 0, 0};

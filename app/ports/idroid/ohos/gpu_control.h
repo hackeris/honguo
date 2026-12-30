@@ -2,6 +2,7 @@
 #pragma once
 
 #include <cerrno>
+#include <chrono>
 #include <cstdint>
 #include <poll.h>
 #include <sys/socket.h>
@@ -13,6 +14,21 @@ namespace honguo::gpu {
 inline constexpr uint32_t kCounters = 0x51475048;
 
 enum class Completion { Pending, Reported, Closed, Invalid };
+
+// Match iDroid's display recovery policy: try immediately, then surface a
+// recurrence inside the next three minutes instead of starting a boot loop.
+class DisplayRecovery {
+public:
+    bool restart(std::chrono::steady_clock::time_point now)
+    {
+        if (now < retryAt_) return false;
+        retryAt_ = now + std::chrono::minutes(3);
+        return true;
+    }
+
+private:
+    std::chrono::steady_clock::time_point retryAt_ = std::chrono::steady_clock::time_point::min();
+};
 
 // After gpu-ready the only host-to-owner packet is the host's final
 // report. Peeking for EOF without consuming that packet hides the close

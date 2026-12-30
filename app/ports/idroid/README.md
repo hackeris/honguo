@@ -129,7 +129,8 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
   两者都按来宾的 16 KiB 计，同一共享页可被多个进程移入。不能把后者换算成物理内存增量。
   更新上游时运行 `tests/cache_text.cpp`，并复测同一组窗口下的启动与常驻页表、PSS 和进程退出。
 
-重放 `ohos-mach-queue.patch` 和 `ohos-shm-ownership.patch` 时核对 `kernel/ipc.cpp`、
+重放 `ohos-mach-queue.patch`、`ohos-shm-ownership.patch` 和
+`ohos-shm-head-recovery.patch` 时核对 `kernel/ipc.cpp`、
 `kernel/shm.cpp`、`kernel/shm_link.h` 和 `ohos/mach_queue.h`。共享分配器的块头长
 16 字节，Msg 占用 128 字节的分配档。同一个对齐字原子记录独占、入队归属或空闲状态。
 消息在摘链后清除归属，空闲块先从分配链表摘除再交给调用方。端口重用或分配器改布局后，
@@ -142,6 +143,13 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 标准服务下复测登录、Finder、应用启动和 Terminal。`tests/check-abi.sh` 用
 `check-shm` 测试分配档、空闲块复用和派生并发。共享页回收后的完整清零需在支持
 `MADV_REMOVE` 的目标环境直接运行 `check-shm` 核对。
+
+鸿蒙通过图形子进程的私有连接接收图形退出信息。桌面运行时连接断开，先给
+launchd 300 毫秒报告自身退出，随后请求监督进程停止旧会话。等监督进程清理旧
+进程组并确认停止后，沿用镜像、分辨率、服务选项和内存参数重启一次。与上游
+`BootWait.DisplayRecovery` 一致，再次退出发生在三分钟内时会在应用中显示错误。
+合并上游时对照 `Kernel.watchDisplay` 与 `Kernel.displayEnded` 并运行
+`tests/gpu_control.cpp`。在 Pad 上复测自动重启和手动停止。
 
 重放 `ohos-mach-waits.patch` 和 `ohos-mach-pending.patch` 时，核对 `mach_msg2` 的向量拆分、
 `ipc::mach_msg` 的入队与接收路径以及 `dump_guest_threads` 中当前调用的身份。

@@ -292,6 +292,7 @@ struct Index {
     Column() {
       if (this.state.mode === MacOperation.Desktop && isActive(this.state)) {
         MacPanel({ connected: this.state.connected, showing: this.state.frames > 0,
+          recovering: this.state.phase === 'gpu-restarting',
           connection: this.state.panelConnection, panelWidth: this.state.panelWidth,
           panelHeight: this.state.panelHeight, displayError: this.state.displayError,
           downloadsVisible: this.downloads, onDownloads: () => { this.downloads = true; } })
