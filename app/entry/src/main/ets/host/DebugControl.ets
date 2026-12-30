@@ -1,4 +1,5 @@
 import { Want } from '@kit.AbilityKit';
+import { PANEL_MODES } from './DesktopGeometry';
 import { DesktopWindow } from './DesktopWindow';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BUILD_MODE_NAME, DEBUG, VERSION_NAME } from 'BuildProfile';
@@ -18,6 +19,7 @@ interface DebugRequest {
   launch: DebugLaunch;
   trace: boolean;
   limits?: DesktopOptions;
+  resolution?: string;
 }
 
 function unsignedValue(raw: Object | undefined): number | undefined {
@@ -84,6 +86,15 @@ export class DebugControl {
       }
       request.limits = { minFreeMiB: free, minAvailableMiB: available,
         maxPageTablesMiB: tables, maxPageTableGrowthMiB: growth };
+    }
+    const resolution = want.parameters?.honguoResolution;
+    if (resolution !== undefined) {
+      if (request.command !== 'macos-desktop' || typeof resolution !== 'string' ||
+        PANEL_MODES.indexOf(resolution) < 0) {
+        this.log(request, 'result', -22, 'resolution', '');
+        return;
+      }
+      request.resolution = resolution;
     }
     const services = want.parameters?.honguoServices;
     if (services !== undefined) {
@@ -207,7 +218,8 @@ export class DebugControl {
             `build=${BUILD_MODE_NAME} version=${VERSION_NAME} memory=${fixture.isDarlingMemoryProbeEnabled()}` +
             ` darling=${fixture.isDarlingBootEnabled()} ikernel=${session.available}` +
             ` installed=${mac.installed(this.filesDir)} session=${session.stage} mode=${session.mode}` +
-            ` connected=${session.connected} frames=${session.frames} displayError=${session.displayError}`);
+            ` connected=${session.connected} frames=${session.frames} displayError=${session.displayError}` +
+            ` panel=${session.panelWidth}x${session.panelHeight}`);
           break;
         }
         case 'cli': {
@@ -241,11 +253,11 @@ export class DebugControl {
             request.command === 'macos-metal' ? MacOperation.Metal : request.command === 'macos-shell' ?
               MacOperation.Shell : desktop ? MacOperation.Desktop : MacOperation.Echo;
           const refresh = desktop || mode === MacOperation.Metal;
-          const panel = DesktopWindow.size();
+          const panel = DesktopWindow.size(request.resolution);
           const id = installing ?
             await installMac(this.filesDir, this.filesDir + '/UniversalMac_27.2.1_26B131_Restore.ipsw') :
-            request.limits ? mac.start(this.filesDir, mode, panel.width, panel.height, request.limits) :
-              mac.start(this.filesDir, mode, refresh ? panel.width : 0, refresh ? panel.height : 0);
+            request.limits ? mac.start(this.filesDir, mode, panel.width, panel.height, panel.ppi, request.limits) :
+              mac.start(this.filesDir, mode, refresh ? panel.width : 0, refresh ? panel.height : 0, refresh ? panel.ppi : 0);
           if (id < 0) {
             this.log(request, 'result', id, 'start-session', '');
             break;

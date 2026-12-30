@@ -1,4 +1,6 @@
 import { common } from '@kit.AbilityKit';
+import { preferences } from '@kit.ArkData';
+import { PANEL_MODES } from '../host/DesktopGeometry';
 import { picker } from '@kit.CoreFileKit';
 import mac, { DesktopOptions, SessionReport } from 'libhonguo.so';
 import { DEBUG_CONTROL_ENABLED } from '../host/DebugControl';
@@ -12,6 +14,7 @@ const INK: string = '#132E2A';
 const SECONDARY: string = '#546B65';
 const PINE: string = '#105D50';
 const PAPER: string = '#F3F6F4';
+const PANEL_NAMES: string[] = ['自动', '原生', '1920', '1600', '1440', '1280'];
 
 @Entry
 @Component
@@ -24,11 +27,21 @@ struct Index {
   @State private downloads: boolean = false;
   @State private backAction: number = 0;
   @State private leanServices: boolean = false;
+  @State private resolution: number = 0;
+  private settings?: preferences.Preferences;
   private timer: number = -1;
   private filesDir: string = '';
 
   aboutToAppear(): void {
-    this.filesDir = (this.getUIContext().getHostContext() as common.UIAbilityContext).filesDir;
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    this.filesDir = context.filesDir;
+    try {
+      this.settings = preferences.getPreferencesSync(context, { name: 'desktop' });
+      const saved = this.settings.getSync('resolution', 'auto');
+      if (typeof saved === 'string') this.resolution = Math.max(0, PANEL_MODES.indexOf(saved));
+    } catch {
+      this.settings = undefined;
+    }
     this.ready = mac.installed(this.filesDir);
     this.refresh();
     this.timer = setInterval(() => this.refresh(), 400);
@@ -88,11 +101,11 @@ struct Index {
 
   private run(mode: MacOperation): void {
     this.error = '';
-    const panel = DesktopWindow.size();
+    const panel = DesktopWindow.size(PANEL_MODES[this.resolution]);
     const options: DesktopOptions = { leanServices: this.leanServices };
     const id = DEBUG_CONTROL_ENABLED && mode === MacOperation.Desktop ?
-      mac.start(this.filesDir, mode, panel.width, panel.height, options) :
-      mac.start(this.filesDir, mode, panel.width, panel.height);
+      mac.start(this.filesDir, mode, panel.width, panel.height, panel.ppi, options) :
+      mac.start(this.filesDir, mode, panel.width, panel.height, panel.ppi);
     if (id < 0) this.error = failureText(id);
     else this.refresh();
   }
@@ -160,6 +173,40 @@ struct Index {
     .width('100%').alignItems(HorizontalAlign.Start)
   }
 
+  private screenDescription(index: number): string {
+    const panel = DesktopWindow.size(PANEL_MODES[index]);
+    const hint = index === 0 ? '适配屏幕，长边最高 2560' :
+      index === 1 ? '优先清晰度，内存占用较高' : '单倍显示，较低分辨率更省内存';
+    return `${panel.width} × ${panel.height}  ·  ${hint}`;
+  }
+
+  private async selectResolution(index: number): Promise<void> {
+    if (index < 0 || index >= PANEL_MODES.length) return;
+    this.resolution = index;
+    try {
+      if (!this.settings) throw new Error('No preferences');
+      this.settings.putSync('resolution', PANEL_MODES[index]);
+      await this.settings.flush();
+    } catch {
+      this.error = '分辨率选择仅在本次有效。';
+    }
+  }
+
+  @Builder
+  private DisplayProfile() {
+    Row({ space: 14 }) {
+      Column({ space: 4 }) {
+        Text('桌面分辨率').fontColor(INK).fontSize(17).fontWeight(FontWeight.Medium)
+        Text(this.screenDescription(this.resolution)).id('mac-resolution-size')
+          .fontSize(14).lineHeight(21).fontColor(SECONDARY)
+      }.alignItems(HorizontalAlign.Start).layoutWeight(1)
+      Select(PANEL_NAMES.map((name: string): SelectOption => { return { value: name }; }))
+        .id('mac-resolution').selected(this.resolution).value(PANEL_NAMES[this.resolution])
+        .fontColor(INK).selectedOptionFontColor(PINE)
+        .onSelect((index: number) => { this.selectResolution(index); })
+    }.width('100%')
+  }
+
   @Builder
   private DesktopProfile() {
     Row({ space: 14 }) {
@@ -208,6 +255,7 @@ struct Index {
             .backgroundColor(PINE).fontColor(Color.White)
             .enabled(!this.picking).onClick(() => this.selectImage())
         } else {
+          this.DisplayProfile()
           if (DEBUG_CONTROL_ENABLED) {
             this.DesktopProfile()
           }

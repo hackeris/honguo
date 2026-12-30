@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop> [--cold] [--trace] [--trace-guest NAME[,NAME] | --time-guest NAME[,NAME]] [--services standard|lean] [--guest-host-pid N] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
+    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop> [--cold] [--trace] [--trace-guest NAME[,NAME] | --time-guest NAME[,NAME]] [--services standard|lean] [--resolution auto|native|1920|1600|1440|1280] [--guest-host-pid N] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
     exit 2
 fi
 target=$1
@@ -14,13 +14,14 @@ limits=''
 stacks=''
 guesttrace=''
 services=''
+resolution=''
 while (( $# )); do
     option=${1%%=*}
     value=''
     if [[ $1 == *=* ]]; then
         value=${1#*=}
         if [[ $option == --cold || $option == --trace ]]; then exit 2; fi
-    elif [[ ( $option == *-mib || $option == --guest-host-pid || $option == --trace-guest || $option == --time-guest || $option == --services ) && $# -ge 2 ]]; then
+    elif [[ ( $option == *-mib || $option == --guest-host-pid || $option == --trace-guest || $option == --time-guest || $option == --services || $option == --resolution ) && $# -ge 2 ]]; then
         shift
         value=$1
     fi
@@ -28,6 +29,12 @@ while (( $# )); do
     case "$option" in
         --cold) cold=true ;;
         --trace) trace=' --pb honguoDarlingTrace true' ;;
+        --resolution)
+            if [[ $command != macos-desktop || -n $resolution || ! $value =~ ^(auto|native|1920|1600|1440|1280)$ ]]; then
+                printf '%s\n' '--resolution requires auto, native, 1920, 1600, 1440 or 1280 for macos-desktop' >&2
+                exit 2
+            fi
+            resolution=" --ps honguoResolution $value" ;;
         --services)
             if [[ $command != macos-desktop || -n $services || ( $value != standard && $value != lean ) ]]; then
                 printf '%s\n' '--services requires standard or lean for macos-desktop' >&2
@@ -100,7 +107,7 @@ if "$cold"; then
 fi
 
 launch=$(timeout 8 "$hdc" -t "$target" shell \
-    "aa start -a EntryAbility -b $bundle --ps honguoCommand $command --ps honguoRequestId $request$trace$limits$stacks$guesttrace$services")
+    "aa start -a EntryAbility -b $bundle --ps honguoCommand $command --ps honguoRequestId $request$trace$limits$stacks$guesttrace$services$resolution")
 if [[ "$launch" != *'start ability successfully'* ]]; then
     printf '%s\n' "$launch" >&2
     exit 1

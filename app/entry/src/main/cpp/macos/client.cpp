@@ -312,21 +312,22 @@ napi_value setLimits(napi_env env, napi_callback_info info)
 
 napi_value start(napi_env env, napi_callback_info info)
 {
-    napi_value values[6];
-    size_t argc = 6;
+    napi_value values[7];
+    size_t argc = 7;
     std::string dir;
     int32_t mode;
     Request request{};
-    if (napi_get_cb_info(env, info, &argc, values, nullptr, nullptr) != napi_ok || (argc != 4 && argc != 5) ||
+    if (napi_get_cb_info(env, info, &argc, values, nullptr, nullptr) != napi_ok || (argc != 5 && argc != 6) ||
         !readDir(env, values[0], dir) ||
         napi_get_value_int32(env, values[1], &mode) != napi_ok ||
         !isSessionMode(static_cast<Mode>(mode)) ||
         napi_get_value_uint32(env, values[2], &request.width) != napi_ok ||
-        napi_get_value_uint32(env, values[3], &request.height) != napi_ok) return number(env, -EINVAL);
+        napi_get_value_uint32(env, values[3], &request.height) != napi_ok ||
+        napi_get_value_uint32(env, values[4], &request.ppi) != napi_ok) return number(env, -EINVAL);
     request.mode = static_cast<Mode>(mode);
-    if (argc == 5) {
+    if (argc == 6) {
 #ifdef HONGUO_TEST_ROOT
-        if (request.mode != Mode::Desktop || !desktopOptions(env, values[4], request))
+        if (request.mode != Mode::Desktop || !desktopOptions(env, values[5], request))
             return number(env, -EINVAL);
 #else
         return number(env, -ENOTSUP);

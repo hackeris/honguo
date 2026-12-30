@@ -42,8 +42,8 @@ const geometry = load('DesktopGeometry.ts');
 const { fitPanel, guestSize, movedCenter, dockOffset } = geometry;
 for (const [w, h] of [[2800, 1840], [1840, 2800], [1920, 1080], [320, 240], [1024, 1024], [1920, 1200]]) {
   const size = guestSize(w, h);
-  assert(size.width >= 800 && size.height >= 600 && Math.max(size.width, size.height) <= 1280);
-  assert(!(size.width % 8) && !(size.height % 8));
+  assert(size.width >= 800 && size.height >= 600 && Math.max(size.width, size.height) <= 2560);
+  assert(!(size.width % 2) && !(size.height % 2));
   const ratio = size.width / size.height;
   const fit = fitPanel(w, h, ratio);
   assert(fit.width <= w && fit.height <= h && (fit.width === w || fit.height === h));
@@ -60,12 +60,32 @@ for (const [w, h] of [[2800, 1840], [1840, 2800], [1920, 1080], [320, 240], [102
   }
 }
 assert.equal(guestSize(0, NaN).width, 1280);
-assert.equal(guestSize(2800, 1840).height, 840);
+function panel(w, h, dpi, mode) {
+  const result = guestSize(w, h, dpi, mode);
+  return [result.width, result.height, result.ppi];
+}
+assert.deepEqual(panel(2800, 1840, 262, 'auto'), [2560, 1682, 262]);
+assert.deepEqual(panel(2800, 1840, 262, 'native'), [2800, 1840, 262]);
+assert.deepEqual(panel(1840, 2800, 262, 'native'), [1840, 2800, 262]);
+assert.deepEqual(panel(2800, 1840, 262, '1920'), [1920, 1262, 160]);
+assert.deepEqual(panel(2800, 1840, 262, '1600'), [1600, 1050, 144]);
+assert.deepEqual(panel(2800, 1840, 262, '1440'), [1440, 946, 144]);
+assert.deepEqual(panel(2800, 1840, 262, '1280'), [1280, 840, 120]);
+assert.deepEqual(panel(1920, 1080, 160, 'auto'), [1920, 1080, 160]);
+assert.deepEqual(panel(2800, 1840, 0, 'unknown'), [2560, 1682, 416]);
+assert.equal(geometry.physicalDpi(0, 0, 320), 320);
+assert.equal(geometry.physicalDpi(262.1, 262.4, 320), 262);
+for (const [w,h] of [[2880,1920],[4220,3576],[3840,2160],[3827,3461],[7680,4320],[4096,4096]]) {
+  const [width, height] = panel(w, h, 260, 'native');
+  assert(width <= w && height <= h && width <= 4096 && height <= 4096);
+  assert(width * height <= 8294400 && !(width % 2) && !(height % 2));
+  assert(Math.abs(width / height - w / h) < 0.003);
+}
 
 const status = { UNDEFINED: 0, FULL_SCREEN: 1, MAXIMIZE: 2, FLOATING: 4, SPLIT_SCREEN: 5 };
 const view = { ENTER_IMMERSIVE_DISABLE_TITLE_AND_DOCK_HOVER: 3, EXIT_IMMERSIVE: 1 };
 const deviceInfo = { deviceType: 'tablet', DeviceTypes: { TYPE_2IN1: '2in1', TYPE_TABLET: 'tablet' } };
-const display = { getDisplayByIdSync: () => ({ width: 2800, height: 1840 }) };
+const display = { getDisplayByIdSync: () => ({ width: 2800, height: 1840, xDPI: 262.2, yDPI: 261.8, densityDPI: 320 }) };
 const window = { WindowStatusType: status, MaximizePresentation: view, AvoidAreaType: { TYPE_SYSTEM: 0, TYPE_NAVIGATION_INDICATOR: 4 } };
 const { DesktopWindow } = load('DesktopWindow.ets', {
   './DesktopGeometry': geometry,
@@ -100,7 +120,9 @@ async function checkWindow() {
   const available = () => storage.get('mac-fullscreen-available');
   const fullscreen = () => storage.get('mac-fullscreen');
   const main = attach(status.FULL_SCREEN);
-  assert.equal(DesktopWindow.size().height, 840);
+  assert.equal(DesktopWindow.size().height, 1682);
+  assert.equal(DesktopWindow.size('native').ppi, 262);
+  assert.equal(DesktopWindow.size('1280').height, 840);
   await Promise.all([show(true), show(true), show(false), show(false)]);
   assert.deepEqual(main.log, ['layout true', 'status false', 'navigationIndicator false',
     'navigationIndicator true', 'status true', 'layout false']);

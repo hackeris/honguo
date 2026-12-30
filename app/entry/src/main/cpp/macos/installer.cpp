@@ -13,7 +13,7 @@
 #include <unistd.h>
 
 extern "C" int HonguoInstall(int image, int control, char *filesDir, char *diagnostic, int capacity,
-                             uint32_t width, uint32_t height, int lean);
+                             uint32_t width, uint32_t height, uint32_t ppi, int lean);
 
 // One invocation per process. Go serializes progress and joins its scanner
 // before returning, so the terminal message retains the last useful counts.
@@ -61,7 +61,7 @@ static void run(NativeChildProcess_Args args, bool refresh)
     char diagnostic[sizeof lastProgress.diagnostic]{};
     int error = image < 0 && !refresh ? EBADF : HonguoInstall(image, control, args.entryParams, diagnostic,
                                                               sizeof diagnostic, request.width, request.height,
-                                                              request.leanServices);
+                                                              request.ppi, request.leanServices);
     honguo::Report report = lastProgress;
     updateMemory(report);
     report.error = error;

@@ -590,6 +590,25 @@ MemAvailable 为 3606528 KiB，全机 PageTables 从 165664 KiB 增至
   在桌面选中卷按 ⌘E，窗口关闭，卷图标和挂载目录消失，卷清单降至 0 行。
   后两次会话使用 `--min-free-mib 0`，其他阈值保持默认值。
 
+## 鸿果在 Pad 的自动和原生分辨率
+
+2026-12-30，同一台 SLG-W10，API 26，第四版精简服务。覆盖安装签名 HAP
+`0bff8f9e0a32` 后，启动页读取的应用名为「鸿果」。自动模式写入
+`2560x1682@273`，触控计算 `9 × 8 = 72`。这次 WallpaperImageExtension
+两次以宿主信号 9 退出，背景为黄色。此前 1280 模式也见过同样现象。
+
+启动页选择「原生」，覆盖安装 `9e1656a827c9` 后仍为「原生」。点击启动桌面，
+`mac-panel` 写入 `2800x1840@273`，调试 `status` 显示 `panel=2800x1840`、
+`displayError=0`。登录后可见壁纸、菜单栏、Finder、Dock，触控计算
+`6 × 7 = 42`。从发送点击命令到第一次采到计算器窗口为 7.49 秒，
+6.41 秒时尚未出现。含设备命令和截图开销。应用组采到 105 个进程的驻留
+PSS 合计 3170370 KiB，当前组的 VmPTE 合计 210620 KiB。
+随后桌面因 `memory-free-growth` 保护退出。仅凭这次测试不能断言长期稳定。
+
+同包用 `macos-desktop --resolution auto --services lean --min-free-mib 0`
+启动，调试 `status` 显示 `panel=2560x1682`、`displayError=0`。
+切换时使用同一数据盘，没有重新展开 IPSW。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含

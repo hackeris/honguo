@@ -105,7 +105,7 @@ func TestHonguoInstallerPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := prepareMac(f, dir, -1, 0, 0); !errors.Is(err, syscall.EINVAL) {
+	if err := prepareMac(f, dir, -1, 0, 0, 0); !errors.Is(err, syscall.EINVAL) {
 		t.Fatalf("wrong size returned %v", err)
 	}
 	stage := filepath.Join(dir, ".macos-installing")
@@ -128,13 +128,18 @@ func TestHonguoInstallerPreflight(t *testing.T) {
 	if err := os.Mkdir(dest, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareMac(f, dir, -1, 0, 0); !errors.Is(err, syscall.EEXIST) {
+	if err := prepareMac(f, dir, -1, 0, 0, 0); !errors.Is(err, syscall.EEXIST) {
 		t.Fatalf("existing system returned %v", err)
 	}
-	if err := prepareMac(nil, dir, -1, 8192, 1); !errors.Is(err, syscall.EINVAL) {
+	if err := prepareMac(nil, dir, -1, 8192, 1, 120); !errors.Is(err, syscall.EINVAL) {
 		t.Fatalf("invalid display returned %v", err)
 	}
-	if err := prepareMac(nil, dir, -1, 1280, 800); err == nil {
+	for _, ppi := range []uint32{0, 119, 1001} {
+		if err := prepareMac(nil, dir, -1, 2560, 1682, ppi); !errors.Is(err, syscall.EINVAL) {
+			t.Fatalf("invalid PPI %d returned %v", ppi, err)
+		}
+	}
+	if err := prepareMac(nil, dir, -1, 1280, 800, 120); err == nil {
 		t.Fatal("service refresh accepted an incomplete root")
 	}
 }

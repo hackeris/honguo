@@ -67,6 +67,13 @@ esac
         self.assertTrue(self.log.read_text().splitlines()[-2].endswith(
             " --ps honguoTimeGuest TextEdit,Calculator --ps honguoServices lean"))
 
+    def test_resolution(self):
+        for mode in ('auto', 'native', '1920', '1600', '1440', '1280'):
+            proc = self.invoke(["macos-desktop", "--resolution", mode, "--services", "lean"])
+            self.assertEqual(proc.returncode, 0, proc.stderr)
+            self.assertTrue(self.log.read_text().splitlines()[-2].endswith(
+                " --ps honguoServices lean --ps honguoResolution " + mode))
+
     def test_services(self):
         for services in ("lean", "standard"):
             proc = self.invoke(["macos-desktop", "--services=" + services, "--trace-guest", "Finder"])
@@ -75,7 +82,10 @@ esac
                 " --ps honguoTraceGuest Finder --ps honguoServices " + services))
 
     def test_invalid_before_device_access(self):
-        bad = [["macos-desktop", "--services"], ["macos-desktop", "--services", "unrecognized"],
+        bad = [["macos-desktop", "--resolution"], ["macos-desktop", "--resolution=2560"],
+               ["macos-limits", "--resolution=auto"], ["macos-desktop", "--resolution=auto", "--resolution=1280"],
+               ["macos-desktop", "--resolution", "1920 --ps extra value"],
+               ["macos-desktop", "--services"], ["macos-desktop", "--services", "unrecognized"],
                ["macos-limits", "--services", "lean"], ["macos-metal", "--services", "standard"],
                ["macos-desktop", "--services=lean", "--services=standard"],
                ["macos-desktop", "--time-guest=Dock", "--trace-guest", "Finder"],

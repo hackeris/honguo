@@ -132,7 +132,8 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
     if (access((root + "/usr/lib/dyld").c_str(), R_OK)) return errno;
     if (request.mode == Mode::Desktop) {
         if (request.width < 800 || request.height < 600 || request.width > 4096 ||
-            request.height > 4096 || request.width * request.height > 8294400) return EINVAL;
+            request.height > 4096 || request.width * request.height > 8294400 ||
+            request.ppi < 120 || request.ppi > 1000) return EINVAL;
         if (system.size() + 12 >= 108) return ENAMETOOLONG;
 #ifdef HONGUO_VGPU
         args.insert(args.end(), {"--gpu", system + "/gpu.sock"});
@@ -150,7 +151,8 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
 #endif
         args.insert(args.end(), {"--panel-socket", system + "/panel.sock", "--audio-socket",
             system + "/audio.sock", "--panel", std::to_string(request.width) + "x" +
-            std::to_string(request.height) + "@120", "--touch-rotate", "0", "/sbin/launchd"});
+            std::to_string(request.height) + "@" + std::to_string(request.ppi),
+            "--touch-rotate", "0", "/sbin/launchd"});
 #if defined(HONGUO_TEST_ROOT) && defined(HONGUO_VGPU)
     } else if (request.mode == Mode::Metal) {
         if (int error = prepareMetalProbe(root, scratch)) return error;

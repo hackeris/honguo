@@ -166,7 +166,7 @@ func lockInstaller(dir string) (*os.File, error) {
 	return lock, nil
 }
 
-func prepareMac(image *os.File, dir string, fd C.int, width, height uint32) error {
+func prepareMac(image *os.File, dir string, fd C.int, width, height, ppi uint32) error {
 	var model macBaseline
 	if err := json.Unmarshal([]byte(honguoBaseline), &model); err != nil || model.Machine != macDevice {
 		return syscall.EINVAL
@@ -178,7 +178,7 @@ func prepareMac(image *os.File, dir string, fd C.int, width, height uint32) erro
 	defer lock.Close()
 	dest := filepath.Join(dir, "macos")
 	if image == nil {
-		return refreshDesktop(dest, model, width, height, fd)
+		return refreshDesktop(dest, model, width, height, ppi, fd)
 	}
 	if _, err = os.Lstat(dest); !os.IsNotExist(err) {
 		if err == nil {
@@ -218,8 +218,9 @@ func prepareMac(image *os.File, dir string, fd C.int, width, height uint32) erro
 	return os.Rename(stage, dest)
 }
 
-func refreshDesktop(dest string, model macBaseline, width, height uint32, fd C.int) error {
-	if width < 800 || width > 4096 || height < 600 || height > 4096 || width*height > 8294400 {
+func refreshDesktop(dest string, model macBaseline, width, height, ppi uint32, fd C.int) error {
+	if width < 800 || width > 4096 || height < 600 || height > 4096 || width*height > 8294400 ||
+		ppi < 120 || ppi > 1000 {
 		return syscall.EINVAL
 	}
 	if err := checkMac(dest, model); err != nil {
@@ -254,7 +255,8 @@ func refreshDesktop(dest string, model macBaseline, width, height uint32, fd C.i
 	}
 	// Dock preference repair is best effort. Never fail startup for a user preference.
 	_ = repairDockTiles(root)
-	panel := []byte(fmt.Sprintf("%dx%d@120\n", width, height))
+	// Keep CoreDisplay's startup mode in sync with ikernel --panel.
+	panel := []byte(fmt.Sprintf("%dx%d@%d\n", width, height, ppi))
 	if err := writeFileAtomic(filepath.Join(dest, "mac-panel"), panel); err != nil {
 		return err
 	}
@@ -334,7 +336,7 @@ func HonguoExtractApps(files, name, identity *C.char) C.int {
 }
 
 //export HonguoInstall
-func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int, width, height C.uint32_t, lean C.int) C.int {
+func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int, width, height, ppi C.uint32_t, lean C.int) C.int {
 	if lean != 0 && (lean != 1 || imageFD >= 0) {
 		return C.int(syscall.EINVAL)
 	}
@@ -352,7 +354,7 @@ func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C
 		return C.int(syscall.EINVAL)
 	}
 	if err := withServiceProfile(lean == 1, func() error {
-		return prepareMac(image, dir, control, uint32(width), uint32(height))
+		return prepareMac(image, dir, control, uint32(width), uint32(height), uint32(ppi))
 	}); err != nil {
 		if diagnostic != nil && capacity > 0 {
 			target := unsafe.Slice((*byte)(unsafe.Pointer(diagnostic)), int(capacity))

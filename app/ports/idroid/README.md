@@ -158,6 +158,13 @@ SOCK_SEQPACKET 控制连接读取 `SO_PEERCRED`，不接受请求提供的进程
 `kernel/bsd_net.cpp`、`guest/panel/mac-input.c` 或宿主控制通道时，一起复核
 `tests/panel_peer.cpp` 和真实桌面上的接收与回包。
 
+显示参数对照 `MacDesktop.resolveLocalGeometry`、`Device.MacResolutionCap`、
+`tools/fwprep/macos.go` 的 `macDisplayPanel` 和 `kernel/main.cpp` 的 `--panel`。
+鸿蒙按当前屏幕方向取尺寸，另提供受帧协议约束的原生档。显示密度和尺寸同时传入
+`mac-panel` 和内核，防止 CoreDisplay 按错误的像素密度选择启动模式。
+改动时跑 `node tests/check-desktop.cjs`，对照启动页、`macos/mac-panel`
+和调试 `status` 中的实际帧尺寸。在 Pad 核对文字大小、菜单栏点击、角落与 Dock。
+
 本机输入法的 U 连接只负责临时切换和恢复键盘布局。合并时对照
 `MacControls.java`、`MacKeyMap.java`、`PanelLink.java`、`PanelOutbox.java`
 和 `guest/panel/mac-input.c`。复核整次提交的校验、CRLF、256 个待发字符上限、

@@ -36,6 +36,7 @@ struct Request {
     Mode mode;
     uint32_t width;
     uint32_t height;
+    uint32_t ppi = 0;
     MemoryLimits limits{};
     char traceGuest[128]{};
     int32_t timeIpcOnly = 0;

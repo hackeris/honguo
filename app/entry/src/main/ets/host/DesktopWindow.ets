@@ -2,7 +2,7 @@
 import { display, window } from '@kit.ArkUI';
 import { deviceInfo } from '@kit.BasicServicesKit';
 import { hilog } from '@kit.PerformanceAnalysisKit';
-import { guestSize, PanelSize } from './DesktopGeometry';
+import { GuestPanel, guestSize, physicalDpi } from './DesktopGeometry';
 
 // Scope changes to the main window showing the desktop. Requests are
 // serialized so a rapid stop/start cannot restore the bars over a new boot.
@@ -60,12 +60,12 @@ export class DesktopWindow {
     DesktopWindow.active = undefined;
   }
 
-  static size(): PanelSize {
+  static size(mode: string = 'auto'): GuestPanel {
     try {
       const main = DesktopWindow.main;
       const screen = main ? display.getDisplayByIdSync(main.getWindowProperties().displayId) :
         display.getDefaultDisplaySync();
-      return guestSize(screen.width, screen.height);
+      return guestSize(screen.width, screen.height, physicalDpi(screen.xDPI, screen.yDPI, screen.densityDPI), mode);
     } catch {
       return guestSize(0, 0);
     }
