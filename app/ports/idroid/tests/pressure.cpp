@@ -9,6 +9,17 @@ using namespace honguo::pressure;
 static_assert(honguo::sessionUi("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
                                  "SecurityAgent.bundle/Contents/MacOS/SecurityAgent"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"));
+static_assert(honguo::sessionUi("/System/Library/CoreServices/DiskImageMounter.app/Contents/MacOS/DiskImageMounter"));
+static_assert(honguo::volumeNotice(false, honguo::diskImageMounter, "/bin/sh"));
+static_assert(!honguo::volumeNotice(false, "/usr/bin/hdiutil", "/bin/sh"));
+static_assert(honguo::volumeNotice(true, "/bin/sh", "/bin/bash"));
+static_assert(honguo::volumeNotice(true, "/bin/bash", "/usr/bin/notifyutil"));
+static_assert(honguo::volumeNotice(true, "/bin/bash", "/bin/sleep"));
+static_assert(honguo::volumeNotice(true, "/bin/bash", "/usr/bin/open"));
+static_assert(!honguo::volumeNotice(true, "/bin/bash", "/Users/darwin/open"));
+static_assert(!honguo::volumeNotice(false, "/bin/sh", "/bin/bash"));
+static_assert(!honguo::sessionUi("/bin/bash"));
+static_assert(!honguo::sessionUi("/Users/darwin/DiskImageMounter.app/Contents/MacOS/DiskImageMounter"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/CoreServicesUIAgent.app/Contents/MacOS/"
                                 "CoreServicesUIAgent"));
 static_assert(!honguo::sessionUi("/Applications/CoreServicesUIAgent.app/Contents/MacOS/CoreServicesUIAgent"));

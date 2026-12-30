@@ -2,7 +2,7 @@ get_filename_component(app_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSO
 set(port "${app_dir}/ports/idroid")
 set(store "${app_dir}/.generated/idroid")
 file(GLOB active CONFIGURE_DEPENDS "${store}/active")
-add_library(honguo SHARED client.cpp panel.cpp audio_link.cpp download_store.cpp download_bridge.cpp app_extractor.cpp)
+add_library(honguo SHARED client.cpp panel.cpp audio_link.cpp download_store.cpp download_bridge.cpp app_extractor.cpp disk_broker.cpp)
 target_include_directories(honguo PRIVATE "${port}")
 target_compile_features(honguo PRIVATE cxx_std_17)
 target_compile_options(honguo PRIVATE -Wall -Wextra -fvisibility=hidden)
@@ -22,6 +22,7 @@ if(active)
   set(HONGUO_HOST_INCLUDE "${port}")
   add_subdirectory("${ikernel_source}" ikernel)
   target_compile_options(ikernel PRIVATE -O2)
+  target_compile_definitions(ikernel PRIVATE HONGUO_DISK_WORKER)
   add_custom_target(check_idroid
     COMMAND "${Python3_EXECUTABLE}" "${port}/upstream.py" resolve VERBATIM)
   add_dependencies(ikernel check_idroid)
@@ -53,7 +54,7 @@ if(active)
             bash "${port}/build-installer.sh" "${ikernel_source}" "${fwprep}"
     DEPENDS "${active}" "${port}/build-installer.sh" "${port}/ohos/installer/adapter.go"
             "${ikernel_source}/guest/panel/mac-input.c" "${port}/ohos/mac-input/mac_input_abi.h" ${input_stubs}
-            "${port}/ohos/installer/macapps.go"
+            "${port}/ohos/installer/macapps.go" "${port}/ohos/installer/disk.go"
             "${port}/ohos/installer/links.go" "${port}/ohos/installer/tls_arm64.s"
             "${port}/ohos/installer/guest.go" "${port}/ohos/installer/services.go" "${port}/ohos/installer/dock.go"
             "${port}/guest.py" "${port}/guest.lock" ${guest_archive}
@@ -61,8 +62,9 @@ if(active)
     VERBATIM)
   add_custom_target(build_fwprep DEPENDS "${fwprep}")
   add_dependencies(build_fwprep check_idroid)
-  add_library(honguo_installer SHARED installer.cpp "${port}/ohos/installer/tls_slot.S")
+  add_library(honguo_installer SHARED installer.cpp disk_worker.cpp "${port}/ohos/installer/tls_slot.S")
   add_dependencies(honguo_installer build_fwprep)
+  target_include_directories(honguo_installer PRIVATE "${port}")
   target_compile_features(honguo_installer PRIVATE cxx_std_17)
   target_compile_options(honguo_installer PRIVATE -Wall -Wextra -fvisibility=hidden)
   # fwprep owns Go scheduler threads until this one-shot NCP terminates.

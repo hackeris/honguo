@@ -192,6 +192,22 @@ HONGUO_TEST_DMG_DIR="$PWD/.generated/test-dmg" bash ports/idroid/build-installer
   "$(python3 ports/idroid/upstream.py resolve)" --test
 ```
 
+Finder 和 `hdiutil` 有独立的磁盘映像路径。`ohos-disk-image.patch` 把原来的
+`fwprep dmg` 拆出接收已打开镜像的 `unpackDisk`，保留命令行入口和返回记录格式。
+只有 HAP 为 ikernel 定义 `HONGUO_DISK_WORKER`，上游宿主与 CLI 仍走原有进程启动方式。
+桌面活动时应用监听私有目录的本地套接字，只接受相同 UID 的连接。应用把连接交给
+一次性的 `RunHonguoDisk`，通过 SCM_RIGHTS 收到只读文件或稀疏映像目录的描述符。
+子进程用对端 PID 确定暂存目录，挂断时结束。卷的登记、只读保护、弹出和中断后的清理
+仍由上游内核负责。
+
+合并时核对 `kernel/diskimage.{cpp,h}` 的暂存路径、进程号、卷名和容量协议，
+以及 `tools/fwprep/hfs.go` 的命令行入口、稀疏目录与符号链接写入路径。
+核对 `ohos/disk_wire.h` 和 `ohos/installer/disk.go` 中的 `.idroid-attach-` 前缀。
+当上游改变 `diskimage::opening` 启动的通知脚本时，同步核对 `proc.cpp` 的 fork、
+spawn 和 exec，以及 `ohos/session_ui.h` 中通知链的路径。普通 shell 不继承挂载进程的优先级。
+运行 `tests/check-abi.sh` 和安装器的 `--test`，用上面生成的 `Finder.DMG` 检查
+Finder 以及 `hdiutil attach`，核对只读访问、弹出后挂载列表、重启后的清理。
+
 HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
 先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
 编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。

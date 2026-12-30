@@ -571,6 +571,25 @@ Finder 采到 SkyLight，Terminal 和 logd 的线程采到 `libsystem_notify`。
 MemAvailable 为 3606528 KiB，全机 PageTables 从 165664 KiB 增至
 357052 KiB。日志显示应用监控发起清理，未证实由剪贴板引起，也未证实为系统 OOM。
 
+## 在 Pad 的 macOS 中挂载和弹出 HFS+ 镜像
+
+2026-12-30，SLG-W10，精简服务。测试数据来自安装器测试生成的合成镜像，
+文件只包含测试字节，不启动其中的 Sample.app。
+
+- 签名 HAP `990801086751`。在 Terminal 运行 `hdiutil attach` 打开
+  `HG261230-Example.DMG`，返回 `/dev/disk4s1 Apple_HFS /Volumes/Untitled`。
+  卷内读取 Test 得到 5400 字节，`touch` 返回只读文件系统。用
+  `hdiutil detach disk4` 弹出后，目录消失，卷清单降至 0 行。
+- 签名 HAP `b6abcbbfc4ab`。Finder 双击 `HG261230-Finder.DMG` 产生
+  `/Volumes/HGVolume`，接替挂载程序的 bash 在通知前收到宿主信号 9。
+  下次进入桌面时，旧卷及清单已经自动清理。
+- 签名 HAP `55ac082845fc`。限定前台优先级的继承范围后，再次双击同一文件，
+  日志依次出现 DiskImageMounter、sh、bash、notifyutil、sleep、open。
+  侧栏和桌面出现 HGVolume，并自动打开含 Applications 与 Sample 的新窗口。
+  通过来宾 `wc -c /Volumes/HGVolume/Sample.app/Contents/Alias` 读到 5400 字节。
+  在桌面选中卷按 ⌘E，窗口关闭，卷图标和挂载目录消失，卷清单降至 0 行。
+  后两次会话使用 `--min-free-mib 0`，其他阈值保持默认值。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含

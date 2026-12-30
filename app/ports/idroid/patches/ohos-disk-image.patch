@@ -1,0 +1,183 @@
+diff --git a/kernel/diskimage.cpp b/kernel/diskimage.cpp
+index afcb0ca841e745d8e21caad8cfef59d38ef98f4a..01d3335e7284db7a0623dea302e07d2e836c5bdb 100644
+--- a/kernel/diskimage.cpp
++++ b/kernel/diskimage.cpp
+@@ -2,6 +2,10 @@
+
+ #include "diskimage.h"
+
++#ifdef HONGUO_DISK_WORKER
++#include "ohos/disk_wire.h"
++#endif
++
+ #include <dirent.h>
+ #include <fcntl.h>
+ #include <ftw.h>
+@@ -164,6 +168,7 @@ int place_kind(const char* host) {
+   return kind;
+ }
+
++#ifndef HONGUO_DISK_WORKER
+ // fwprep beside ikernel: the app's libfwprep.so (its native libraries are ikernel's
+ // directory), or a host build's fwprep.
+ bool fwprep_path(char* out, size_t cap) {
+@@ -185,10 +190,22 @@ bool fwprep_path(char* out, size_t cap) {
+   return false;
+ }
+
++#endif
++
+ // Runs `fwprep dmg image dest`: 0, the volume's name and its size and free space, or an errno
+ // and fwprep's message.
+ int unpack(const char* image, const char* dest, std::string* name, uint64_t* size, uint64_t* free,
+            std::string* error) {
++#ifdef HONGUO_DISK_WORKER
++  // The HAP ships fwprep as a native child library, not a host executable.
++  std::string out;
++  int r = honguo::disk::unpack(path::root(), image, dest, &out);
++  if (r) {
++    *error = out.empty() ? "disk image worker unavailable" : out;
++    return d::err(r);
++  }
++  const int status = 0;
++#else
+   char prog[path::kMax];
+   if (!fwprep_path(prog, sizeof prog)) {
+     *error = "no fwprep to read disk images with";
+@@ -267,6 +284,7 @@ int unpack(const char* image, const char* dest, std::string* name, uint64_t* siz
+     } while (w < 0 && errno == EINTR);
+     if (w == pid) status = st;
+   }
++#endif
+   // Its records, a line each: "capacity TOTAL FREE", "volume NAME" (the rest of the line).
+   bool named = false;
+   for (size_t pos = 0; pos < out.size();) {
+diff --git a/kernel/proc.cpp b/kernel/proc.cpp
+index 9cace07fd8707902b74e0a0a598f729e0c5fea8e..392eb559b10629c47415cbff04cdc4db0879fab3 100644
+--- a/kernel/proc.cpp
++++ b/kernel/proc.cpp
+@@ -206,6 +206,9 @@ struct Proc {
+   bool defer_release;            // teardown began before host death was confirmed
+   bool exit_ready;               // on_exit can hand off to a surviving process
+   bool exit_reported;             // on_exit ran; host death is confirmed separately by the parent
++#ifdef HONGUO_DISK_WORKER
++  bool volume_notice;            // exec chain in diskimage::opening
++#endif
+   int32_t killed_by;              // who sent the SIGKILL ending it: a guest pid, kKilledByJetsam, 0 none
+   int32_t pid;
+   int32_t ppid;
+@@ -1173,6 +1176,9 @@ static void write_oom_score_adj(pid_t host, int score) {
+
+ static int process_score(const Proc& p, bool suspended) {
+ #ifdef __OHOS__
++#ifdef HONGUO_DISK_WORKER
++  if (!suspended && p.volume_notice) return 0;
++#endif
+   // login and shell jobs have no .app path. On the Pad classifying
+   // them as daemons lost login before it could start a shell. At exec
+   // and resume, only the actual tty foreground job gets desktop priority.
+@@ -1206,6 +1212,9 @@ void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_
+   {
+     shm::Hold h(g->lock);
+     Proc& me = self();
++#ifdef HONGUO_DISK_WORKER
++    me.volume_notice = honguo::volumeNotice(me.volume_notice, me.path, stored);
++#endif
+     snprintf(me.path, sizeof me.path, "%s", stored);
+     set_comm(me, stored);
+     me.image = img;
+@@ -3914,6 +3923,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
+     p.pid = pid;
+     p.ppid = self().pid;
+     p.parent_slot = g_self;
++#ifdef HONGUO_DISK_WORKER
++    p.volume_notice = self().volume_notice;
++#endif
+     p.pgid = self().pgid ? self().pgid : kProcessGroup;
+     p.sid = self().sid ? self().sid : kProcessGroup;
+     p.host_pgid = self().host_pgid;
+@@ -4266,6 +4278,9 @@ trap::Sys fork() {
+     p.pid = pid;
+     p.ppid = self().pid;
+     p.parent_slot = g_self;
++#ifdef HONGUO_DISK_WORKER
++    p.volume_notice = self().volume_notice;
++#endif
+     p.pgid = self().pgid ? self().pgid : kProcessGroup;
+     p.sid = self().sid ? self().sid : kProcessGroup;
+     p.host_pgid = self().host_pgid;
+diff --git a/tools/fwprep/hfs.go b/tools/fwprep/hfs.go
+index ddc2b0e9badb2ce3f6e5bad399ef2a0ee5110a0c..4bedc4c84490ec3613693a1e2af07391102bfa16 100644
+--- a/tools/fwprep/hfs.go
++++ b/tools/fwprep/hfs.go
+@@ -58,6 +58,12 @@ func dmgCmd(args []string) error {
+ 		return err
+ 	}
+ 	defer source.Close()
++	return unpackDisk(source, args[0], args[1], os.Stdout)
++}
++
++// Embedded hosts pass an already opened image and collect the same records
++// without replacing stdout or invoking a command-line process.
++func unpackDisk(source *os.File, label, dest string, output io.Writer) error {
+ 	q, err := imageQuarantine(int(source.Fd()))
+ 	if err != nil {
+ 		return err
+@@ -69,25 +75,24 @@ func dmgCmd(args []string) error {
+ 	if closer != nil {
+ 		defer closer()
+ 	}
+-	dest := args[1]
+ 	if part, n, ok := hfsPartition(disk, size); ok {
+ 		v, err := openHFS(part, n)
+ 		if err != nil {
+-			return fmt.Errorf("%s: %w", args[0], err)
++			return fmt.Errorf("%s: %w", label, err)
+ 		}
+ 		if err := v.extract(dest, q); err != nil {
+ 			return err
+ 		}
+ 		bs := int64(v.blockSize)
+-		fmt.Printf("capacity %d %d\n", int64(v.total)*bs, int64(v.free)*bs)
+-		fmt.Printf("volume %s\n", v.name)
++		fmt.Fprintf(output, "capacity %d %d\n", int64(v.total)*bs, int64(v.free)*bs)
++		fmt.Fprintf(output, "volume %s\n", v.name)
+ 		return nil
+ 	}
+ 	part, n, err := apfsPartition(disk, size)
+ 	if err != nil {
+-		return fmt.Errorf("%s: no HFS+ or APFS volume: %w", args[0], err)
++		return fmt.Errorf("%s: no HFS+ or APFS volume: %w", label, err)
+ 	}
+-	img := &image{path: args[0], source: part, size: n}
++	img := &image{path: label, source: part, size: n}
+ 	need, used, err := apfsUsed(img)
+ 	if err != nil {
+ 		return err
+@@ -102,14 +107,14 @@ func dmgCmd(args []string) error {
+ 	if err := markDownload(dest, q); err != nil {
+ 		return err
+ 	}
+-	name := strings.TrimSuffix(filepath.Base(args[0]), filepath.Ext(args[0]))
++	name := strings.TrimSuffix(filepath.Base(label), filepath.Ext(label))
+ 	if r, err := img.reader(); err == nil {
+ 		if vn := r.VolumeName(); vn != "" {
+ 			name = vn
+ 		}
+ 	}
+-	fmt.Printf("capacity %d %d\n", n, max(n-used, 0))
+-	fmt.Printf("volume %s\n", name)
++	fmt.Fprintf(output, "capacity %d %d\n", n, max(n-used, 0))
++	fmt.Fprintf(output, "volume %s\n", name)
+ 	return nil
+ }
+
+@@ -939,7 +944,7 @@ func (v *hfsVolume) extract(dest string, q []byte) error {
+ 					}
+ 				}
+ 				unlink(p)
+-				if err := os.Symlink(string(target), p); err != nil {
++				if err := guestSymlink(string(target), p); err != nil {
+ 					fail(err)
+ 				}
+ 			case e.kind == "hlnkhfs+":

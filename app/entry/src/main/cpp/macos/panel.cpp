@@ -2,6 +2,7 @@
 #include "panel.h"
 #include "aqua.h"
 #include "audio_link.h"
+#include "disk_broker.h"
 #include "panel_window.h"
 #include "panel_socket.h"
 #include "panel_wake.h"
@@ -36,6 +37,7 @@ struct Worker {
     // and notifications from the surface callback with channel.
     std::optional<PanelWake> wake;
     audio::Link sound;
+    disk::Broker disks;
     std::thread thread;
     ~Worker() { stop(); }
 };
@@ -136,6 +138,7 @@ void start(const std::string &home)
     running.store(true);
     worker.thread = std::thread(listenPanel, home + "/panel.sock", std::cref(*worker.wake));
     worker.sound.start(home);
+    worker.disks.start(home);
 }
 
 void stop()
@@ -144,6 +147,7 @@ void stop()
     if (!worker.thread.joinable()) return;
     worker.wake->notify();
     worker.sound.stop();
+    worker.disks.stop();
     worker.thread.join();
     std::lock_guard guard(channel);
     worker.wake.reset();

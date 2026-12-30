@@ -20,6 +20,19 @@ constexpr bool systemApplication(std::string_view path)
     return path.substr(end + suffix.size()) == path.substr(0, end);
 }
 
+constexpr std::string_view diskImageMounter =
+    "/System/Library/CoreServices/DiskImageMounter.app/Contents/MacOS/DiskImageMounter";
+
+// After a successful attach, iDroid replaces the mounter itself with a
+// short script. Losing bash between attaching and notifyutil leaves Finder
+// unaware of a live volume. Carry priority only through that exact chain.
+constexpr bool volumeNotice(bool inherited, std::string_view previous, std::string_view next)
+{
+    if (!inherited) return previous == diskImageMounter && next == "/bin/sh";
+    return next == "/bin/bash" || next == "/usr/bin/notifyutil" ||
+           next == "/bin/sleep" || next == "/usr/bin/open";
+}
+
 // The macOS login session spans several processes. Give its UI and
 // synchronous system-volume queries the same host priority as loginwindow
 // and WindowServer. Otherwise the host can kill the agent or its XPC
@@ -77,6 +90,9 @@ constexpr bool sessionUi(std::string_view executable)
         "Frameworks/ATS.framework/Versions/A/Support/fontd",
         "/System/Library/Frameworks/ApplicationServices.framework/Versions/A/"
         "Frameworks/ATS.framework/Versions/A/Support/fontworker",
+        // Finder starts this short-lived foreground helper when opening a
+        // disk image. Losing it before the open leaves no attach request.
+        diskImageMounter,
         "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
         "/System/Library/CoreServices/WallpaperAgent.app/Contents/MacOS/WallpaperAgent",
         "/System/Library/CoreServices/PreloginSystemBannerRenderer.app/Contents/MacOS/PreloginSystemBannerRenderer",

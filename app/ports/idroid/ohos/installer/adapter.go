@@ -367,3 +367,21 @@ func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C
 	}
 	return 0
 }
+
+//export HonguoAttachDisk
+func HonguoAttachDisk(home *C.char, pid, image C.int, label, output *C.char, capacity C.int) C.int {
+	prepareWorker()
+	// Keep a directory descriptor alive for sparse bundle Info.plist and bands.
+	src := os.NewFile(uintptr(image), fmt.Sprintf("/proc/self/fd/%d", image))
+	if src == nil {
+		return C.int(syscall.EBADF)
+	}
+	defer src.Close()
+	text, code := attachDisk(C.GoString(home), int(pid), src, C.GoString(label))
+	if output == nil || len(text) >= int(capacity) {
+		return C.int(syscall.EOVERFLOW)
+	}
+	dst := unsafe.Slice((*byte)(unsafe.Pointer(output)), int(capacity))
+	dst[copy(dst, text)] = 0
+	return C.int(code)
+}
