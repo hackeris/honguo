@@ -10,7 +10,7 @@ HarmonyOS API 26 平板已安装签名 HAP，能从原始 IPSW 在设备上安�
 
 ![鸿蒙 Pad 上运行的 macOS 桌面，Finder 显示应用程序，前台打开计算器](docs/images/macos-desktop.jpg)
 
-*HarmonyOS 平板实机截图，macOS 27.2.1。*
+*鸿果在 HarmonyOS 平板上运行 macOS 27.2.1，原生分辨率 2800 × 1840。*
 
 ## 移植源码
 
