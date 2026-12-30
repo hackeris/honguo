@@ -307,6 +307,19 @@ PSS，不能再加一次。`appPageTablesKiB` 单独汇总第二次进程表中�
 单位为微秒。这些阶段在进入 dyld 之前完成，未包含点击到换像、应用自行初始化或窗口显示。
 `host-exit` 只能记录经过客体退出路径的进程，判断 OOM 还需要设备内核日志。
 
+要比较服务启动和退出频率，分别保存两个会话的 `honguo-boot.log`，并选择同样的
+桌面分辨率、恢复的应用和测量起点。例如在 `app/` 下运行
+
+```bash
+python3 tools/measure_macos_services.py "$boot_log" --after idroid-mac-input --seconds 60
+```
+
+窗口从该程序首次 `host-exec` 到满 60 秒后的第一条内存采样。脚本按宿主 PID、
+来宾 PID 和程序名统计启动，排除中转的 xpcproxy。退出记录没有精确时间戳，
+`unannouncedSignal9` 按日志顺序统计窗口内未预告的宿主信号 9，可能包含窗口前
+已经启动的进程。缺少起点、采样不满或提前触发保护时返回错误。
+系统内存字段均为全机指标。用上面的 `measure_macos.py` 单独核对应用用量。
+
 ### 定位进程启动中的等待
 
 调试包可在启动桌面时加 `--time-guest TextEdit,Calculator`。对应 Ability 参数
