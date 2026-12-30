@@ -4,6 +4,7 @@
 #include "cache_gate.h"
 #ifdef HONGUO_DEBUG_FAULTS
 #include "log.h"
+#include "cache_profile.h"
 #endif
 #include "cache_pager.h"
 #include <algorithm>
@@ -150,6 +151,9 @@ inline bool protect(uintptr_t base, size_t length, int prot)
     if (!count || (prot != PROT_READ && prot != (PROT_READ | PROT_WRITE))) return false;
     auto *r = find(base);
     if (!r || r->base != base || r->length != length) return false;
+#ifdef HONGUO_DEBUG_FAULTS
+    cache_profile::Sample timing;
+#endif
     Guard guard;
     const size_t end = length / page;
     auto *p = state + r->start;
@@ -163,6 +167,9 @@ inline bool protect(uintptr_t base, size_t length, int prot)
     }
     r->current = prot;
     ++generation;
+#ifdef HONGUO_DEBUG_FAULTS
+    timing.finish(cache_profile::launch.protect);
+#endif
     return true;
 }
 
@@ -204,6 +211,9 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address, uint32_t esr)
     const auto *r = find(address);
     if (!r || (esr && (esr >> 26) != 0x24)) return false;
     const auto offset = (address - r->base) / page;
+#ifdef HONGUO_DEBUG_FAULTS
+    cache_profile::Sample timing;
+#endif
     Guard guard;
     if ((esr & (1u << 6)) && !(r->current & PROT_WRITE)) return false;
     auto &s = state[r->start + offset];
@@ -229,6 +239,9 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address, uint32_t esr)
         account(*r, r->start + j, false);
     }
     if (seen) seen->faults.fetch_add(1, std::memory_order_relaxed);
+#ifdef HONGUO_DEBUG_FAULTS
+    timing.finish(cache_profile::launch.data);
+#endif
     ++generation;
     return true;
 }

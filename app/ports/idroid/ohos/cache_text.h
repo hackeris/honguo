@@ -12,6 +12,7 @@
 #include <vector>
 #ifdef HONGUO_DEBUG_FAULTS
 #include "fetch_stats.h"
+#include "cache_profile.h"
 #include "cache_data.h"
 #endif
 #include <cstring>
@@ -237,6 +238,9 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address)
 #endif
     if (code != SEGV_ACCERR || address != pc || (pc & 3) || pc - base >= extent) return false;
     const size_t index = (pc - base) / page;
+#ifdef HONGUO_DEBUG_FAULTS
+    cache_profile::Sample timing;
+#endif
     Guard guard;
     if (pages[index] == Absent) return false;
     if (pages[index] == Live) return true; // another thread handled the same instruction fetch
@@ -249,12 +253,16 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address)
         if (!count) return false;
         memset(pages + first, Live, count);
 #ifdef HONGUO_DEBUG_FAULTS
+        timing.finish(cache_profile::launch.packed);
         if (history) history->activated.fetch_add(count, std::memory_order_relaxed);
 #endif
         publishedSinceRefresh += count;
     } else {
         if (!materialize(index)) return false;
         if (history) history->touch(index);
+#ifdef HONGUO_DEBUG_FAULTS
+        timing.finish(cache_profile::launch.cold);
+#endif
     }
 #ifdef HONGUO_DEBUG_FAULTS
     if (fetchStats) {

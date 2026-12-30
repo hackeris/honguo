@@ -137,6 +137,10 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
 只代表发送时的状态。升级后运行 `tests/mach_wait.cpp` 和 `tests/test_describe_stacks.py`，
 再在设备上检查收发合并、分离的向量缓冲区和事件循环纯接收。
 
+重放 `ohos-cache-profile.patch` 时，核对 `proc.cpp` 中的日志程序过滤已在进入 dyld
+之前生效。换像重置调试计数，普通派生不继承计时窗口。只在 `mach_msg2` 入口取样输出，
+不能在同步缺页处理中写日志。测试用 `tests/cache_profile.cpp` 复核并发、重置和到期。
+
 鸿蒙的 macOS 路径沿用硬件的 arm64e C 函数指针认证。`macos-pthread.patch`
 和 `ohos-signal-actions.patch` 对应两个转为程序计数器的位置。遵循
 [XNU 的信号结构转换](https://github.com/apple-oss-distributions/xnu/blob/main/bsd/kern/kern_sig.c)
