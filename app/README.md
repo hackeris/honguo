@@ -257,11 +257,12 @@ tools/run-debug-command.sh "$target" macos-desktop --services standard
 | 脚本参数 | Ability 参数名 | 默认 MiB | 含义 |
 | --- | --- | ---: | --- |
 | `--min-available-mib` | `honguoMinAvailableMiB` | 1450 | 系统 MemAvailable 低于该值时结束会话 |
-| `--min-free-mib` | `honguoMinFreeMiB` | 420 | 系统 MemFree 低于该值 |
+| `--min-free-mib` | `honguoMinFreeMiB` | 0 | 默认关闭。启用后检查系统 MemFree 是否低于该值 |
 | `--max-page-tables-mib` | `honguoMaxPageTablesMiB` | 408 | 系统 PageTables 达到该值 |
 | `--max-page-table-growth-mib` | `honguoMaxPageTableGrowthMiB` | 184 | 系统 PageTables 相对启动时的增量达到该值 |
 
-后三项中同时满足两项才结束会话。修改阈值保留最初的页表基线。每项为非负整数 MiB，
+后三项中同时满足两项才结束会话。默认只在两个页表阈值同时达到时触发这一组保护。
+修改阈值保留最初的页表基线。每项为非负整数 MiB，
 0 关闭该指标。降低可用内存门槛或提高页表门槛可能导致系统回收进程。
 Honguo 不拦截 `launchd` 的派生请求，也不按服务名延迟启动。
 

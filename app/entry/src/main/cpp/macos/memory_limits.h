@@ -8,7 +8,9 @@ namespace honguo {
 // Request and acknowledgement use the same units. Zero disables one
 // indicator for a debug session. Limits never affect guest job selection.
 struct MemoryLimits {
-    uint32_t minFreeMiB = 420;
+    // A warm Pad may transiently have under 420 MiB free while over 3 GiB
+    // remains available. Keep MemFree opt-in for reproducing pressure runs.
+    uint32_t minFreeMiB = 0;
     uint32_t minAvailableMiB = 1450;
     uint32_t maxPageTablesMiB = 408;
     uint32_t maxPageTableGrowthMiB = 184;

@@ -609,6 +609,23 @@ PSS 合计 3170370 KiB，当前组的 VmPTE 合计 210620 KiB。
 启动，调试 `status` 显示 `panel=2560x1682`、`displayError=0`。
 切换时使用同一数据盘，没有重新展开 IPSW。
 
+## 复查桌面退出阈值
+
+2026-12-30，SLG-W10。原生模式退出前一次采样的 MemFree 为 523764 KiB，
+153 毫秒后为 428068 KiB。当时 MemAvailable 仍有 3447808 KiB，
+全机 PageTables 从 167412 KiB 增至 358936 KiB。日志依次记录
+`stopped=1 reason=memory-free-growth` 和
+`supervisorError=12 phase=memory-free-growth cleanup=requested`。由鸿果结束会话。
+
+签名 HAP `852a706456e9` 在 Pad 覆盖安装成功。未传内存选项，第四版精简服务，
+自动分辨率。启动报告中的 minFreeMiB、minAvailableMiB、maxPageTablesMiB、
+maxPageTableGrowthMiB 依次为 0、1450、408、184。进入桌面后通过
+`macos-limits` 将 minFreeMiB 由 0 改为 1 再改回 0。同一进程依次确认
+`revision=1` 和 `revision=2`，其余值保持不变。
+
+主机压力测试重放本次与剪贴板测试时的两组退出采样，默认继续运行。
+手动启用 420 MiB 阈值会重现旧判定。低可用内存和两项页表保护仍能独立触发。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含

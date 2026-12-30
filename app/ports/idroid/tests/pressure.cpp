@@ -124,7 +124,31 @@ int main()
     assert(!defaults.reason(pad));
     pad.free = 400 * 1024;
     pad.tables = 390 * 1024;
-    assert(!strcmp(defaults.reason(pad), "memory-free-growth"));
+    assert(!defaults.reason(pad));
+    pad.tables = 408 * 1024;
+    assert(!strcmp(defaults.reason(pad), "memory-tables-growth"));
+
+    // Actual Pad samples at the ends of a clipboard transfer attempt and
+    // a native-resolution desktop. Both still had >3 GiB available.
+    auto replay = [&](uint64_t initial, uint64_t free, uint64_t available, uint64_t tables) {
+        Monitor session;
+        assert(!session.limits.minFreeMiB);
+        Memory now = m;
+        now.tables = initial;
+        assert(!session.reason(now));
+        now.tables = tables;
+        now.free = free;
+        now.available = available;
+        assert(!session.reason(now));
+        session.limits.minFreeMiB = 420;
+        assert(!strcmp(session.reason(now), "memory-free-growth"));
+        session.limits.minFreeMiB = 0;
+        assert(!session.reason(now));
+        now.available = 1450 * 1024 - 1;
+        assert(!strcmp(session.reason(now), "memory-available"));
+    };
+    replay(165664, 413640, 3606528, 357052);
+    replay(167412, 428068, 3447808, 358936);
     monitor.limits.minFreeMiB = UINT32_MAX;
     assert(!monitor.limits.valid());
     assert(!sample(m) && m.total);
