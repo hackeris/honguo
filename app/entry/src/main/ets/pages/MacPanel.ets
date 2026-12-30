@@ -42,6 +42,8 @@ export struct MacPanel {
   @Prop panelHeight: number = 0;
   @Prop showing: boolean = false;
   @Prop displayError: number = 0;
+  @Prop @Watch('downloadsChanged') downloadsVisible: boolean = false;
+  onDownloads: () => void = () => {};
   @State private widthVp: number = 1;
   @State private heightVp: number = 1;
   @StorageLink('macos-touch-mode') private mode: Input = Input.Touch;
@@ -112,7 +114,12 @@ export struct MacPanel {
     return this.ime.normal(() => mac.input(kind, a, b, x, y, ns, expected) === 0);
   }
 
+  private downloadsChanged(): void {
+    if (!this.downloadsVisible) this.focusPanel();
+  }
+
   private handleKey(event: KeyEvent): boolean {
+    if (this.downloadsVisible) return false;
     const usage = keyUsage(event.keyCode);
     if (this.clipboard) {
       if (usage !== 0x29) return false;
@@ -261,6 +268,11 @@ export struct MacPanel {
           this.release();
           this.keyboard = false;
           this.clipboard = this.connected;
+        },
+        onDownloads: () => {
+          this.release();
+          this.keyboard = false;
+          this.onDownloads();
         },
         onToggle: () => {
           this.release();

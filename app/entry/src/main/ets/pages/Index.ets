@@ -5,6 +5,7 @@ import { DEBUG_CONTROL_ENABLED } from '../host/DebugControl';
 import { failureText, installMac, installPhase, isActive, MacOperation } from '../host/MacSession';
 import { Diagnostics } from './Diagnostics';
 import { MacPanel } from './MacPanel';
+import { MacDownloads } from './MacDownloads';
 import { DesktopWindow } from '../host/DesktopWindow';
 
 const INK: string = '#132E2A';
@@ -20,6 +21,8 @@ struct Index {
   @State private picking: boolean = false;
   @State private error: string = '';
   @State private diagnostics: boolean = false;
+  @State private downloads: boolean = false;
+  @State private backAction: number = 0;
   @State private leanServices: boolean = false;
   private timer: number = -1;
   private filesDir: string = '';
@@ -36,6 +39,10 @@ struct Index {
   }
 
   onBackPress(): boolean {
+    if (this.downloads) {
+      ++this.backAction;
+      return true;
+    }
     if (this.diagnostics) {
       this.diagnostics = false;
       return true;
@@ -207,10 +214,13 @@ struct Index {
           Button('启动 macOS 桌面').id('start-macos').height(48).width('100%')
             .fontSize(17).backgroundColor(PINE)
             .onClick(() => this.run(MacOperation.Desktop))
+          Button('下载文件夹').id('mac-downloads').height(48).width('100%')
+            .fontSize(17).fontColor(PINE).backgroundColor('#E3EFE9')
+            .onClick(() => { this.downloads = true; })
           Text('桌面功能处于实验阶段。可先运行自检，检查命令解释器、系统版本和子进程。')
             .fontSize(16).lineHeight(25).fontColor(SECONDARY)
-          Button('运行系统自检').id('check-macos').height(48).width('100%')
-            .fontSize(17).fontColor(PINE).backgroundColor('#E3EFE9')
+          Button('运行系统自检').id('check-macos').height(44).width('100%')
+            .fontSize(16).fontColor(PINE).backgroundColor('#F1F5F3')
             .onClick(() => this.run(MacOperation.Shell))
           if (this.state.stage === 'exited' && this.state.generation > 0 && this.state.mode === MacOperation.Shell) {
             Text('自检通过\n' + this.state.output.trim()).id('macos-output').fontFamily('monospace')
@@ -229,12 +239,14 @@ struct Index {
     .constraintSize({ maxWidth: 590 }).width('100%').clip(true).borderRadius(24).backgroundColor(Color.White)
   }
 
-  build() {
+  @Builder
+  private Content() {
     Column() {
       if (this.state.mode === MacOperation.Desktop && isActive(this.state)) {
         MacPanel({ connected: this.state.connected, showing: this.state.frames > 0,
           connection: this.state.panelConnection, panelWidth: this.state.panelWidth,
-          panelHeight: this.state.panelHeight, displayError: this.state.displayError })
+          panelHeight: this.state.panelHeight, displayError: this.state.displayError,
+          downloadsVisible: this.downloads, onDownloads: () => { this.downloads = true; } })
       } else if (this.diagnostics) {
         this.Header()
         Diagnostics().layoutWeight(1)
@@ -250,5 +262,14 @@ struct Index {
       }
     }
     .width('100%').height('100%').backgroundColor(PAPER)
+  }
+
+  build() {
+    Stack() {
+      this.Content()
+      if (this.downloads) {
+        MacDownloads({ backAction: this.backAction, onClose: () => { this.downloads = false; } })
+      }
+    }.width('100%').height('100%')
   }
 }

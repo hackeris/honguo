@@ -20,6 +20,7 @@
 #endif
 
 namespace honguo {
+napi_value manageDownloads(napi_env env, napi_callback_info info);
 namespace {
 
 using Clock = std::chrono::steady_clock;
@@ -441,6 +442,7 @@ napi_value init(napi_env env, napi_value exports)
         {"clipboard", nullptr, panel::clipboard, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"beginUnicode", nullptr, panel::beginUnicode, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"unicodeState", nullptr, panel::unicodeState, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"downloads", nullptr, manageDownloads, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"install", nullptr, install, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"installed", nullptr, installed, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"start", nullptr, start, nullptr, nullptr, nullptr, napi_default, nullptr},

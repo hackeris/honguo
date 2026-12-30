@@ -52,3 +52,30 @@ export const clipboard: (connection: number, text?: string) => Promise<number | 
 export const beginUnicode: (connection: number) => Promise<number>;
 export const unicodeState: (connection: number, close: boolean) => number;
 export const status: () => SessionReport;
+
+export interface DownloadEntry {
+  name: string;
+  identity: string;
+  folder: boolean;
+  transferable: boolean;
+  size: number;
+  modified: number;
+}
+
+export interface DownloadTask {
+  action: 'list' | 'import' | 'export' | 'makeFolder' | 'rename' | 'remove';
+  folder: string;
+  name?: string;
+  identity?: string;
+  newName?: string;
+  fd?: number;
+}
+
+export interface DownloadResult {
+  status: number;
+  name: string;
+  entries: DownloadEntry[];
+  skipped: number;
+}
+
+export const downloads: (filesDir: string, task: DownloadTask) => Promise<DownloadResult>;

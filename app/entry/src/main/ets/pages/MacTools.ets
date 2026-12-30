@@ -21,6 +21,7 @@ export struct MacTools {
   onMode: (mode: Input) => void = () => {};
   onKeyboard: () => void = () => {};
   onClipboard: () => void = () => {};
+  onDownloads: () => void = () => {};
   onStop: () => void = () => {};
 
   @StorageProp('mac-fullscreen-available') private canToggle: boolean = false;
@@ -33,7 +34,7 @@ export struct MacTools {
   private startY: number = 0;
 
   private count(): number {
-    return this.canToggle ? 9 : 8;
+    return this.canToggle ? 10 : 9;
   }
 
   private diameter(): number {
@@ -105,6 +106,11 @@ export struct MacTools {
         active: false, tap: () => {
           this.open = false;
           this.onClipboard();
+        } })
+      this.Tool({ id: 'mac-downloads', icon: $r('sys.symbol.folder'), label: '下载文件夹',
+        active: false, tap: () => {
+          this.open = false;
+          this.onDownloads();
         } })
       if (this.canToggle) {
         this.Tool({ id: 'mac-fullscreen-toggle',

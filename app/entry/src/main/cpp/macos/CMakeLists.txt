@@ -2,7 +2,7 @@ get_filename_component(app_dir "${CMAKE_CURRENT_SOURCE_DIR}/../../../../.." ABSO
 set(port "${app_dir}/ports/idroid")
 set(store "${app_dir}/.generated/idroid")
 file(GLOB active CONFIGURE_DEPENDS "${store}/active")
-add_library(honguo SHARED client.cpp panel.cpp audio_link.cpp)
+add_library(honguo SHARED client.cpp panel.cpp audio_link.cpp download_store.cpp download_bridge.cpp)
 target_include_directories(honguo PRIVATE "${port}")
 target_compile_features(honguo PRIVATE cxx_std_17)
 target_compile_options(honguo PRIVATE -Wall -Wextra -fvisibility=hidden)

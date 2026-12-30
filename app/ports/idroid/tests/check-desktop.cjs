@@ -183,5 +183,5 @@ async function checkWindow() {
   console.log('desktop: aspect, drag, tablet gestures and buttons, immersive toggle, split, system maximize, recovery and stage replacement OK');
 }
 Promise.all([checkWindow(), require('./check-touch.cjs')(load), require('./check-clipboard.cjs')(load),
-  require('./check-ime.cjs')(load)])
+  require('./check-ime.cjs')(load), require('./check-downloads.cjs')(load)])
   .catch(e => { console.error(e); process.exitCode = 1; });

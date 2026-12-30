@@ -165,6 +165,17 @@ SOCK_SEQPACKET 控制连接读取 `SO_PEERCRED`，不接受请求提供的进程
 先跑 `tests/check-desktop.cjs`、`tests/aqua.cpp` 和 `tests/panel.cpp`，
 再用真机复查换输入源、失焦、重复打开输入法以及切回快捷键。
 
+下载文件夹由 `MacDownloads.ets` 和 `DownloadPicker.ets` 组合应用内目录与系统选择器。
+合并上游时，复核 `IosFiles.java`、`IosFileTree.java`、`MacApps.java` 中的根目录、
+文件命名和链接策略。鸿蒙没有注册 Android 的文档提供器。原生层在应用文件目录下逐级
+打开 `macos/root/Users/darwin/Downloads`，只接受系统选择器已打开的外部描述符。
+本端暂不提供其他应用直接编辑或跟随目录内链接的能力。新建和导入给重名文件编号，
+重命名拒绝覆盖，删除需要单独确认。链接和多硬链接文件不参与导出。
+
+运行 `tests/check-abi.sh` 和 `node tests/check-desktop.cjs`，再从真机启动页导出一个文稿，
+在同一目录导回并比对摘要。用 Finder 打开副本，在悬浮工具中取消一次系统选择器，
+检查焦点和外接输入。测试时只删除本次创建的文件。
+
 HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
 先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
 编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。
