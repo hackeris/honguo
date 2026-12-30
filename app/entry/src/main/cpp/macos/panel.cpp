@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "panel.h"
 #include "aqua.h"
+#include "audio_link.h"
 #include "panel_window.h"
 #include "panel_socket.h"
 #include "panel_wake.h"
@@ -34,6 +35,7 @@ struct Worker {
     // Owned for the entire thread lifetime. Guard allocation, destruction
     // and notifications from the surface callback with channel.
     std::optional<PanelWake> wake;
+    audio::Link sound;
     std::thread thread;
     ~Worker() { stop(); }
 };
@@ -133,6 +135,7 @@ void start(const std::string &home)
     worker.wake.emplace();
     running.store(true);
     worker.thread = std::thread(listenPanel, home + "/panel.sock", std::cref(*worker.wake));
+    worker.sound.start(home);
 }
 
 void stop()
@@ -140,6 +143,7 @@ void stop()
     running.store(false);
     if (!worker.thread.joinable()) return;
     worker.wake->notify();
+    worker.sound.stop();
     worker.thread.join();
     std::lock_guard guard(channel);
     worker.wake.reset();
@@ -162,6 +166,17 @@ void status(napi_env env, napi_value target)
     napi_set_named_property(env, target, "displayError", result(env, lastError.load()));
 }
 
+napi_value foreground(napi_env env, napi_callback_info info)
+{
+    napi_value value;
+    size_t count = 1;
+    bool shown = false;
+    if (napi_get_cb_info(env, info, &count, &value, nullptr, nullptr) != napi_ok || count != 1 ||
+        napi_get_value_bool(env, value, &shown) != napi_ok) return result(env, -EINVAL);
+    worker.sound.foreground(shown);
+    return result(env, 0);
+}
+
 napi_value surface(napi_env env, napi_callback_info info)
 {
     napi_value values[2];
@@ -177,6 +192,7 @@ napi_value surface(napi_env env, napi_callback_info info)
     if (parsed.ec != std::errc{} || parsed.ptr != text + length || !id) return result(env, -EINVAL);
     if (attached) surfaceId.store(id);
     else if (!surfaceId.compare_exchange_strong(id, 0)) return result(env, 0);
+    worker.sound.surface(attached);
     revision.fetch_add(1);
     std::lock_guard guard(channel);
     if (worker.wake) worker.wake->notify();

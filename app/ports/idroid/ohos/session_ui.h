@@ -32,6 +32,15 @@ constexpr bool sessionUi(std::string_view executable)
         // The Aqua agent is part of the active session's input path. If it
         // is reclaimed, direct taps cannot query the menu or switch layouts.
         "/usr/libexec/idroid-mac-input",
+        // On macOS the driver helper, not coreaudiod, holds /dev/idroid-audio.
+        // Reclaiming it drops the speaker mid-stream or fails AudioQueueStart.
+        // Keep just this system helper at coreaudiod's active priority.
+        "/System/Library/Frameworks/CoreAudio.framework/Versions/A/XPCServices/"
+        "com.apple.audio.Core-Audio-Driver-Service.helper.xpc/Contents/MacOS/"
+        "com.apple.audio.Core-Audio-Driver-Service.helper",
+        // AudioToolbox's synchronous XPC lookup is also on the play path.
+        // Losing the registry caused afplay to retry at 10 s intervals.
+        "/System/Library/Frameworks/AudioToolbox.framework/AudioComponentRegistrar",
         "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
         "SecurityAgent.bundle/Contents/MacOS/SecurityAgent",
         "/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"

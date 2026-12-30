@@ -426,6 +426,7 @@ napi_value init(napi_env env, napi_value exports)
         OH_LOG_Print(LOG_APP, LOG_WARN, 0, "HonguoChild", "exit callback error=%{public}d", int(error));
 #endif
     const napi_property_descriptor props[] = {
+        {"foreground", nullptr, panel::foreground, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"surface", nullptr, panel::surface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"input", nullptr, panel::event, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"menuHeight", nullptr, panel::menuHeight, nullptr, nullptr, nullptr, napi_default, nullptr},

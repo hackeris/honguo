@@ -30,20 +30,22 @@ public:
         while (write(fd, &one, sizeof one) < 0 && errno == EINTR) {}
     }
 
-    enum class Event { Input, Change, Timeout, Closed };
+    enum class Event { Input, Change, Timeout, Closed, Auxiliary };
 
-    Event wait(int socket, int timeout = -1) const
+    Event wait(int socket, int timeout = -1, int auxiliary = -1) const
     {
         // Keep a bounded fallback if the session could not allocate eventfd.
         if (fd < 0 && timeout < 0) timeout = 48;
-        pollfd fds[] = {{socket, POLLIN, 0}, {fd, POLLIN, 0}};
-        const int ready = poll(fds, 2, timeout);
+        pollfd fds[] = {{socket, POLLIN, 0}, {fd, POLLIN, 0}, {auxiliary, POLLIN, 0}};
+        const int ready = poll(fds, auxiliary < 0 ? 2 : 3, timeout);
         if (ready < 0) return errno == EINTR ? Event::Change : Event::Closed;
         if (!ready) return Event::Timeout;
         if (fds[1].revents & POLLIN) {
             uint64_t count;
             while (read(fd, &count, sizeof count) < 0 && errno == EINTR) {}
         }
+        // Read volume changes before the next batch of audio samples.
+        if (fds[2].revents) return Event::Auxiliary;
         // Drain input even if a surface change or peer close arrived with it.
         if (fds[0].revents & POLLIN) return Event::Input;
         if (fds[0].revents || !(fds[1].revents & POLLIN)) return Event::Closed;

@@ -41,6 +41,7 @@ export const setLimits: (limits: MemoryLimits) => number;
 export const install: (filesDir: string, imageFD: number) => number;
 export const installed: (filesDir: string) => boolean;
 export const stop: () => number;
+export const foreground: (shown: boolean) => number;
 export const surface: (id: string, attached: boolean) => number;
 export const input: (kind: number, a: number, b: number, x: number, y: number,
   monotonicNs?: number, connection?: number) => number;

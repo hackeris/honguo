@@ -323,9 +323,11 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 		"com.apple.tccd": true, "com.apple.imklaunchagent": true,
 		"com.apple.TextInputMenuAgent": true, "com.apple.replayd": true, "com.apple.dasd": false,
 		"com.apple.universalaccessd": true, "com.apple.accountsd": true,
+		"com.apple.audio.coreaudiod": false, "com.apple.audio.AudioComponentRegistrar": true,
+		"com.apple.audiomxd": false, "com.apple.audio.systemsoundserverd": false,
 	}
 	omitted := map[string]bool{
-		"com.apple.audio.coreaudiod": false, "com.apple.chronod": true, "com.apple.usernoted": true,
+		"com.apple.usbaudiod": false, "com.apple.chronod": true, "com.apple.usernoted": true,
 		"com.apple.usernotificationsd": true, "com.apple.liveactivitiesd": true, "com.apple.calaccessd": true,
 		"com.apple.donotdisturbd": true, "com.apple.replicatord": true, "com.apple.duetexpertd": true,
 	}
@@ -359,7 +361,7 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 	}
 	version := macLaunchdPruneVersion
 	if err := withServiceProfile(true, func() error { return syscall.EIO }); err != syscall.EIO ||
-		macLaunchdPruneVersion != version || macDisabledDaemons["com.apple.audio.coreaudiod"] {
+		macLaunchdPruneVersion != version || macDisabledDaemons["com.apple.usbaudiod"] {
 		t.Fatal("service rules leaked after error")
 	}
 	for _, lean := range []bool{false, true, true, false} {

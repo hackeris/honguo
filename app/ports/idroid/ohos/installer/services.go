@@ -8,13 +8,11 @@ import (
 
 // Only the guest's launchd jobs are affected. Keep the original jobs in
 // fwprep's .orig files so changing the option never requires a new IPSW.
+// Keep coreaudiod, the component registry and the normal sound output
+// path. The Mac's iDroidAudio driver owns the local speaker endpoint.
 var leanDaemons = []string{
-	"com.apple.audio.coreaudiod",
-	"com.apple.audio.AudioComponentRegistrar",
-	"com.apple.audio.systemsoundserverd",
 	"com.apple.audio.isolated.historicalaudiod",
 	"com.apple.audio.isolated.micactivityd",
-	"com.apple.audiomxd",
 	"com.apple.audioanalyticsd",
 	"com.apple.usbaudiod",
 	"com.apple.mediaremoted",
@@ -34,7 +32,6 @@ var leanDaemons = []string{
 }
 
 var leanAgents = []string{
-	"com.apple.audio.AudioComponentRegistrar",
 	"com.apple.bluetoothaudiod",
 	"com.apple.mediaremoteagent",
 	"com.apple.wifi.WiFiAgent",
@@ -80,6 +77,6 @@ func withServiceProfile(lean bool, refresh func() error) error {
 	for _, label := range leanAgents {
 		macDisabledAgents[label] = true
 	}
-	macLaunchdPruneVersion = strings.TrimSuffix(version, "\n") + "+honguo-lean-3\n"
+	macLaunchdPruneVersion = strings.TrimSuffix(version, "\n") + "+honguo-lean-4\n"
 	return refresh()
 }

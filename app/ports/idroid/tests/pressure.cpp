@@ -15,6 +15,12 @@ static_assert(!honguo::sessionUi("/Applications/CoreServicesUIAgent.app/Contents
 static_assert(honguo::sessionUi("/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/UIKitSystem"));
 static_assert(!honguo::sessionUi("/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/Helper"));
 static_assert(honguo::sessionUi("/usr/libexec/storagekitd"));
+static_assert(honguo::sessionUi("/System/Library/Frameworks/CoreAudio.framework/Versions/A/XPCServices/"
+                                "com.apple.audio.Core-Audio-Driver-Service.helper.xpc/Contents/MacOS/"
+                                "com.apple.audio.Core-Audio-Driver-Service.helper"));
+static_assert(!honguo::sessionUi("/Users/darwin/com.apple.audio.Core-Audio-Driver-Service.helper"));
+static_assert(honguo::sessionUi("/System/Library/Frameworks/AudioToolbox.framework/AudioComponentRegistrar"));
+static_assert(!honguo::sessionUi("/Users/darwin/AudioComponentRegistrar"));
 static_assert(honguo::sessionUi("/System/Library/Frameworks/ApplicationServices.framework/Versions/A/"
                                 "Frameworks/PrintCore.framework/Versions/A/printtool"));
 static_assert(!honguo::sessionUi("/Users/darwin/printtool"));

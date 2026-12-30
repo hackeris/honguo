@@ -31,6 +31,18 @@ static void checkWake()
     char value;
     assert(read(fd[1], &value, 1) == 1 && value == 'x');
     assert(wake.wait(fd[1], 0) == Event::Timeout);
+    int aux[2];
+    assert(!socketpair(AF_UNIX, SOCK_STREAM | SOCK_NONBLOCK, 0, aux));
+    assert(write(fd[0], "a", 1) == 1 && write(aux[0], "v", 1) == 1);
+    close(aux[0]);
+    wake.notify();
+    assert(wake.wait(fd[1], 0, aux[1]) == Event::Auxiliary);
+    assert(read(aux[1], &value, 1) == 1 && value == 'v');
+    assert(wake.wait(fd[1], 0, aux[1]) == Event::Auxiliary);
+    assert(read(aux[1], &value, 1) == 0);
+    close(aux[1]);
+    assert(wake.wait(fd[1], 0) == Event::Input);
+    assert(read(fd[1], &value, 1) == 1 && value == 'a');
     for (int socket : {-1, fd[1]}) {
         std::thread worker([&] { assert(wake.wait(socket, 3000) == Event::Change); });
         wake.notify();

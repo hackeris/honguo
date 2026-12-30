@@ -172,6 +172,16 @@ python3 app/ports/idroid/tests/run-vm.py --kernel "$LINUX_IMAGE" --ikernel "$IKE
 测试含 `/root` 目录的系统盘，写入只发生在 QEMU 临时快照。virtio_blk 内置时省略
 `--module`。Linux 结果和 Pad 结果分开记录。
 
+### 音频接口
+
+更新前后对照上游 `guest/audio/idroid_audio.c`、`kernel/hostlink.cpp` 与
+`app/src/dev/idroid/panel` 中的 `AudioLink`、`AudioIdlePolicy` 和 `VolumeLink`。
+检查驱动所属进程、IDAU 格式头、整帧边界、IDVL 与 IDVR 回放和音量默认值。
+HarmonyOS 的输出位于 `entry/src/main/cpp/macos/audio_link.cpp`，使用 OHAudio 回调取样。
+服务名单有调整时，同时检查标准与精简配置和旧缓存迁移。
+`tests/audio_stream.cpp` 覆盖协议、音频队列、中断和空闲策略，无法验证真机渲染器。
+真机验收需在两个配置下分别用终端播放低电平测试样本，核对退出状态、非零帧和设备播放位置。
+
 ## 更新上游
 
 1. 在独立的版本跟踪检出中抓取目标版本，检查提交历史、许可和 macOS 支持范围。
