@@ -66,8 +66,10 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
    `KERNEL_VENDOR/PROCESS_KILL` 的 `OOM_KILLER`。在 Pad 上提前用 `hilog -t kmsg` 保存实时日志，
    确认时间戳在更新。`[RSM][SIG]` 可以核对宿主信号的发送方，区分应用清理和系统终止。
 3. `gpu-return` 表示图形子进程回报结束，`gpu-exit` 表示控制连接断开。
-   桌面会话优先按 iDroid 的恢复规则重启，重启后需要重新登录。GPU 子进程自发退出的
-   来源、桌面壁纸与菜单栏偶发缺失仍在排查。
+   Pad 切到后台时可能先失去图形子进程，随后鸿果按 iDroid 的恢复规则重启桌面，
+   重启后需要重新登录。复现时用 `AppLifeCycleManager` 的 `onProcessDied` 和
+   `restarting desktop` 核对同一个图形 PID。图形进程退出的直接原因仍待确认。
+   桌面壁纸与菜单栏也可能偶发缺失。
 4. `queue recovery cut=1` 表示切断了归属异常的消息链接。仅校正数量或尾指针时
    `cut=0`。同时检查共享分配器截断、宿主故障和对应进程的启动时间。
 5. 应用启动慢时，分别测点击到换像、换像到窗口可见。用 `--time-guest` 与
