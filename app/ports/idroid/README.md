@@ -221,6 +221,8 @@ HONGUO_TEST_DMG_DIR="$PWD/.generated/test-dmg" bash ports/idroid/build-installer
   "$(python3 ports/idroid/upstream.py resolve)" --test
 ```
 
+### AppKit 计数器
+
 同样在 `app` 目录运行 `python3 ports/idroid/tests/appkit/build.py`，可用 DevEco SDK
 的 Clang 和 LLD 生成可交互的 AppKit 计数器。它在本地声明所用的接口和链接符号，
 由来宾的系统框架实现。输出位于 `.generated/idroid/build/guest-appkit/HGCT.dmg`，
@@ -237,6 +239,8 @@ ARM64 类型、类和常量字符串段，再核对挂载和提取两条路径�
 两个参数可组合。测试前确认没有同名应用。用 Finder 在镜像中将 HGCT 拖到
 Applications，弹出卷后从 Applications 双击。按两次 Add 1 应显示 2，默认版本
 点 Done 退出。含自定义类的版本关闭窗口退出。验收时区分镜像内启动和复制后启动。
+
+### Finder 与 hdiutil
 
 Finder 和 `hdiutil` 有独立的磁盘映像路径。`ohos-disk-image.patch` 把原来的
 `fwprep dmg` 拆出接收已打开镜像的 `unpackDisk`，保留命令行入口和返回记录格式。
