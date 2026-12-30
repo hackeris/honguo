@@ -241,6 +241,9 @@ Finder 和 `hdiutil` 有独立的磁盘映像路径。`ohos-disk-image.patch` �
 核对 `ohos/disk_wire.h` 和 `ohos/installer/disk.go` 中的 `.idroid-attach-` 前缀。
 当上游改变 `diskimage::opening` 启动的通知脚本时，同步核对 `proc.cpp` 的 fork、
 spawn 和 exec，以及 `ohos/session_ui.h` 中通知链的路径。普通 shell 不继承挂载进程的优先级。
+Finder 可能将创建目标、预估大小和执行复制委托给 `DesktopServicesHelper`。该进程
+运行时沿用桌面优先级。升级后若它的路径或生命周期改变，用上面的计数器检查复制、
+弹出和启动，确认设备实际使用的执行路径和退出状态。
 运行 `tests/check-abi.sh` 和安装器的 `--test`，用上面生成的 `Finder.DMG` 检查
 Finder 以及 `hdiutil attach`，核对只读访问、弹出后挂载列表、重启后的清理。
 

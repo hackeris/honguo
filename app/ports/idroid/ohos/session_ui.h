@@ -93,6 +93,12 @@ constexpr bool sessionUi(std::string_view executable)
         // Finder starts this short-lived foreground helper when opening a
         // disk image. Losing it before the open leaves no attach request.
         diskImageMounter,
+        // Finder hands drag-to-install and other interactive copies to this
+        // on-demand helper. On the Pad, losing it after mkdir left an empty
+        // .app and Finder error -8003. Match its system path only. Other
+        // copies made by this same helper also get the session's priority.
+        "/System/Library/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/"
+        "Resources/DesktopServicesHelper",
         "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
         "/System/Library/CoreServices/WallpaperAgent.app/Contents/MacOS/WallpaperAgent",
         "/System/Library/CoreServices/PreloginSystemBannerRenderer.app/Contents/MacOS/PreloginSystemBannerRenderer",
