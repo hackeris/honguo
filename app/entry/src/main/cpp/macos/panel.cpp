@@ -13,6 +13,12 @@
 #include <mutex>
 #include <optional>
 #include <thread>
+#ifdef HONGUO_TEST_ROOT
+#include <algorithm>
+#include <chrono>
+#include <hilog/log.h>
+#include <pthread.h>
+#endif
 
 namespace honguo::panel {
 namespace {
@@ -43,6 +49,52 @@ struct Worker {
 };
 Worker worker;
 
+#ifdef HONGUO_TEST_ROOT
+struct FrameTiming {
+    using Clock = std::chrono::steady_clock;
+    using Micros = std::chrono::microseconds;
+
+    Clock::time_point start = Clock::now();
+    Clock::time_point lastFrame{};
+    uint32_t decoded = 0, presented = 0, failed = 0;
+    Micros receiveTime{}, presentTime{}, longestPresent{}, longestGap{};
+
+    void received(Clock::time_point before, uint32_t frames)
+    {
+        const auto now = Clock::now();
+        receiveTime += std::chrono::duration_cast<Micros>(now - before);
+        if (frames) {
+            decoded += frames;
+            if (lastFrame != Clock::time_point{})
+                longestGap = std::max(longestGap, std::chrono::duration_cast<Micros>(now - lastFrame));
+            lastFrame = now;
+        }
+    }
+
+    void flushed(Clock::time_point before, int error)
+    {
+        const auto now = Clock::now();
+        const auto duration = std::chrono::duration_cast<Micros>(now - before);
+        presentTime += duration;
+        longestPresent = std::max(longestPresent, duration);
+        if (error) ++failed;
+        else ++presented;
+        if (now - start < std::chrono::seconds(2)) return;
+
+        const auto time = std::chrono::duration_cast<std::chrono::milliseconds>(now.time_since_epoch());
+        const auto period = std::chrono::duration_cast<Micros>(now - start);
+        OH_LOG_Print(LOG_APP, LOG_INFO, 0, "HonguoPanel",
+            "ms=%{public}lld periodUs=%{public}lld decoded=%{public}u presented=%{public}u failed=%{public}u "
+            "receiveUs=%{public}lld presentUs=%{public}lld maxPresentUs=%{public}lld maxFrameGapUs=%{public}lld",
+            static_cast<long long>(time.count()), static_cast<long long>(period.count()),
+            decoded, presented, failed, static_cast<long long>(receiveTime.count()),
+            static_cast<long long>(presentTime.count()), static_cast<long long>(longestPresent.count()),
+            static_cast<long long>(longestGap.count()));
+        *this = {now, lastFrame};
+    }
+};
+#endif
+
 void receive(int fd, const PanelWake &wake)
 {
     Decoder decoder;
@@ -50,6 +102,7 @@ void receive(int fd, const PanelWake &wake)
     unsigned seen = 0;
 #ifdef HONGUO_TEST_ROOT
     uint32_t checked = 0;
+    FrameTiming timing;
 #endif
     while (running.load()) {
         const unsigned now = revision.load();
@@ -60,8 +113,14 @@ void receive(int fd, const PanelWake &wake)
         }
         const uint64_t id = surfaceId.load();
         if (id && decoder.dirty && decoder.frames) {
+#ifdef HONGUO_TEST_ROOT
+            const auto before = FrameTiming::Clock::now();
+#endif
             int rc = window.present(id, decoder);
             lastError.store(rc);
+#ifdef HONGUO_TEST_ROOT
+            timing.flushed(before, rc);
+#endif
             if (!rc) {
 #ifdef HONGUO_TEST_ROOT
                 if (!firstVariedFrame.load() && decoder.power && decoder.frames != checked) {
@@ -78,7 +137,14 @@ void receive(int fd, const PanelWake &wake)
         const auto event = wake.wait(fd, retry ? 16 : -1);
         if (!running.load() || event == PanelWake::Event::Closed) break;
         if (event != PanelWake::Event::Input) continue;
+#ifdef HONGUO_TEST_ROOT
+        const auto before = FrameTiming::Clock::now();
+        const auto frames = decoder.frames;
+#endif
         const int rc = readPanel(fd, decoder);
+#ifdef HONGUO_TEST_ROOT
+        timing.received(before, decoder.frames - frames);
+#endif
         if (rc) {
             if (rc != -EPIPE) lastError.store(rc);
             break;
@@ -88,6 +154,9 @@ void receive(int fd, const PanelWake &wake)
 
 void listenPanel(std::string path, const PanelWake &wake)
 {
+#ifdef HONGUO_TEST_ROOT
+    pthread_setname_np(pthread_self(), "mac-panel");
+#endif
     while (running.load()) {
         int fd = connectPanel(path);
         if (fd >= 0) {

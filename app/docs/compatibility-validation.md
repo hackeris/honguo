@@ -63,7 +63,8 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
    `after-exit` 表示它先观察到桌面主进程结束。对于单个来宾进程，`ended by pid` 记录了
    发送终止信号的来宾 PID，`jetsam` 记录来宾内存回收。`ended without notice: host signal 9`
    只有宿主终止状态。确认宿主 OOM 时按时间和宿主 PID 核对设备回收记录，例如
-   `KERNEL_VENDOR/PROCESS_KILL` 的 `OOM_KILLER`。
+   `KERNEL_VENDOR/PROCESS_KILL` 的 `OOM_KILLER`。在 Pad 上提前用 `hilog -t kmsg` 保存实时日志，
+   确认时间戳在更新。`[RSM][SIG]` 可以核对宿主信号的发送方，区分应用清理和系统终止。
 3. `gpu-return` 表示图形子进程回报结束，`gpu-exit` 表示控制连接断开。
    桌面会话优先按 iDroid 的恢复规则重启，重启后需要重新登录。GPU 子进程自发退出的
    来源、桌面壁纸与菜单栏偶发缺失仍在排查。
@@ -72,6 +73,10 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
 5. 应用启动慢时，分别测点击到换像、换像到窗口可见。用 `--time-guest` 与
    `macos-stacks` 对照来宾主线程和 Mach 接收。单次堆栈和一条慢调用无法代表正常延迟。
    [启动等待的采样口径](../README.md#定位桌面启动等待)
+6. 使用调试版复现画面卡顿时，通过 `hilog -T HonguoPanel` 读取宿主显示采样。`decoded`
+   和 `presented` 分别统计收到的帧与成功提交到 NativeWindow 的次数。`receiveUs` 和
+   `presentUs` 分别累计读取解码和提交耗时，`maxFrameGapUs` 记录相邻收帧的最长间隔。
+   用同样的交互比较采样窗口，静止画面的帧间隔可能自然变长。
 
 ## iDroid 宿主与自有 Mach-O
 
