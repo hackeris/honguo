@@ -69,3 +69,19 @@ export function fileSize(bytes: number): string {
   if (bytes < 1073741824) return (bytes / 1048576).toFixed(1) + ' MiB';
   return (bytes / 1073741824).toFixed(2) + ' GiB';
 }
+
+export function canExtractApps(folder: string, item: DownloadEntry): boolean {
+  return !folder.length && item.transferable && !item.folder && !item.name.startsWith('.') &&
+    item.name.toLowerCase().endsWith('.dmg');
+}
+
+export function extractError(status: number): string {
+  switch (status) {
+    case -17: return '同名文件夹或文件已存在。请先重命名，再提取应用。';
+    case -61: return '镜像顶层没有找到可提取的 .app 应用。';
+    case -74:
+    case -95: return '无法提取此镜像。请使用完整、未加密的单个 DMG 文件。';
+    case -5: return '提取未完成，请检查镜像并重试。';
+    default: return downloadError(status);
+  }
+}

@@ -176,6 +176,22 @@ SOCK_SEQPACKET 控制连接读取 `SO_PEERCRED`，不接受请求提供的进程
 在同一目录导回并比对摘要。用 Finder 打开副本，在悬浮工具中取消一次系统选择器，
 检查焦点和外接输入。测试时只删除本次创建的文件。
 
+“提取应用”使用独立的 `RunHonguoExtractor`，与桌面状态分离。
+`ohos-mac-apps.patch` 在 `tools/fwprep/macapps.go` 中保留命令行的默认文件操作，
+允许安装器在镜像打开后核对文件身份，使用 `os.Root` 操作单个应用中的模拟链接。
+合并时核对 `MacApps.java` 中的筛选规则、错误分类，以及 `appWriter` 对顶层目录、
+链接、隔离属性、容量和原子发布的处理。不要把用户 DMG 发给固件安装或解密流程。
+
+从 app 目录运行下列测试可同时生成供设备验证的合成 HFS+ 镜像。它们复用上游
+`appFixture`，可执行文件只填充重复字节。用它们检查提取和 Finder 文件访问，
+不能用来验收第三方应用启动。
+
+```sh
+mkdir -p .generated/test-dmg
+HONGUO_TEST_DMG_DIR="$PWD/.generated/test-dmg" bash ports/idroid/build-installer.sh \
+  "$(python3 ports/idroid/upstream.py resolve)" --test
+```
+
 HAP 安装器依赖上游 `tools/fwprep/go.mod` 指定的 Go 1.26、CGO 编译器和 `patch`。
 先准备[客体工具](gpu/README.md)，再运行安装器测试。测试在构建目录的临时副本中
 编译，保留原始模块缓存和 Go 工具链。实际安装和运行还需要在 Pad 上验收。

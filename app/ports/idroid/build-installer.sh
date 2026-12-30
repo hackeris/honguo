@@ -18,6 +18,7 @@ trap 'rm -rf -- "$work"' EXIT
 # Build in a disposable module. The upstream checkout remains verifiable.
 cp -R "$1/tools/fwprep" "$work/module"
 cp "$port/ohos/installer/adapter.go" "$work/module/honguo.go"
+cp "$port/ohos/installer/macapps.go" "$work/module/honguo_macapps.go"
 cp "$port/ohos/installer/links.go" "$work/module/honguo_links.go"
 cp "$port/ohos/installer/dock.go" "$work/module/honguo_dock.go"
 cp "$port/ohos/installer/services.go" "$work/module/honguo_services.go"
@@ -50,6 +51,7 @@ print("const honguoBaseline = " + json.dumps(json.dumps(baseline)))
 PY
 if [[ "$2" == --test ]]; then
     cp "$port/tests/installer_test.go" "$work/module/honguo_test.go"
+    cp "$port/tests/macapps_test.go" "$work/module/honguo_macapps_test.go"
     CGO_CFLAGS="-DHONGUO_HOST_TEST" sh "$work/module/with-apfs.sh" test ./...
     exit
 fi

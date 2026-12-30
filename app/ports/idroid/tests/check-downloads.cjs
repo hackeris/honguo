@@ -9,7 +9,7 @@ module.exports = async function checkDownloads(load) {
   const uri = 'file://docs/Download/' + encodeURIComponent(entry.name);
   const log = [];
   let selected = [uri], fail = false;
-  const { DownloadPicker, downloadError, fileSize } = load('DownloadPicker.ets', {
+  const { DownloadPicker, canExtractApps, downloadError, extractError, fileSize } = load('DownloadPicker.ets', {
     '@kit.CoreFileKit': {
       fileUri: { FileUri: class {
         constructor(input) { this.name = decodeURIComponent(input.split('/').at(-1)); }
@@ -69,9 +69,20 @@ module.exports = async function checkDownloads(load) {
   assert.deepEqual(await picker.select(), []);
   assert.equal(await picker.save('', entry), undefined);
   assert.deepEqual(log, []);
+  const image = { name: '果子.DmG', folder: false, transferable: true };
+  assert(canExtractApps('', image));
+  assert(!canExtractApps('Other', image));
+  assert(!canExtractApps('', { ...image, name: '.hidden.dmg' }));
+  assert(!canExtractApps('', { ...image, name: 'stale.dmg.part' }));
+  assert(!canExtractApps('', { ...image, folder: true }));
+  assert(!canExtractApps('', { ...image, transferable: false }));
+  assert.match(extractError(-17), /同名/);
+  assert.match(extractError(-61), /顶层/);
+  assert.match(extractError(-95), /未加密/);
+  assert.match(extractError(-28), /空间/);
   assert.match(downloadError(-28), /空间/);
   assert.match(downloadError(-116), /刷新/);
   assert.equal(fileSize(0), '0 B');
   assert.equal(fileSize(5 * 2 ** 30), '5.00 GiB');
-  console.log('Downloads: picker, Unicode, access modes, cancellation and descriptor ownership OK');
+  console.log('Downloads: picker, Unicode, DMG eligibility, access modes, cancellation and descriptor ownership OK');
 };

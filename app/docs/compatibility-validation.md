@@ -523,6 +523,20 @@ Finder 双击导回副本，TextEdit 的标题包含编号，正文可见“果�
 `tests/downloads.cpp` 在宿主 ASan 和 UBSan 下另测跨块传输、读取中断清理、
 失效选择、链接和嵌套目录。
 
+## Pad 提取 DMG 的顶层应用
+
+签名 HAP `dfb4cc014410` 覆盖安装。用上游 `appFixture` 生成单文件 HFS+ 镜像。
+在启动页提取 `Example.DMG` 后生成 `示例.app`，包内普通程序权限为 0755，空文件
+为 0644。重复提取、仅含文稿和链接越出应用包，界面分别报告同名冲突、未找到应用、
+无法提取。失败后无目标目录和 `mac-apps.new` 残留，原有文件摘要未变。
+
+精简服务桌面中通过悬浮工具提取 `Relative.DMG`。两种镜像分别使用
+`MacOS/Test` 和 `../Contents/MacOS/Test` 作为 `Contents/Alias` 的目标。
+Pad 上两份目标文件的 SHA-256 均为
+`abde0771d7bb73d6fa64fedc668623ba9793c106c63ee084dd53cf8dc60282da`。
+在同一个 macOS 终端用 `wc -c` 读取两条链接，依次得到 5400、5400，总计 10800。
+样本没有真实可执行程序。这个版本的 `hdiutil attach` 另行报告找不到外部 fwprep。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含

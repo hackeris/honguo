@@ -83,20 +83,28 @@ func programExists(root, program string) bool {
 }
 
 func putLink(target, name string) error {
+	return putRootLink(nil, target, name)
+}
+
+func putRootLink(root *os.Root, target, name string) error {
 	if target == "" || strings.IndexByte(target, 0) >= 0 {
 		return syscall.EINVAL
 	}
 	if len(target) > maxTarget {
 		return syscall.ENAMETOOLONG
 	}
-	f, err := os.OpenFile(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
+	open, remove := os.OpenFile, os.Remove
+	if root != nil {
+		open, remove = root.OpenFile, root.Remove
+	}
+	f, err := open(name, os.O_WRONLY|os.O_CREATE|os.O_EXCL|syscall.O_NOFOLLOW, 0600)
 	if err != nil {
 		return err
 	}
 	err = unix.Fsetxattr(int(f.Fd()), linkAttr, []byte(target), unix.XATTR_CREATE)
 	cerr := f.Close()
 	if err != nil || cerr != nil {
-		os.Remove(name)
+		remove(name)
 		if err != nil {
 			return &os.PathError{Op: "link-metadata", Path: name, Err: err}
 		}

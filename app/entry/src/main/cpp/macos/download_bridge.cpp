@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "download_store.h"
+#include "app_extractor.h"
 
 #include <napi/native_api.h>
 #include <cerrno>
@@ -15,6 +16,7 @@ struct DownloadWork {
     std::string files;
     downloads::Request request;
     downloads::Result result;
+    bool extract = false;
     int error = 0;
     napi_deferred deferred = nullptr;
     napi_async_work work = nullptr;
@@ -48,7 +50,8 @@ bool parseDownload(napi_env env, napi_value params, DownloadWork &job)
     else if (action == "import") req.action = Action::Import;
     else {
         if (!read("identity", req.identity)) return false;
-        if (action == "export") req.action = Action::Export;
+        if (action == "extract" && req.folder.empty()) job.extract = true;
+        else if (action == "export") req.action = Action::Export;
         else if (action == "remove") req.action = Action::Remove;
         else if (action == "rename" && read("newName", req.newName)) req.action = Action::Rename;
         else return false;
@@ -140,7 +143,12 @@ napi_value manageDownloads(napi_env env, napi_callback_info info)
         napi_create_promise(env, &job->deferred, &promise) != napi_ok) return nullptr;
     auto execute = [](napi_env, void *data) {
         auto &task = *static_cast<DownloadWork *>(data);
-        if (!task.error) task.error = downloads::perform(task.files, task.request, task.result);
+        if (task.error) return;
+        if (task.extract) {
+            task.error = downloads::extractApps(task.files, task.request.name, task.request.identity);
+        } else {
+            task.error = downloads::perform(task.files, task.request, task.result);
+        }
     };
     if (napi_create_async_work(env, nullptr, label, execute, completeDownload, job.get(), &job->work) != napi_ok ||
         napi_queue_async_work(env, job->work) != napi_ok)

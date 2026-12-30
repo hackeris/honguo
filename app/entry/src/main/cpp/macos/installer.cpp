@@ -1,4 +1,5 @@
 #include "session.h"
+#include "app_extractor.h"
 
 #include <AbilityKit/native_child_process.h>
 #include <algorithm>
@@ -83,4 +84,23 @@ extern "C" __attribute__((visibility("default"))) void RunHonguoInstaller(Native
 extern "C" __attribute__((visibility("default"))) void RunHonguoRefresh(NativeChildProcess_Args args)
 {
     run(args, true);
+}
+
+extern "C" int HonguoExtractApps(char *files, char *name, char *identity);
+
+extern "C" __attribute__((visibility("default"))) void RunHonguoExtractor(NativeChildProcess_Args args)
+{
+    int control = -1;
+    for (const auto *item = args.fdList.head; item; item = item->next)
+        if (item->fdName && !strcmp(item->fdName, honguo::kControl)) control = item->fd;
+    if (control < 0) return;
+    honguo::downloads::ExtractRequest request{};
+    int32_t result = EINVAL;
+    if (args.entryParams && args.entryParams[0] == '/' &&
+        recv(control, &request, sizeof request, MSG_TRUNC | MSG_DONTWAIT) == sizeof request &&
+        memchr(request.name, 0, sizeof request.name) && memchr(request.identity, 0, sizeof request.identity)) {
+        result = HonguoExtractApps(args.entryParams, request.name, request.identity);
+    }
+    send(control, &result, sizeof result, MSG_NOSIGNAL);
+    close(control);
 }

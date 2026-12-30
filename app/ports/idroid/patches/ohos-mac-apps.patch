@@ -1,0 +1,88 @@
+diff --git a/tools/fwprep/macapps.go b/tools/fwprep/macapps.go
+index 501a5fd8c5c0c14c6fee3994a99cd124058ee76e..7ef49b9c97a102098543e1a55e755631cf311872 100644
+--- a/tools/fwprep/macapps.go
++++ b/tools/fwprep/macapps.go
+@@ -57,9 +57,21 @@ func dmgName(name string) bool {
+ 		!strings.ContainsRune(name, utf8.RuneError) && strings.IndexFunc(name, unicode.IsControl) < 0
+ }
+
++// Allow a host without native symlinks to use its own storage and
++// per-application confined lookup. The normal CLI uses os.Root directly.
++type appFileOps struct {
++	check   func(os.FileInfo) error
++	symlink func(*os.Root, string, string) error
++	stat    func(*os.Root, string) (os.FileInfo, error)
++}
++
++func unpackMacApps(home, name string) error {
++	return unpackMacAppsWith(home, name, appFileOps{symlink: (*os.Root).Symlink, stat: (*os.Root).Stat})
++}
++
+ // Pin Downloads and open each component without following links. Keep the
+ // staging directory outside the running guest until everything is complete.
+-func unpackMacApps(home, name string) error {
++func unpackMacAppsWith(home, name string, ops appFileOps) error {
+ 	if !dmgName(name) || name[0] == '.' || !strings.EqualFold(filepath.Ext(name), ".dmg") {
+ 		return errors.New("expected a .dmg file in Downloads")
+ 	}
+@@ -117,6 +129,11 @@ func unpackMacApps(home, name string) error {
+ 	if !info.Mode().IsRegular() || info.Size() > 4<<30 {
+ 		return errDMGFormat
+ 	}
++	if ops.check != nil {
++		if err := ops.check(info); err != nil {
++			return err
++		}
++	}
+ 	q, err := imageQuarantine(fd)
+ 	if err != nil {
+ 		return err
+@@ -135,7 +152,7 @@ func unpackMacApps(home, name string) error {
+ 		return err
+ 	}
+ 	defer dest.Close()
+-	w := appWriter{root: dest, quarantine: q, left: 4 << 30, buf: make([]byte, 128<<10)}
++	w := appWriter{ops: ops, root: dest, quarantine: q, left: 4 << 30, buf: make([]byte, 128<<10)}
+ 	if err := w.unpack(vol); err != nil {
+ 		// Unpacking writes into a fresh private staging directory, so any
+ 		// existence conflict comes from duplicate or colliding entries in the image.
+@@ -267,6 +284,7 @@ func (v apfsApps) open(item apfs.Entry) (appFile, error) {
+ }
+
+ type appWriter struct {
++	ops        appFileOps
+ 	root       *os.Root
+ 	quarantine []byte
+ 	left       int64
+@@ -346,7 +364,7 @@ func (w *appWriter) unpack(v appVolume) error {
+ }
+
+ func (w *appWriter) checkApp(name string) error {
+-	// Resolve links only after writing all siblings. os.Root checks every
++	// Resolve links only after writing all siblings. Check every
+ 	// hop, including links to links such as Frameworks/*/Versions/Current.
+ 	app, err := w.root.OpenRoot(name)
+ 	if err != nil {
+@@ -354,11 +372,11 @@ func (w *appWriter) checkApp(name string) error {
+ 	}
+ 	defer app.Close()
+ 	for _, link := range w.links {
+-		if _, err := app.Stat(strings.TrimPrefix(link, name+"/")); err != nil {
++		if _, err := w.ops.stat(app, strings.TrimPrefix(link, name+"/")); err != nil {
+ 			return fmt.Errorf("%w: invalid application link", errDMGFormat)
+ 		}
+ 	}
+-	info, err := app.Stat("Contents/Info.plist")
++	info, err := w.ops.stat(app, "Contents/Info.plist")
+ 	if err != nil || !info.Mode().IsRegular() || info.Size() == 0 {
+ 		return errors.New("application missing Contents/Info.plist")
+ 	}
+@@ -413,7 +431,7 @@ func (w *appWriter) write(v appVolume, item apfs.Entry, name string, depth int)
+ 			return errDMGFormat
+ 		}
+ 		w.links = append(w.links, name)
+-		return w.root.Symlink(string(target), name)
++		return w.ops.symlink(w.root, string(target), name)
+ 	}
+ 	perm := os.FileMode(0644)
+ 	if fork.executable {

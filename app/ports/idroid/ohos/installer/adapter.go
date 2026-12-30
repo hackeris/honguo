@@ -154,19 +154,28 @@ func checkMac(stage string, model macBaseline) error {
 	return nil
 }
 
+func lockInstaller(dir string) (*os.File, error) {
+	lock, err := os.OpenFile(filepath.Join(dir, "install.lock"), os.O_CREATE|os.O_RDWR|syscall.O_NOFOLLOW, 0600)
+	if err != nil {
+		return nil, err
+	}
+	if err := syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
+		lock.Close()
+		return nil, err
+	}
+	return lock, nil
+}
+
 func prepareMac(image *os.File, dir string, fd C.int, width, height uint32) error {
 	var model macBaseline
 	if err := json.Unmarshal([]byte(honguoBaseline), &model); err != nil || model.Machine != macDevice {
 		return syscall.EINVAL
 	}
-	lock, err := os.OpenFile(filepath.Join(dir, "install.lock"), os.O_CREATE|os.O_RDWR, 0600)
+	lock, err := lockInstaller(dir)
 	if err != nil {
 		return err
 	}
 	defer lock.Close()
-	if err = syscall.Flock(int(lock.Fd()), syscall.LOCK_EX|syscall.LOCK_NB); err != nil {
-		return err
-	}
 	dest := filepath.Join(dir, "macos")
 	if image == nil {
 		return refreshDesktop(dest, model, width, height, fd)
@@ -308,11 +317,7 @@ func installDiagnostic(err error) string {
 	return fmt.Sprintf("installer=%s errno=%d", kind, code)
 }
 
-//export HonguoInstall
-func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int, width, height C.uint32_t, lean C.int) C.int {
-	if lean != 0 && (lean != 1 || imageFD >= 0) {
-		return C.int(syscall.EINVAL)
-	}
+func prepareWorker() {
 	if workers > 4 {
 		workers = 4
 	}
@@ -320,6 +325,20 @@ func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C
 	installLinks()
 	debug.SetMemoryLimit(768 << 20)
 	syscall.Umask(0022)
+}
+
+//export HonguoExtractApps
+func HonguoExtractApps(files, name, identity *C.char) C.int {
+	prepareWorker()
+	return C.int(extractApps(C.GoString(files), C.GoString(name), C.GoString(identity)))
+}
+
+//export HonguoInstall
+func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int, width, height C.uint32_t, lean C.int) C.int {
+	if lean != 0 && (lean != 1 || imageFD >= 0) {
+		return C.int(syscall.EINVAL)
+	}
+	prepareWorker()
 	var image *os.File
 	if imageFD >= 0 {
 		image = os.NewFile(uintptr(imageFD), "IPSW")

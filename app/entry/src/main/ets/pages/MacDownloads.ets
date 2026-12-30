@@ -2,7 +2,7 @@
 import { common } from '@kit.AbilityKit';
 import { KeyCode } from '@kit.InputKit';
 import mac, { DownloadEntry, DownloadResult, DownloadTask } from 'libhonguo.so';
-import { DownloadPicker, downloadError, fileSize } from '../host/DownloadPicker';
+import { DownloadPicker, canExtractApps, downloadError, extractError, fileSize } from '../host/DownloadPicker';
 
 enum View { Files, Item, Create, Rename, Delete }
 
@@ -128,6 +128,28 @@ export struct MacDownloads {
       else this.error = downloadError(result.status);
     } catch {
       if (this.alive) this.error = '保存未完成，请检查保存位置和剩余空间。';
+    } finally {
+      if (this.alive) this.busy = '';
+    }
+  }
+
+  private async extractApps(): Promise<void> {
+    const item = this.selected;
+    if (this.busy.length || !item || !canExtractApps(this.folder, item)) return;
+    this.busy = '正在从镜像提取应用…';
+    this.error = '';
+    this.note = '';
+    try {
+      const task: DownloadTask = { action: 'extract', folder: '', name: item.name, identity: item.identity };
+      const result = await mac.downloads(this.context.filesDir, task);
+      if (!this.alive) return;
+      if (result.status === 0) {
+        await this.reload('', '已提取到 ' + item.name.slice(0, -4) + ' 文件夹。请在 Finder 中打开。');
+      } else {
+        this.error = extractError(result.status);
+      }
+    } catch {
+      if (this.alive) this.error = '提取未完成，请重试。';
     } finally {
       if (this.alive) this.busy = '';
     }
@@ -268,6 +290,12 @@ export struct MacDownloads {
       Text(item.name).fontSize(18).fontColor(INK).fontWeight(FontWeight.Medium)
         .textAlign(TextAlign.Center).maxLines(4).textOverflow({ overflow: TextOverflow.Ellipsis })
       Text(this.detail(item)).fontSize(14).fontColor(DIM)
+      if (canExtractApps(this.folder, item)) {
+        Text('从未加密的 DMG 顶层提取应用到同名文件夹。提取后不会自动运行。')
+          .fontSize(14).fontColor(DIM).textAlign(TextAlign.Center)
+        Button('提取应用').id('mac-file-extract').width('100%').height(46).fontSize(16)
+          .backgroundColor(PINE).onClick(() => this.extractApps())
+      }
       if (item.transferable) {
         Button('保存到本机').id('mac-file-export').width('100%').height(46).fontSize(16)
           .backgroundColor(PINE).onClick(() => this.exportFile())

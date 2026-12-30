@@ -63,7 +63,7 @@ export interface DownloadEntry {
 }
 
 export interface DownloadTask {
-  action: 'list' | 'import' | 'export' | 'makeFolder' | 'rename' | 'remove';
+  action: 'list' | 'import' | 'export' | 'extract' | 'makeFolder' | 'rename' | 'remove';
   folder: string;
   name?: string;
   identity?: string;
