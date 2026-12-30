@@ -1,5 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// See iDroid's MacTouchMode, MacTouchMouse, MacMenuBar and hostlink.h.
+// See iDroid's MacTouchMode, MacMenuBar and hostlink.h.
 // The state machine only handles a single panel connection at a time.
 export enum Input {
   Touch = 1,
@@ -17,6 +17,13 @@ export enum Phase {
   Move,
   Up,
   Cancel
+}
+
+export type TouchMode = Input.Touch | Input.Trackpad;
+
+export function restoreTouchMode(mode: number): TouchMode {
+  // Existing installations can have the former touchscreen mouse mode saved.
+  return mode === Input.Pointer || mode === Input.Trackpad ? Input.Trackpad : Input.Touch;
 }
 
 export interface Sample {
@@ -41,14 +48,10 @@ const MENU_MS = 250;
 const SLOTS = 5;
 
 export class DesktopTouch {
-  private mode: Input = Input.Touch;
+  private mode: TouchMode = Input.Touch;
   private contacts: Array<Sample | undefined> = new Array<Sample | undefined>(SLOTS).fill(undefined);
   private menu?: MenuTap;
   private checking: boolean = false;
-  private origin?: Sample;
-  private last?: Sample;
-  private dragging: boolean = false;
-  private multi: boolean = false;
 
   // Android uses scaledTouchSlop. ArkUI reports local coordinates in vp,
   // so use 8 vp for tap vs drag until an equivalent system threshold is exposed.
@@ -72,48 +75,7 @@ export class DesktopTouch {
     }
     if (slot < 0) return;
     this.contacts[slot] = phase === Phase.Up ? undefined : p;
-    this.emit(this.mode === Input.Touch ? Input.Touch : Input.Trackpad, slot, phase, p.u, p.v, p.time);
-    if (this.multi && !this.contacts.some(c => c !== undefined)) this.multi = false;
-  }
-
-  private direct(phase: Phase, p: Sample): void {
-    if (this.mode !== Input.Pointer || this.multi) {
-      this.contact(phase, p);
-      return;
-    }
-    const origin = this.origin;
-    if (!origin) {
-      if (phase === Phase.Down) {
-        this.origin = this.last = p;
-        this.pointer(p, 0, p.time);
-      }
-      return;
-    }
-    if (p.id !== origin.id) {
-      if (phase === Phase.Down && !this.dragging && this.last) {
-        // No left click has gone out. Let the guest trackpad interpret both
-        // contacts starting at their current positions (right tap or scroll).
-        this.multi = true;
-        const first = this.last;
-        this.contact(Phase.Down, { ...first, time: origin.time });
-        this.contact(phase, p);
-        this.origin = this.last = undefined;
-      }
-      return;
-    }
-    if (phase === Phase.Down) return;
-    if (!this.dragging && this.moved(origin, p)) {
-      this.pointer(origin, 1, p.time);
-      this.dragging = true;
-    }
-    if (this.dragging && (this.last?.u !== p.u || this.last.v !== p.v)) this.pointer(p, 1, p.time);
-    this.last = p;
-    if (phase === Phase.Up) {
-      if (!this.dragging) this.pointer(origin, 1, p.time);
-      this.pointer(this.dragging ? p : origin, 0, p.time);
-      this.origin = this.last = undefined;
-      this.dragging = false;
-    }
+    this.emit(this.mode, slot, phase, p.u, p.v, p.time);
   }
 
   private takeMenu(): MenuTap | undefined {
@@ -126,8 +88,8 @@ export class DesktopTouch {
   private restore(): void {
     const tap = this.takeMenu();
     if (!tap) return;
-    this.direct(Phase.Down, tap.down);
-    if (tap.up) this.direct(Phase.Up, tap.up);
+    this.contact(Phase.Down, tap.down);
+    if (tap.up) this.contact(Phase.Up, tap.up);
   }
 
   private resolveMenu(tap: MenuTap): void {
@@ -163,7 +125,7 @@ export class DesktopTouch {
     this.resolveMenu(tap);
   }
 
-  send(mode: Input, phase: Phase, p: Sample, menus: boolean = true): void {
+  send(mode: TouchMode, phase: Phase, p: Sample, menus: boolean = true): void {
     if (phase === Phase.Cancel || this.mode !== mode) this.cancel(p.time);
     if (phase === Phase.Cancel) return;
     this.mode = mode;
@@ -178,35 +140,31 @@ export class DesktopTouch {
         return;
       }
     }
-    if (phase === Phase.Down && menus && mode !== Input.Trackpad && p.v <= 0.1 &&
-      !this.checking && !this.origin && !this.contacts.some(c => c !== undefined)) {
+    if (phase === Phase.Down && menus && mode === Input.Touch && p.v <= 0.1 &&
+      !this.checking && !this.contacts.some(c => c !== undefined)) {
       const tap: MenuTap = { down: p, timer: -1 };
       this.menu = tap;
       tap.timer = setTimeout(() => { if (this.menu === tap) this.restore(); }, MENU_MS);
       this.checkMenu(tap);
       return;
     }
-    this.direct(phase, p);
+    this.contact(phase, p);
   }
 
-  pointerActivity(time: number): void {
-    if (this.mode === Input.Pointer) this.cancel(time);
-    else this.restore();
+  pointerActivity(): void {
+    this.restore();
   }
 
   // A reconnect already released the old HID source. Drop delayed answers
   // without replaying any contact on the new source.
   reset(): void {
     this.takeMenu();
-    this.origin = this.last = undefined;
     this.contacts.fill(undefined);
-    this.dragging = this.multi = false;
   }
 
   cancel(time: number): void {
-    if (this.dragging && this.last) this.pointer(this.last, 0, time);
     this.contacts.forEach((p, slot) => {
-      if (p) this.emit(this.mode === Input.Touch ? Input.Touch : Input.Trackpad, slot, Phase.Cancel, p.u, p.v, time);
+      if (p) this.emit(this.mode, slot, Phase.Cancel, p.u, p.v, time);
     });
     this.reset();
   }

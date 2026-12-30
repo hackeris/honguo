@@ -3,7 +3,7 @@ import { DesktopWindow } from '../host/DesktopWindow';
 import { DesktopIme } from '../host/DesktopIme';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { keyUsage } from '../host/DesktopInput';
-import { DesktopTouch, Input, Phase, Sample } from '../host/DesktopTouch';
+import { DesktopTouch, Input, Phase, restoreTouchMode, Sample, TouchMode } from '../host/DesktopTouch';
 import { fitPanel, PanelSize } from '../host/DesktopGeometry';
 import { MacTools } from './MacTools';
 import { MacKeyboard } from './MacKeyboard';
@@ -47,14 +47,14 @@ export struct MacPanel {
   onDownloads: () => void = () => {};
   @State private widthVp: number = 1;
   @State private heightVp: number = 1;
-  @StorageLink('macos-touch-mode') private mode: Input = Input.Touch;
+  @StorageLink('macos-touch-mode') private mode: TouchMode = Input.Touch;
   @State private keyboard: boolean = false;
   @State private clipboard: boolean = false;
   @State private composing: boolean = false;
   private ime?: DesktopIme;
   private readonly surface: MacSurface = new MacSurface();
   private readonly pressed: Set<number> = new Set<number>();
-  private touchOffset: number = 0;
+  private touchOffset?: number;
   private readonly touchRouter: DesktopTouch = new DesktopTouch(
     (kind: Input, a: number, b: number, x: number, y: number, ns: number) => {
       this.send(kind, a, b, x, y, ns);
@@ -62,6 +62,7 @@ export struct MacPanel {
   private buttons: number = 0;
 
   aboutToAppear(): void {
+    this.mode = restoreTouchMode(this.mode);
     DesktopWindow.show(true);
   }
 
@@ -81,6 +82,7 @@ export struct MacPanel {
     this.pressed.clear();
     this.buttons = 0;
     this.touchRouter.reset();
+    this.touchOffset = undefined;
     this.keyboard = false;
     this.clipboard = false;
   }
@@ -139,7 +141,7 @@ export struct MacPanel {
   private mouse(event: MouseEvent): void {
     if (!this.connected) return;
     const time = nowNs();
-    this.touchRouter.pointerActivity(time);
+    this.touchRouter.pointerActivity();
     const bit: number = event.button === MouseButton.Left ? 1 : event.button === MouseButton.Right ? 2 :
       event.button === MouseButton.Middle ? 4 : event.button === MouseButton.Back ? 8 :
         event.button === MouseButton.Forward ? 16 : 0;
@@ -152,7 +154,7 @@ export struct MacPanel {
   private point(phase: Phase, point: TouchObject, stamp: number, size: PanelSize): void {
     if (phase === Phase.Down && (point.x < 0 || point.y < 0 || point.x >= size.width || point.y >= size.height)) return;
     const sample: Sample = {
-      id: point.id, time: Math.max(0, stamp + this.touchOffset), x: point.x, y: point.y,
+      id: point.id, time: Math.max(0, stamp + (this.touchOffset ?? 0)), x: point.x, y: point.y,
       u: clamp(point.x / size.width), v: clamp(point.y / size.height)
     };
     this.touchRouter.send(this.mode, phase, sample, this.buttons === 0);
@@ -173,9 +175,9 @@ export struct MacPanel {
       for (const point of event.changedTouches) this.point(phase, point, now, size);
       return;
     }
-    // IDTM uses CLOCK_MONOTONIC, excluding suspend. Anchor the first
-    // contact to host active time and preserve the original event spacing.
-    if (phase === Phase.Down && event.touches.length <= 1) {
+    // Keep one clock offset across taps. Reanchoring each down would add
+    // changes in UI dispatch delay to the guest's double-tap interval.
+    if (this.touchOffset === undefined) {
       this.touchOffset = nowNs() - event.timestamp;
     }
     if (phase !== Phase.Down) {
@@ -190,6 +192,7 @@ export struct MacPanel {
     this.pressed.clear();
     this.buttons = 0;
     this.touchRouter.reset();
+    this.touchOffset = undefined;
     mac.input(Input.Release, 0, 0, 0, 0, nowNs(), expected);
   }
 
@@ -217,15 +220,16 @@ export struct MacPanel {
         XComponent({ id: 'macos-display', type: XComponentType.SURFACE, controller: this.surface })
           .width('100%').height('100%').hitTestBehavior(HitTestMode.None)
         Text('').width('100%').height('100%').id('macos-input')
-          .focusable(true).defaultFocus(true).focusOnTouch(true)
+          .focusable(true).defaultFocus(true)
           .onAppear(() => this.focusPanel())
           .onTouch((ev: TouchEvent) => {
-            if (ev.type === TouchType.Down) this.focusPanel();
             this.touch(ev);
+            // Moving focus while a finger is down can cancel its gesture.
+            if (ev.type === TouchType.Up && ev.source !== SourceType.Mouse) this.focusPanel();
           })
           .onMouse((ev: MouseEvent) => {
-            if (ev.action === MouseAction.Press) this.focusPanel();
             this.mouse(ev);
+            if (ev.action === MouseAction.Release) this.focusPanel();
           })
           .onAxisEvent((ev: AxisEvent) => {
             if (this.connected) {
@@ -253,7 +257,7 @@ export struct MacPanel {
       MacTools({
         areaWidth: this.widthVp, areaHeight: this.heightVp, mode: this.mode, keyboard: this.keyboard,
         composing: this.composing, onIme: () => this.toggleIme(),
-        onMode: (kind: Input) => {
+        onMode: (kind: TouchMode) => {
           this.release();
           this.mode = kind;
           this.focusPanel();
@@ -295,7 +299,7 @@ export struct MacPanel {
       this.widthVp = Math.max(1, Number(area.width));
       this.heightVp = Math.max(1, Number(area.height));
     })
-    .focusable(true).focusOnTouch(true)
+    .focusable(true)
     .onBlur(() => this.release())
     .onKeyEvent((ev: KeyEvent): boolean => this.handleKey(ev))
   }

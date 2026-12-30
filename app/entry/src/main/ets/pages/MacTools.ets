@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { dockOffset, movedCenter } from '../host/DesktopGeometry';
-import { Input } from '../host/DesktopTouch';
+import { Input, TouchMode } from '../host/DesktopTouch';
 
 interface Action {
   icon?: Resource;
@@ -14,11 +14,11 @@ interface Action {
 export struct MacTools {
   @Prop areaWidth: number = 1;
   @Prop areaHeight: number = 1;
-  @Prop mode: Input = Input.Touch;
+  @Prop mode: TouchMode = Input.Touch;
   @Prop keyboard: boolean = false;
   @Prop composing: boolean = false;
   onIme: () => void = () => {};
-  onMode: (mode: Input) => void = () => {};
+  onMode: (mode: TouchMode) => void = () => {};
   onKeyboard: () => void = () => {};
   onClipboard: () => void = () => {};
   onDownloads: () => void = () => {};
@@ -34,7 +34,7 @@ export struct MacTools {
   private startY: number = 0;
 
   private count(): number {
-    return this.canToggle ? 10 : 9;
+    return this.canToggle ? 9 : 8;
   }
 
   private diameter(): number {
@@ -85,8 +85,6 @@ export struct MacTools {
         active: this.mode === Input.Touch, tap: () => this.onMode(Input.Touch) })
       this.Tool({ id: 'mac-trackpad', icon: $r('sys.symbol.hand_draw'), label: '触控板',
         active: this.mode === Input.Trackpad, tap: () => this.onMode(Input.Trackpad) })
-      this.Tool({ id: 'mac-pointer', icon: $r('sys.symbol.mouse'), label: '鼠标',
-        active: this.mode === Input.Pointer, tap: () => this.onMode(Input.Pointer) })
       this.Tool({ id: 'mac-keyboard-toggle', icon: $r('sys.symbol.keyboard'),
         label: this.keyboard ? '隐藏键盘' : '显示键盘', active: this.keyboard, tap: () => this.onKeyboard() })
       this.Tool({ id: 'mac-ime', label: this.composing ? '关闭本机输入法' : '使用本机输入法',
