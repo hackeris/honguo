@@ -1,0 +1,47 @@
+diff --git a/kernel/bsd_net.cpp b/kernel/bsd_net.cpp
+index 452dd9ff2cddf53c57a48cc0b6527bfaf09c50f2..5aa2a0b6b24a190ea3c86aa6f803fab39af5f978 100644
+--- a/kernel/bsd_net.cpp
++++ b/kernel/bsd_net.cpp
+@@ -48,6 +48,7 @@
+ #include "identity.h"
+ #ifdef __OHOS__
+ #include "ohos/panel_peer.h"
++#include "ohos/resolve4.h"
+ #endif
+ #include "kevent.h"
+ #include "log.h"
+@@ -5475,7 +5476,7 @@ Sys necp_action(const uint64_t* a) {
+ }
+ // Minimal RFC 1035 IPv4 A-record fallback for an unreachable Android resolver socket
+ // or a plain Linux host without that socket and without static glibc NSS.
+-void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t cap, size_t* len) {
++[[maybe_unused]] void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t cap, size_t* len) {
+   // A fully qualified name can have a final dot after its 253 characters.
+   if (name_len && name[name_len - 1] == '.') --name_len;
+   if (cap < 4 || name_len == 0 || name_len > 253) return;
+@@ -6065,6 +6066,17 @@ Sys resolve4(const uint64_t* a) {
+
+   uint8_t stage[256] = {};
+   const size_t stage_cap = std::min<size_t>(cap, sizeof stage);
++#ifdef __OHOS__
++  {
++    // HarmonyOS has no Android dnsproxyd. Let the guest's idroid-dns
++    // keep its ordinary mDNSResponder path, including negative answers.
++    // This sysctl only supplies IPv4, as on Android.
++    threads::BlockingGuard bg;
++    const int status = honguo::net::resolve4(name, stage, stage_cap, out_len);
++    ILOG(kTrap, "  resolve4 status %d bytes %zu", status, out_len);
++    (void)status;
++  }
++#else
+   int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+   if (fd < 0) return Sys::fail(d::err(errno));
+   timeval tv{5, 0};
+@@ -6088,6 +6100,7 @@ Sys resolve4(const uint64_t* a) {
+       resolve4_linux_dns(name, a[5], stage, stage_cap, &out_len);
+     }
+   }
++#endif
+   if (out_len && !copy_out(a[2], stage, out_len)) return Sys::fail(d::EFAULT_);
+   if (!copy_out(a[3], &out_len, sizeof out_len)) return Sys::fail(d::EFAULT_);
+   return Sys::ok();

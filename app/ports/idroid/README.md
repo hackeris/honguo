@@ -298,6 +298,45 @@ HarmonyOS 的输出位于 `entry/src/main/cpp/macos/audio_link.cpp`，使用 OHA
 `tests/audio_stream.cpp` 覆盖协议、音频队列、中断和空闲策略，无法验证真机渲染器。
 真机验收需在两个配置下分别用终端播放低电平测试样本，核对退出状态、非零帧和设备播放位置。
 
+### 来宾网络与套接字
+
+`ohos-resolve4.patch` 把 `net.idroid.resolve4` 的宿主查询交给鸿蒙 `getaddrinfo`。
+保留 iDroid 的字面地址、输入长度校验、网络字节序和空结果约定。来宾仍通过
+`idroid-dns` 接收 DNS-SD 查询，或由 `mDNSResponder` 查询来宾自己的
+`127.0.0.1:53`。宿主没有配置额外 DNS 服务器。此接口只返回 IPv4。
+
+`ohos-socket-flags.patch` 在转换来宾本地 UDP 端口、接受连接、读写
+`SO_NOSIGPIPE` 和 `F_SETNOSIGPIPE` 时共用同一标志。优先沿用上游的
+`O_NOATIME`。仅当宿主 Unix 套接字设置该位返回 `EINVAL` 时，按 `SO_COOKIE`
+在本次会话的共享内存中保存该位。最后一个描述符可能还在传递途中，因此稀疏位图
+持续到会话结束。缺少可靠标识时保留标志设置失败。
+本地数据报写端关闭成功时，按相同标识记下关闭状态，使后续写入和发送返回
+`EPIPE`，由原有信号逻辑决定是否投递 `SIGPIPE`。缺少套接字标识时只能沿用
+宿主的关闭行为。更新时应核对
+`kernel/bsd.cpp` 的写入、`fcntl` 和 `kernel/bsd_net.cpp` 的
+`lo_convert`、`accept_socket`、`sendmsg` 及选项返回长度。
+
+`tests/check-abi.sh` 还用 Linux 宿主的 C++20 编译器（`HOST_CXX`，默认 `c++`）
+检查跨进程传递和描述符复用。部分 qemu-user 版本缺少 `SO_COOKIE`，此时模拟器只检查
+拒绝路径。实机测试可从仓库根目录构建来宾程序。
+
+```sh
+bash app/ports/idroid/tests/guest-sockets/build.sh
+```
+
+将 `app/.generated/idroid/build/guest-sockets/flags` 和
+`app/ports/idroid/tests/guest-network.sh` 复制到来宾的 Downloads，在来宾终端执行。
+
+```sh
+cd ~/Downloads
+chmod +x flags
+./flags
+sh guest-network.sh
+```
+
+第一个测试只访问来宾本机。第二个需要网络，向来宾 DNS 查询 `example.com`
+的 A 记录，再用系统默认解析器对同一站点发起校验证书的 HTTPS HEAD 请求。
+
 ## 更新上游
 
 1. 在独立的版本跟踪检出中抓取目标版本，检查提交历史、许可和 macOS 支持范围。

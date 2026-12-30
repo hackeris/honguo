@@ -60,3 +60,5 @@ ohos-disk-image.patch
 ohos-mach-pending.patch
 ohos-cache-profile.patch
 ohos-mach-queue.patch
+ohos-resolve4.patch
+ohos-socket-flags.patch

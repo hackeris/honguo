@@ -27,13 +27,20 @@ qemu-aarch64 -cpu max "$build/check-terminal"
     -I"$here/../../../entry/src/main/cpp/macos" "$here/downloads.cpp" \
     "$here/../../../entry/src/main/cpp/macos/download_store.cpp" -static -o "$build/check-downloads"
 qemu-aarch64 -cpu max "$build/check-downloads"
-for test in aqua audio_stream cache cache_sync cache_text cache_image cache_pager cache_profile code_pages disk_wire gpu_control link_socket mach_queue mach_wait panel panel_peer panel_scan pressure runtime_fd stack_target thread_exit; do
+for test in aqua audio_stream cache cache_sync cache_text cache_image cache_pager cache_profile code_pages disk_wire gpu_control link_socket mach_queue mach_wait panel panel_peer panel_scan pressure resolve4 runtime_fd socket_flags stack_target thread_exit; do
     "$native/llvm/bin/clang++" --target=aarch64-linux-ohos --sysroot="$native/sysroot" \
         -std=c++20 -O2 -Wall -Wextra -Werror -fno-exceptions -fno-rtti \
         -I"$here/.." -I"$here/../../../entry/src/main/cpp/macos" -I"$src/kernel" \
         "$here/$test.cpp" -static -o "$build/check-$test"
-    qemu-aarch64 -cpu max "$build/check-$test"
+    args=()
+    if [[ $test == socket_flags ]]; then args+=(--allow-missing-cookie); fi
+    qemu-aarch64 -cpu max "$build/check-$test" "${args[@]}"
 done
+# Some qemu-user versions reject getsockopt(SO_COOKIE). Also exercise
+# fork + SCM_RIGHTS with real socket cookies on the Linux build host.
+"${HOST_CXX:-c++}" -std=c++20 -O2 -Wall -Wextra -Werror -I"$here/.." \
+    "$here/socket_flags.cpp" -o "$build/check-socket_flags-host"
+"$build/check-socket_flags-host"
 wrap=()
 for symbol in lstat fstat fstatat readlink readlinkat symlink; do
     wrap+=("-Wl,--wrap=$symbol")

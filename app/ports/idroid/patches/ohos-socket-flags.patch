@@ -1,0 +1,231 @@
+diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
+index 3ac59a7ae7a325900fdfea62469a2a2d1e7877a2..d8ed4f4cc2762c1a8de6ac80af567f7b49fc5de9 100644
+--- a/kernel/bsd.cpp
++++ b/kernel/bsd.cpp
+@@ -8,6 +8,7 @@
+ #include <linux/fs.h>
+ #include "ohos/code_pages.h"
+ #include "ohos/runtime_fd.h"
++#include "ohos/socket_flags.h"
+ #include "ohos/cache_pins.h"
+ #include "ohos/cache_late.h"
+ #include "ohos/cache_data.h"
+@@ -1667,7 +1668,11 @@ template <typename Write, typename SockWrite, typename ShortWrite>
+ ssize_t nosigpipe_write(int fd, Write op, SockWrite sock_op, ShortWrite short_write) {
+   int flags = fcntl(fd, F_GETFL);
+   const bool may_block = flags >= 0 && !(flags & O_NONBLOCK);
++#ifdef __OHOS__
++  if (!honguo::socket_flags::suppressed(fd, flags)) {
++#else
+   if (flags < 0 || !(flags & O_NOATIME)) {
++#endif
+     threads::BlockingGuard bg(may_block);
+     return op();
+   }
+@@ -1768,9 +1773,15 @@ Sys do_fcntl(const uint64_t* a) {
+       int flags = fcntl(fd, F_GETFL);
+       if (flags < 0) return host(flags);
+       if (!nosigpipe_fd(fd)) return Sys::fail(d::EINVAL_);
++#ifdef __OHOS__
++      if (cmd == 74) return Sys::ok(honguo::socket_flags::suppressed(fd, flags));
++      return host(honguo::socket_flags::update(fd, static_cast<int>(arg) ? flags | O_NOATIME
++                                                                        : flags & ~O_NOATIME));
++#else
+       if (cmd == 74) return Sys::ok((flags & O_NOATIME) != 0);
+       const bool on = static_cast<int>(arg) != 0;
+       return host(fcntl(fd, F_SETFL, on ? flags | O_NOATIME : flags & ~O_NOATIME));
++#endif
+     }
+     case 0: return duplicated(fd, fcntl(fd, F_DUPFD, static_cast<int>(arg)));
+     case 67: {
+@@ -3215,16 +3226,31 @@ bool resolve_apfs_volume_uuid(const char* bsd, uint8_t out[16]) {
+ }  // namespace
+
+ void init_status_lock() {
++#ifdef __OHOS__
++  honguo::socket_flags::init(shm::alloc);
++#endif
+   g_status_lock = new (shm::alloc(sizeof(shm::Lock))) shm::Lock();
+   g_open_mode_lock = new (shm::alloc(sizeof(shm::Lock))) shm::Lock();
+   set_volume_uuid_resolver(resolve_apfs_volume_uuid);
+ }
+
++#ifdef __OHOS__
++void note_dgram_shutdown(uint64_t id) {
++  if (!g_status_lock || !honguo::socket_flags::closed) return;
++  shm::Hold hold(*g_status_lock);
++  honguo::socket_flags::closed->assign(id, true);
++}
++#endif
++
+ Sys set_fd_nosigpipe(int fd, bool on) {
+   auto update = [&] {
+     int flags = fcntl(fd, F_GETFL);
+     if (flags < 0) return Sys::fail(d::err(errno));
++#ifdef __OHOS__
++    if (honguo::socket_flags::update(fd, on ? flags | O_NOATIME : flags & ~O_NOATIME) < 0)
++#else
+     if (fcntl(fd, F_SETFL, on ? flags | O_NOATIME : flags & ~O_NOATIME) < 0)
++#endif
+       return Sys::fail(d::err(errno));
+     return Sys::ok();
+   };
+diff --git a/kernel/bsd_net.cpp b/kernel/bsd_net.cpp
+index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837ef2d8a34 100644
+--- a/kernel/bsd_net.cpp
++++ b/kernel/bsd_net.cpp
+@@ -49,6 +49,7 @@
+ #ifdef __OHOS__
+ #include "ohos/panel_peer.h"
+ #include "ohos/resolve4.h"
++#include "ohos/socket_flags.h"
+ #endif
+ #include "kevent.h"
+ #include "log.h"
+@@ -72,6 +73,9 @@ bool net_route_fd(int fd);
+ bool net_lo_reconnect(int fd);
+ bool net_ctl_fd(int fd);
+ bool local_dgram(int fd);
++#ifdef __OHOS__
++void note_dgram_shutdown(uint64_t id);
++#endif
+ Sys net_ctl_write(int fd, const void* buf, size_t len);
+
+ // NetworkLink writes Inet6Address.getHostAddress(), whose zone can be a
+@@ -1700,7 +1704,12 @@ SocketSendMode prepare_socket_send(int fd, int darwin_host_flags, bool dgram) {
+       darwin_host_flags | MSG_NOSIGNAL | ((inert || dgram) ? MSG_DONTWAIT : 0);
+   const int fl = inert ? -1 : fcntl(fd, F_GETFL);
+   const bool suppress_sigpipe =
+-      inert || (darwin_host_flags & MSG_NOSIGNAL) != 0 || (fl >= 0 && (fl & O_NOATIME) != 0);
++      inert || (darwin_host_flags & MSG_NOSIGNAL) != 0 ||
++#ifdef __OHOS__
++      honguo::socket_flags::suppressed(fd, fl);
++#else
++      (fl >= 0 && (fl & O_NOATIME) != 0);
++#endif
+   const bool may_block =
+       !(host_flags & MSG_DONTWAIT) && (fl >= 0 ? !(fl & O_NONBLOCK) : threads::fd_may_block(fd));
+   const bool unconnected_tcp = !inert && !dgram && check_tcp_unconnected(fd);
+@@ -1723,6 +1732,18 @@ void finish_socket_epipe(const SocketSendMode& send_mode, long r) {
+   errno = EPIPE;
+ }
+
++#ifdef __OHOS__
++// On the Pad, a local datagram pair still accepted send and write after
++// shutdown(SHUT_WR) returned success. Honour shutdown before sending any
++// bytes. Deliver SIGPIPE via the regular path, including MSG_NOSIGNAL.
++bool closed_dgram(int fd, const SocketSendMode& mode) {
++  if (!honguo::socket_flags::lookup(fd, honguo::socket_flags::closed)) return false;
++  errno = EPIPE;
++  finish_socket_epipe(mode, -1);
++  return true;
++}
++#endif
++
+ bool fill_random(uint8_t* dst, size_t n) {
+   uint8_t tmp[16];
+   if (n > sizeof tmp) return false;
+@@ -1903,7 +1924,13 @@ int lo_convert(int fd, uint32_t port) {
+     }
+   }
+   int status = fcntl(fd, F_GETFL);
++#ifdef __OHOS__
++  // The replacement local socket may reject O_NOATIME. Copy Darwin's
++  // SO_NOSIGPIPE through the same operation as an explicit setsockopt.
++  const int carry = status >= 0 ? (status & O_NONBLOCK) : 0;
++#else
+   const int carry = status >= 0 ? (status & (O_NONBLOCK | O_NOATIME)) : 0;
++#endif
+   // Set status before publishing any duplicate. Descriptor flags are per fd.
+   if (status < 0 || (carry && fcntl(s, F_SETFL, carry) < 0)) {
+     int e = errno;
+@@ -1911,6 +1938,15 @@ int lo_convert(int fd, uint32_t port) {
+     close(s);
+     return d::err(e);
+   }
++#ifdef __OHOS__
++  if (status & O_NOATIME) {
++    if (int error = set_fd_nosigpipe(s, true).err) {
++      unlink(un.sun_path);
++      close(s);
++      return error;
++    }
++  }
++#endif
+   g_lo_peers[bound] = 0;
+   g_has_loopback = true;
+   aliases.insert(aliases.begin(), fd);
+@@ -3287,6 +3323,9 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
+       if (int e = control_to_host(fd, h.control, h.control_len, control)) return Sys::fail(e);
+     }
+     const SocketSendMode send_mode = prepare_socket_send(fd, flags, dgram);
++#ifdef __OHOS__
++    if (dgram && closed_dgram(fd, send_mode)) return Sys::fail(d::err(EPIPE));
++#endif
+     size_t size = 0;
+     for (int32_t i = 0; i < h.count; ++i) size += iovs[i].iov_len;
+     if (h.name && !lo_udp && !dgram) {
+@@ -3661,6 +3700,11 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
+     int cflags = fcntl(conn, F_GETFL);
+     if (cflags >= 0) fcntl(conn, F_SETFL, cflags | inherit);
+   }
++#ifdef __OHOS__
++  // The local listener can carry SO_NOSIGPIPE outside the host flags.
++  if (flags >= 0 && !(flags & O_NOATIME) && honguo::socket_flags::suppressed(fd, flags))
++    (void)set_fd_nosigpipe(conn, true);
++#endif
+   return Sys::ok(static_cast<uint64_t>(conn));
+ }
+
+@@ -4079,6 +4123,10 @@ Sys socket_nosigpipe(int fd, const uint64_t* a, bool get) {
+   if (get) {
+     int flags = fcntl(fd, F_GETFL);
+     if (flags < 0) return Sys::fail(d::err(errno));
++#ifdef __OHOS__
++    // Darwin copies an int (four bytes), even for a boolean option.
++    if (honguo::socket_flags::suppressed(fd, flags)) flags |= O_NOATIME;
++#endif
+     return option_result(a, (flags & O_NOATIME) ? 1 : 0);
+   }
+   if (a[4] < sizeof(int)) return Sys::fail(d::EINVAL_);
+@@ -5701,6 +5749,9 @@ Sys net_dgram_write(int fd, iovec* iov, int count) {
+   msg.msg_iov = iov;
+   msg.msg_iovlen = count;
+   const SocketSendMode send_mode = prepare_socket_send(fd, 0, true);
++#ifdef __OHOS__
++  if (closed_dgram(fd, send_mode)) return Sys::fail(d::err(EPIPE));
++#endif
+   long r = sendmsg(fd, &msg, send_mode.host_flags);
+   if (r < 0 && net_lo_reconnect(fd)) r = sendmsg(fd, &msg, send_mode.host_flags);
+   finish_socket_epipe(send_mode, r);
+@@ -6351,6 +6402,9 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
+       std::vector<uint8_t> control;
+       const SocketSendMode send_mode =
+           e ? SocketSendMode{} : prepare_socket_send(fd, message_flags(a[3]), dgram);
++#ifdef __OHOS__
++      if (dgram && closed_dgram(fd, send_mode)) e = d::err(EPIPE);
++#endif
+       if (!e && a[4] && !dgram) {
+         iovec vec{reinterpret_cast<void*>(a[1]), a[2]};
+         ssize_t mdns_r = -1;
+@@ -6457,7 +6511,19 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
+       *out = accept_socket(fd, a[1], a[2]);
+       return true;
+     }
+-    case B_shutdown: *out = host(shutdown(fd, a[1])); return true;
++    case B_shutdown: {
++#ifdef __OHOS__
++      // If cookies are not supported, keep the native socket behaviour.
++      uint64_t id = 0;
++      const bool track = (a[1] == SHUT_WR || a[1] == SHUT_RDWR) && local_dgram(fd) &&
++                         honguo::socket_flags::cookie(fd, id);
++#endif
++      *out = host(shutdown(fd, a[1]));
++#ifdef __OHOS__
++      if (!out->err && track) note_dgram_shutdown(id);
++#endif
++      return true;
++    }
+     case B_getsockopt: case B_setsockopt:
+       *out = socket_option(fd, a, n == B_getsockopt);
+       return true;
