@@ -53,6 +53,7 @@ PY
 if [[ "$2" == --test ]]; then
     cp "$port/tests/installer_test.go" "$work/module/honguo_test.go"
     cp "$port/tests/disk_test.go" "$work/module/honguo_disk_test.go"
+    cp "$port/tests/appkit/image_test.go" "$work/module/honguo_appkit_test.go"
     cp "$port/tests/macapps_test.go" "$work/module/honguo_macapps_test.go"
     CGO_CFLAGS="-DHONGUO_HOST_TEST" sh "$work/module/with-apfs.sh" test ./...
     exit

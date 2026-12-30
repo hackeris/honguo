@@ -211,6 +211,23 @@ HONGUO_TEST_DMG_DIR="$PWD/.generated/test-dmg" bash ports/idroid/build-installer
   "$(python3 ports/idroid/upstream.py resolve)" --test
 ```
 
+同样在 `app` 目录运行 `python3 ports/idroid/tests/appkit/build.py`，可用 DevEco SDK
+的 Clang 和 LLD 生成可交互的 AppKit 计数器。它在本地声明所用的接口和链接符号，
+由来宾的系统框架实现。输出位于 `.generated/idroid/build/guest-appkit/HGCT.dmg`，
+不随 HAP 分发。每次构建覆盖同一份输出。脚本运行安装器测试，检查 Mach-O 的
+ARM64 类型、类和常量字符串段，再核对挂载和提取两条路径中可执行文件的权限、
+内容和 `Info.plist`。常规 `--test` 仍可只用多块测试数据验证同一镜像结构。
+
+| 构建参数 | 用途 |
+| --- | --- |
+| 无 | 用系统类和运行时创建的 NSString 验证窗口、按钮和计数。 |
+| `--literal-strings` | 使用普通 arm64 的 Objective-C 常量字符串，单独验证 `__cfstring`。 |
+| `--custom-class` | 在应用中定义 NSObject 子类，用 NSWindow、NSTextField 和 NSButton 验证委托与事件。 |
+
+两个参数可组合。测试前确认没有同名应用。用 Finder 在镜像中将 HGCT 拖到
+Applications，弹出卷后从 Applications 双击。按两次 Add 1 应显示 2，默认版本
+点 Done 退出。含自定义类的版本关闭窗口退出。验收时区分镜像内启动和复制后启动。
+
 Finder 和 `hdiutil` 有独立的磁盘映像路径。`ohos-disk-image.patch` 把原来的
 `fwprep dmg` 拆出接收已打开镜像的 `unpackDisk`，保留命令行入口和返回记录格式。
 只有 HAP 为 ikernel 定义 `HONGUO_DISK_WORKER`，上游宿主与 CLI 仍走原有进程启动方式。

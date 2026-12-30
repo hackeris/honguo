@@ -17,7 +17,12 @@ import (
 // for the volume label. Populate those records before building the UDIF.
 func diskFixture(t *testing.T) []byte {
 	t.Helper()
-	return appFixture(t, "Sample.app", "MacOS/Test", func(raw []byte) {
+	return volumeFixture(t, "Sample.app", "MacOS/Test", nil)
+}
+
+func volumeFixture(t *testing.T, name, target string, fill func([]byte)) []byte {
+	t.Helper()
+	return appFixture(t, name, target, func(raw []byte) {
 		const block = 4096
 		be := binary.BigEndian
 		links := 0
@@ -51,6 +56,9 @@ func diskFixture(t *testing.T) []byte {
 		be.PutUint16(leaf[10:], uint16(n+1))
 		be.PutUint16(leaf[block-2*(n+2):], uint16(start+18+2*len(label)))
 		be.PutUint32(raw[block+20:], be.Uint32(raw[block+20:])+1)
+		if fill != nil {
+			fill(raw)
+		}
 	})
 }
 
