@@ -1,11 +1,12 @@
-# Honguo
+# 鸿果（Honguo）
 
-Honguo 将 iDroid 的 macOS 用户态运行路径移植到 HarmonyOS ARM64，目标是在鸿蒙设备上
+鸿果 将 iDroid 的 macOS 用户态运行路径移植到 HarmonyOS ARM64，目标是在鸿蒙设备上
 启动 macOS 桌面并运行 ARM64 应用。移植以 iDroid 的实验性 macOS 支持为验收基线。
 
 HarmonyOS API 26 平板已安装签名 HAP，能从原始 IPSW 在设备上安装 macOS 27.2.1，
 运行系统的 `/bin/sh`、`uname` 与 `sw_vers`。客体 Metal 探针已通过 GPU 写入和回读。
-桌面还在调试，WindowServer 的首帧曾为黑屏，Finder 和图形应用仍需单独验收。
+已在 Pad 上登录桌面，验证 Finder、计算器、TextEdit、Terminal、中文输入、
+纯文本剪贴板和只读 DMG。启动耗时、内存压力和长时稳定性仍在调试。
 
 | 入口 | 内容 |
 | --- | --- |
@@ -14,3 +15,13 @@ HarmonyOS API 26 平板已安装签名 HAP，能从原始 IPSW 在设备上安�
 | [HarmonyOS 应用工程](app/README.md) | HAP 构建、Ability 调试入口和回归样例。 |
 | [兼容性验证记录](app/docs/compatibility-validation.md) | Pad 上的镜像安装、系统命令、图形链路及早期样例。 |
 | [Git 仓库管理规范](docs/git-workflow.md) | 源码、签名配置、制品和合并规则。 |
+| [与 iDroid 的差异](app/docs/idroid-macos-alignment.md) | 已验证功能、设备限制和待测项目。 |
+
+## 许可证
+
+鸿果采用 [GNU 通用公共许可证第 3 版](LICENSE) 或任何后续版本
+（`GPL-3.0-or-later`）。项目基于 [iDroid](https://github.com/tiann/iDroid)，
+固定版本与移植补丁见 [iDroid 移植说明](app/ports/idroid/README.md)。
+
+第三方代码和素材保留各自的版权及许可声明，包括 [Sandbox](app/ports/sandbox/LICENSE)
+和 [Minimal App 样例](app/README.md#macos-窗口样例)。仓库不包含 macOS 系统镜像。
