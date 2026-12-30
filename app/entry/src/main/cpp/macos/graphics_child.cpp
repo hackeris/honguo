@@ -20,6 +20,7 @@
 #include <sys/stat.h>
 #include <thread>
 #ifdef HONGUO_TEST_ROOT
+#include <hilog/log.h>
 #include "debug_trace.h"
 #endif
 int honguo_gpu_run(const char *path, void (*ready)(), int owner);
@@ -51,7 +52,15 @@ void watchOwner()
     // The host's listener handles debug packets. Hangup is always reported,
     // even if the listener or the driver is busy when the owner goes away.
     pollfd pfd{control, 0, 0};
-    while (poll(&pfd, 1, -1) < 0 && errno == EINTR) {}
+    int result;
+    do {
+        result = poll(&pfd, 1, -1);
+    } while (result < 0 && errno == EINTR);
+#ifdef HONGUO_TEST_ROOT
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0, "HonguoGraphics",
+        "owner channel ended pid=%{public}d events=%{public}x errno=%{public}d",
+        getpid(), static_cast<unsigned>(pfd.revents), result < 0 ? errno : 0);
+#endif
     if (running.load()) rvg_quiesce_for_exit(2500);
     // gpu-host has detached driver workers. Keep the runtime mapped until
     // the dedicated NCP exits, even if the owner died during initialization.
@@ -140,6 +149,11 @@ extern "C" __attribute__((visibility("default"))) void NativeChildProcess_MainPr
     }
 #endif
     report.stage = report.error ? honguo::Stage::Failed : honguo::Stage::Exited;
+#ifdef HONGUO_TEST_ROOT
+    OH_LOG_Print(LOG_APP, LOG_INFO, 0, "HonguoGraphics",
+        "worker returned pid=%{public}d phase=%{public}s errno=%{public}d",
+        report.pid, report.phase, report.error);
+#endif
     send(fd, &report, sizeof report, MSG_NOSIGNAL);
     close(fd);
 #ifdef HONGUO_VGPU

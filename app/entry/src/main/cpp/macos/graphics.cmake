@@ -9,6 +9,7 @@ if(gpu_active OR CMAKE_BUILD_TYPE STREQUAL "Debug")
   target_link_libraries(honguo_graphics PRIVATE libipc_capi.so libvulkan.so)
   if(CMAKE_BUILD_TYPE STREQUAL "Debug")
     target_compile_definitions(honguo_graphics PRIVATE HONGUO_TEST_ROOT)
+    target_link_libraries(honguo_graphics PRIVATE libhilog_ndk.z.so)
   endif()
 endif()
 
