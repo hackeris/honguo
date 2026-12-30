@@ -470,6 +470,22 @@ Finder 后约 63 秒可见 Dock、Finder 与 Terminal，菜单栏随后出现。
 监管进程清理 launchd。最后一次采样为整机页表 364296 KiB、可用 3652608 KiB、
 `stopped=0`。尚无证据确认图形服务退出原因。
 
+## 从 Dock 再次启动 TextEdit
+
+2026-12-30 在同一台 Pad 覆盖安装签名 HAP（SHA-256 前 12 位 `8aadbebe8b53`）。
+保留虚拟机卷中原有的损坏记录。启动精简桌面后，实测 Dock 的 1003 项从 `file:///`
+恢复为 `file:///System/Applications/TextEdit.app`。计算器的 URL、书签长度和修改日期不变。
+
+1. 自动恢复 TextEdit、Calculator、Finder 与 Terminal。点 Dock 把 TextEdit 带到前台，
+   用 ⌘Q 关闭，来宾 PID 194 以 0 退出。
+2. 点 Dock 的 TextEdit。约 1.3 秒观察到新进程 333，约 10 秒已见空白文稿。
+   Dock 为正确的包地址重新生成了 612 字节的书签。⌘Q 退出 0。
+3. 在同一会话用新书签再次启动，约 1.3 秒观察到进程 400，约 10 秒已见空白文稿，
+   ⌘Q 退出 0。调试栈中先后观察到 SkyLight、WindowManagement 与 HIServices。
+   这些是包含调试采样开销的观测时间，不能视作精确的响应时延。
+
+适配只处理确认错误的默认项，无法修复任意用户书签。还需验证全新安装和不同固件的默认项。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含

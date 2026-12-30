@@ -54,7 +54,8 @@ if(active)
     DEPENDS "${active}" "${port}/build-installer.sh" "${port}/ohos/installer/adapter.go"
             "${ikernel_source}/guest/panel/mac-input.c" "${port}/ohos/mac-input/mac_input_abi.h" ${input_stubs}
             "${port}/ohos/installer/links.go" "${port}/ohos/installer/tls_arm64.s"
-            "${port}/ohos/installer/guest.go" "${port}/ohos/installer/services.go" "${port}/guest.py" "${port}/guest.lock" ${guest_archive}
+            "${port}/ohos/installer/guest.go" "${port}/ohos/installer/services.go" "${port}/ohos/installer/dock.go"
+            "${port}/guest.py" "${port}/guest.lock" ${guest_archive}
             "${port}/macos.json" "${port}/upstream.lock" "${port}/patches/series" ${patches}
     VERBATIM)
   add_custom_target(build_fwprep DEPENDS "${fwprep}")

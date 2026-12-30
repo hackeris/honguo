@@ -389,3 +389,123 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 		}
 	}
 }
+
+func TestRepairMacDockTiles(t *testing.T) {
+	root := t.TempDir()
+	prefs := filepath.Join(root, "Users/darwin/Library/Preferences")
+	path := filepath.Join(prefs, "com.apple.dock.plist")
+	if err := os.MkdirAll(prefs, 0700); err != nil {
+		t.Fatal(err)
+	}
+	tile := func(guid int, label, bundle string, location string) map[string]any {
+		return map[string]any{
+			"GUID": guid, "tile-type": "file-tile",
+			"tile-data": map[string]any{
+				"file-label": label, "bundle-identifier": bundle, "file-type": 41,
+				"file-data": map[string]any{"_CFURLStringType": 15, "_CFURLString": location},
+				"book":      []byte("old"), "file-mod-date": 123, "parent-mod-date": 456, "unrelated": true,
+			},
+		}
+	}
+	tiles := []any{
+		tile(1005, "Activity Monitor", "com.apple.ActivityMonitor", "file:///"),
+		tile(9999, "TextEdit", "com.apple.TextEdit", "file:///"),
+		tile(1003, "TextEdit", "com.apple.TextEdit", "file:///"),
+		tile(1003, "TextEdit", "com.apple.TextEdit", "file:///Applications/Other.app"),
+		tile(1003, "TextEdit", "other.bundle", "file:///"),
+		tile(1003, "My Editor", "com.apple.TextEdit", "file:///"),
+		tile(1004, "Calculator", "com.apple.calculator", "file:///"),
+	}
+	original, err := plist.Marshal(map[string]any{"persistent-apps": tiles, "mod-count": 7, "tilesize": 59}, plist.BinaryFormat)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(path, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	read := func() []byte {
+		data, err := os.ReadFile(path)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return data
+	}
+	repair := func() {
+		t.Helper()
+		if err := repairDockTiles(root); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repair()
+	if !bytes.Equal(original, read()) {
+		t.Fatal("tile without its target app was changed")
+	}
+	for _, target := range []string{"TextEdit", "Utilities/Activity Monitor"} {
+		dir := filepath.Join(root, "System/Applications", target+".app/Contents")
+		if err := os.MkdirAll(dir, 0755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "Info.plist"), []byte("info"), 0444); err != nil {
+			t.Fatal(err)
+		}
+	}
+	repair()
+	fixed := read()
+	var doc map[string]any
+	if _, err := plist.Unmarshal(fixed, &doc); err != nil {
+		t.Fatal(err)
+	}
+	out := doc["persistent-apps"].([]any)
+	mod, _ := plistInt(doc["mod-count"])
+	size, _ := plistInt(doc["tilesize"])
+	if len(out) != len(tiles) || mod != 8 || size != 59 {
+		t.Fatal("user preferences changed", mod, size, len(out))
+	}
+	for i, item := range out {
+		td := item.(map[string]any)["tile-data"].(map[string]any)
+		location := td["file-data"].(map[string]any)["_CFURLString"]
+		wanted := "file:///"
+		switch i {
+		case 0:
+			wanted = "file:///System/Applications/Utilities/Activity%20Monitor.app"
+		case 2:
+			wanted = "file:///System/Applications/TextEdit.app"
+		case 3:
+			wanted = "file:///Applications/Other.app"
+		}
+		if location != wanted || td["unrelated"] != true {
+			t.Fatalf("tile %d: %v", i, td)
+		}
+		for _, key := range []string{"book", "file-mod-date", "parent-mod-date"} {
+			if _, ok := td[key]; ok == (i == 0 || i == 2) {
+				t.Fatalf("tile %d: %s", i, key)
+			}
+		}
+	}
+	repair()
+	if !bytes.Equal(fixed, read()) {
+		t.Fatal("repeat repair was not a no-op")
+	}
+	if err := os.WriteFile(path, []byte("invalid"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	repair()
+	if string(read()) != "invalid" {
+		t.Fatal("corrupt preferences overwritten")
+	}
+	other := t.TempDir()
+	external := filepath.Join(other, filepath.Base(path))
+	if err := os.WriteFile(external, original, 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(prefs, prefs+".saved"); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(other, prefs); err != nil {
+		t.Fatal(err)
+	}
+	repair()
+	if !bytes.Equal(original, read()) {
+		t.Fatal("followed redirected preferences directory")
+	}
+}

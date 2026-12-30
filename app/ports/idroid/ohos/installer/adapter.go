@@ -243,6 +243,8 @@ func refreshDesktop(dest string, model macBaseline, width, height uint32, fd C.i
 	if err := ensureMacGuestJobs(root); err != nil {
 		return err
 	}
+	// Dock preference repair is best effort. Never fail startup for a user preference.
+	_ = repairDockTiles(root)
 	panel := []byte(fmt.Sprintf("%dx%d@120\n", width, height))
 	if err := writeFileAtomic(filepath.Join(dest, "mac-panel"), panel); err != nil {
 		return err

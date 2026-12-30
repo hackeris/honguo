@@ -59,6 +59,13 @@ macOS 27.2.1 的 Finder 已会合并 `/Applications` 与 `/System/Applications`�
 Cryptex 路径和用户自建的不同名快捷方式不受影响。完全同名同目标的手工链接也会匹配。
 升级镜像或上游调整链接规则时，复查 Finder 的应用程序、实用工具两个目录以及 Dock 启动。
 
+当 Dock 已把默认应用地址写成 `file:///`，`ohos/installer/dock.go` 在 launchd 之前尝试
+修复该项。只处理原始编号、名称、包标识都匹配且目标仍在的应用，按 fwprep 的 Safari
+迁移方式让 Dock 自行重建书签。不添加已删除的项目，也不改变排列或自定义的 URL。
+这只覆盖实测到的错误记录。卷内标识反查和书签解析仍需单独验证。合并时核对上游
+`tools/fwprep/macos.go` 的 `dockApps`、编号与 `refreshMacDockDefaults`，运行
+`TestRepairMacDockTiles`，再在 Pad 从 Dock 退出并重开系统应用。
+
 Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只在 macOS 会话中
 启用 `ohos/terminal.cpp`，用 launchd 所在进程内的线程处理主从端数据。每次核对
 上游 `bsd.cpp` 的打开、读、复制、设备枚举和终端 ioctl，`proc.cpp` 的进程组、
