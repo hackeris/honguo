@@ -129,6 +129,16 @@ Pad 的应用进程无法分配宿主伪终端。`ohos-macos-terminal.patch` 只
   两者都按来宾的 16 KiB 计，同一共享页可被多个进程移入。不能把后者换算成物理内存增量。
   更新上游时运行 `tests/cache_text.cpp`，并复测同一组窗口下的启动与常驻页表、PSS 和进程退出。
 
+重放 `ohos-mach-queue.patch` 时同步核对 `kernel/ipc.cpp`、`kernel/shm.cpp` 和
+`ohos/mach_queue.h`。共享分配器的块头长 16 字节，Msg 占用 128 字节的分配档。
+空闲链表指针仅在入队期间复用，记录端口编号和代次。端口重用或分配器改布局后，
+必须复查写入、取出、丢弃、端口销毁和释放的所有路径。正常读取和追加检查端点，
+在需要遍历或端点不一致时核对整条链。只保留从队首可达、归属正确的连续消息。
+恢复时不追踪或释放未知链接。断链可能留下未释放的存储或端口权利，直到会话结束。
+日志 `queue recovery` 的 `cut=0` 表示只校正尾指针或数量，`cut=1` 表示切断异常链接。
+单独的锁恢复记录不能证明消息丢失。运行 `tests/mach_queue.cpp` 并在标准服务下
+复测登录、Finder、应用启动和 Terminal。回退时应同时移除补丁及相关检查。
+
 重放 `ohos-mach-waits.patch` 和 `ohos-mach-pending.patch` 时，核对 `mach_msg2` 的向量拆分、
 `ipc::mach_msg` 的入队与接收路径以及 `dump_guest_threads` 中当前调用的身份。
 `HONGUO_DEBUG_FAULTS` 下，只有选中计时的进程才记录进行中的接收。保持线程块的

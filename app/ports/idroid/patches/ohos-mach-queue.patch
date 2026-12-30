@@ -1,0 +1,205 @@
+diff --git a/kernel/ipc.cpp b/kernel/ipc.cpp
+index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062358892bf 100644
+--- a/kernel/ipc.cpp
++++ b/kernel/ipc.cpp
+@@ -28,6 +28,9 @@
+ #include "threads.h"
+ #include "vm.h"
+ #include "gen/mig_names.inc"
++#ifdef __OHOS__
++#include "ohos/mach_queue.h"
++#endif
+ #ifdef HONGUO_DEBUG_FAULTS
+ #include "ohos/mach_wait.h"
+ #endif
+@@ -112,6 +115,9 @@ struct Msg {
+     if (body && body != small_body) shm::free(body);
+   }
+ };
++#ifdef __OHOS__
++static_assert(sizeof(Msg) > 48);  // 128-byte class checked by shm::in_queue
++#endif
+ static_assert(sizeof(Msg) <= 112);  // shm's 128-byte class includes a 16-byte header
+
+ struct NotifyRef {
+@@ -869,6 +875,29 @@ void port_clear_ready(Port& p) {
+     if (l->in_ready) set_ready_remove(g->ports[l->set], l);
+ }
+
++#ifdef __OHOS__
++// The Pad lost launchd in peek() after recovering shared locks. A recovered
++// lock alone cannot guarantee that an interrupted queue update committed.
++// Normal enqueue and receive only inspect the ends. Walk the whole chain
++// before operations which themselves traverse it (including destruction).
++static void check_queue(uint32_t id, bool walk = false) {
++  Port& p = g->ports[id];
++  const uint64_t tag = honguo::mach::queueKey(id, p.gen);
++  auto valid = [tag](const Msg* m) { return m && shm::in_queue(m, tag); };
++  const auto before = p.count;
++  const auto change = honguo::mach::checkQueue(p, valid, walk);
++  if (change == honguo::mach::QueueChange::None) return;
++  logf("ikernel: queue recovery port %u gen %u receiver %d count %u -> %u cut %d",
++       id, p.gen, p.recv_task, before, p.count,
++       change == honguo::mach::QueueChange::Truncated);
++  if (!p.alive) return;
++  if (!p.head) port_clear_ready(p);
++  if (before > p.count && p.count < p.qlimit) on_queue_space(id);
++}
++#else
++static void check_queue(uint32_t, bool = false) {}
++#endif
++
+ void set_link(uint32_t port_id, uint32_t set_id) {
+   Port& p = g->ports[port_id];
+   Port& s = g->ports[set_id];
+@@ -957,6 +986,7 @@ void destroy_msg(Msg* m);
+ void drop_io_callbacks(uint32_t wake, uint64_t key) {
+   if (!wake) return;
+   Port& p = g->ports[wake];
++  check_queue(wake, true);
+   const bool had_msgs = p.head != nullptr;
+   Msg* dropped = nullptr;
+   Msg* prev = nullptr;
+@@ -1251,8 +1281,12 @@ void enqueue(uint32_t id, Msg* m) {
+         logf("ipc: msg id %#x from pid %d carries receive right of port %u to port %u (recv task %d, kind %d)",
+              m->id, m->sender_pid, m->descs[i].port, id, p.recv_task, static_cast<int>(p.kind));
+   }
++  check_queue(id);
+   const bool was_empty = p.head == nullptr;
+   m->next = nullptr;
++#ifdef __OHOS__
++  shm::set_queue(m, honguo::mach::queueKey(id, p.gen));
++#endif
+   if (p.tail) p.tail->next = m;
+   else p.head = m;
+   p.tail = m;
+@@ -1339,6 +1373,7 @@ void kill_port(uint32_t id, bool wake_self) {
+   // notification; take it before draining so queued send rights cannot fire it.
+   NotifyRef ns = p.ns_notify;
+   p.ns_notify = {};
++  check_queue(id, true);
+   Msg* msgs = p.head;
+   p.head = nullptr;
+   p.tail = nullptr;
+@@ -2199,13 +2234,22 @@ uint32_t ready_port(uint32_t name, bool* bad, uint64_t key = 0) {
+     // Only a member whose receive right is in the set's own space: a receive right that has
+     // left takes its set membership with it (copyin), this is the guard behind that.
+     Port& s = g->ports[e->port];
+-    for (SetLink* l = s.ready_head; l; l = l->ready_next) {
+-      const Port& m = g->ports[l->port];
+-      if (m.head && m.recv_task == s.recv_task) return l->port;
++    for (SetLink* l = s.ready_head; l;) {
++      // Repair of an empty member can remove its ready link.
++      SetLink* next = l->ready_next;
++      if (l->port && l->port < kMaxPorts && l->set == e->port) {
++        const Port& m = g->ports[l->port];
++        if (m.alive && m.recv_task == s.recv_task) {
++          check_queue(l->port);
++          if (m.head) return l->port;
++        }
++      }
++      l = next;
+     }
+     return 0;
+   }
+   if (!e->recv) { *bad = true; return 0; }
++  check_queue(e->port);
+   return g->ports[e->port].head ? e->port : 0;
+ }
+
+@@ -2298,6 +2342,9 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
+           --p.count;
+           if (!p.head) port_clear_ready(p);
+           if (p.count < p.qlimit) on_queue_space(id);
++#ifdef __OHOS__
++          shm::set_queue(m, 0);
++#endif
+           meta = prepare_copyout_msg(m, id, options);
+           meta.size = msg_bytes;
+           *out_size = meta.size;
+@@ -3259,6 +3306,7 @@ bool exception_raise(uint64_t thread_key, uint64_t thread_id, uint32_t type, con
+         IpcHold h;
+         // The task is gone (another thread's exit), and its ports: the place may be anybody's.
+         if (!port_alive(reply, gen)) return false;
++        check_queue(reply);
+         const Msg* m = rp.head;
+         const bool ending = thread_ending();
+         if (m || ending) {
+@@ -4690,6 +4738,7 @@ int port_peek(int task, int32_t expected_pid, uint32_t name, uint32_t trailer_ty
+   if (!e || (!e->pset && (e->dead_urefs || !port_alive(e->port, e->port_gen)))) return 15;
+   if (!e->recv) return 17;  // KERN_INVALID_RIGHT
+   const Port& p = g->ports[e->port];
++  check_queue(e->port, true);
+   uint32_t want = *seqno, skip = 0;
+   if (want == 0) want = p.seqno;
+   else if (want - p.seqno < p.count) skip = want - p.seqno;  // unsigned: below p.seqno wraps past count
+@@ -5051,6 +5100,8 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+               re && !re->dead_urefs && re->port != kDead &&
+               (remote_disp == 20 ? re->recv : re->send_urefs > 0) &&
+               port_alive(re->port, re->port_gen);
++          if (send_right_disp && caller_has_right && g->ports[re->port].count >= g->ports[re->port].qlimit)
++            check_queue(re->port, true);
+           if (send_right_disp && caller_has_right && g->ports[re->port].kind == Kind::kNormal &&
+               g->ports[re->port].count >= g->ports[re->port].qlimit) {
+             if (uint64_t err = scan_msg_descriptors(buf, a.send_size, a.bits, nullptr, nullptr, nullptr, nullptr)) {
+diff --git a/kernel/shm.cpp b/kernel/shm.cpp
+index 49f193205bbc9a29de109dc186f5335c717f62e9..bdd969453f652d5a092cc6585c0e224c94d128d2 100644
+--- a/kernel/shm.cpp
++++ b/kernel/shm.cpp
+@@ -37,7 +37,14 @@ constexpr uint64_t kPunchedBit = 1;
+
+ struct Block {  // header in front of every allocation
+   uint64_t size;  // class size or page-run size
++#ifdef __OHOS__
++  union {
++    Block* next;      // free list link, cleared on allocation
++    uint64_t queue;   // only while a live IPC message belongs to a port
++  };
++#else
+   Block* next;    // free list link
++#endif
+ };
+
+ struct alignas(64) SizeClass {
+@@ -580,6 +587,26 @@ void* alloc_impl(size_t n, bool zero_fill) {
+
+ }  // namespace
+
++#ifdef __OHOS__
++// A dead sender can leave an inconsistent port queue. Use the otherwise
++// idle free list word to bind a queued allocation to its port generation.
++// Keep Block and Msg in the same size classes. Only IPC under its lock
++// reads/writes this tag. Allocation and free overwrite it with a pointer.
++static_assert(sizeof(Block) == 16);
++void set_queue(void* msg, uint64_t key) {
++  (static_cast<Block*>(msg) - 1)->queue = key;
++}
++
++bool in_queue(const void* msg, uint64_t key) {
++  const auto offset = reinterpret_cast<uintptr_t>(msg) - reinterpret_cast<uintptr_t>(g_base) - sizeof(Block);
++  if (offset < sizeof(Header) || offset > kArenaSize - 128 || (offset & 31)) return false;
++  // Don't assume that a suspect address actually names a live Block.
++  uint64_t words[2];
++  memcpy(words, g_base + offset, sizeof words);
++  return words[0] == 128 && words[1] == key;
++}
++#endif
++
+ void* alloc(size_t n) { return alloc_impl(n, true); }
+ void* alloc_raw(size_t n) { return alloc_impl(n, false); }
+
+diff --git a/kernel/shm.h b/kernel/shm.h
+index 1821e8d96babf1ccaae1a3d815984584abeacb4a..fd7278f723cc0003085db2886e182142b6d9b3b0 100644
+--- a/kernel/shm.h
++++ b/kernel/shm.h
+@@ -20,6 +20,10 @@ void* alloc(size_t size);
+ // Uninitialized arena allocation for callers that immediately overwrite all `size` bytes.
+ void* alloc_raw(size_t size);
+ void free(void* p);
++#ifdef __OHOS__
++void set_queue(void* msg, uint64_t key);
++bool in_queue(const void* msg, uint64_t key);
++#endif
+ // Zeroes [p, p+len) of arena memory, giving whole pages back to the system.
+ void zero(void* p, size_t len);
+ template <typename T>

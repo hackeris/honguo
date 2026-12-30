@@ -59,3 +59,4 @@ ohos-mac-apps.patch
 ohos-disk-image.patch
 ohos-mach-pending.patch
 ohos-cache-profile.patch
+ohos-mach-queue.patch
