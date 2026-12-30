@@ -3,7 +3,7 @@
 Honguo 的调试 HAP 内嵌 Sandbox 引擎，以 ARM64 Linux 客体环境启动 Darling。
 Darling 的 `mldr` 装载 macOS `dyld`，由 `libSystem` 和 `darlingserver` 完成
 初始化，`launchd` 启动服务后，launcher 经 `shellspawn` 运行 `boot-main`。
-[阶段验收与制品哈希](../../docs/compatibility-validation.md#darling-命令行启动)
+[真机通过条件](../../docs/compatibility-validation.md#darling-命令行启动)
 
 `fixtures/` 存放本项目的 Darling 验收样例，覆盖 CLI 启动、launcher 所需的 procfs
 语义和 Mach IPC。`arm64-bootstrap/` 构建 Linux 侧运行时。上游适配补丁由对应的

@@ -148,8 +148,8 @@ tools/run-debug-command.sh "$target" macos-metal
 ```
 
 `macos-shell` 使用系统 shell 依次启动三个可执行文件。`macos-metal` 在客体内创建
-Metal 设备和队列，提交缓冲区写入并检查数据与边界。命令返回结果见
-[Pad 验收记录](docs/compatibility-validation.md)。`macos-desktop` 启动受内存保护的实验会话，
+Metal 设备和队列，提交缓冲区写入并检查数据与边界。通过条件见
+[Pad 验收与排查](docs/compatibility-validation.md)。`macos-desktop` 启动桌面会话，
 `macos-stop` 关闭本次会话。收到一帧只能证明显示链路有输出，桌面验收还需要检查画面和实际操作。
 
 ### 桌面操作
@@ -318,6 +318,10 @@ PSS，不能再加一次。`appPageTablesKiB` 单独汇总第二次进程表中�
 单位为微秒。这些阶段在进入 dyld 之前完成，未包含点击到换像、应用自行初始化或窗口显示。
 `host-exit` 只能记录经过客体退出路径的进程，判断 OOM 还需要设备内核日志。
 
+调试包在应用私有目录保留 `honguo-boot.log` 与 `honguo-gpu.log`。每段最多
+4 MiB，`.previous` 是本次会话轮转时留下的一段，`.last-session` 是上一会话
+结束前的最后一段。桌面自动恢复后，可从 `.last-session` 查旧会话的退出顺序。
+
 要比较服务启动和退出频率，分别保存两个会话的 `honguo-boot.log`，并选择同样的
 桌面分辨率、恢复的应用和测量起点。例如在 `app/` 下运行
 
@@ -457,4 +461,4 @@ export DEVECO_SDK_HOME="$DEVECO_HOME/sdk"
 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`。将签名 HAP 安装到
 Profile 已登记的目标平板或 2-in-1 后，依次运行样例。日志标签为 `DarwinCore`。
 
-内置样例和 Darling 启动的真机结果见 [HarmonyOS ARM64 运行路径验收](docs/compatibility-validation.md)。
+内置样例和 Darling 启动的通过条件见 [兼容性验收与排查](docs/compatibility-validation.md)。

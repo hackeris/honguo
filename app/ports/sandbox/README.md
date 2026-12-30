@@ -57,4 +57,4 @@ git -C "$sandbox_repo" apply "${patches[@]}"
 
 真机冷启动的跟踪轮验证了 Mach-O 映射与 Linux 系统调用分发。配套 Darling 使用内联
 启动 RPC 和 S2C 内存回调，已通过开启跟踪和普通冷启动两条路径。
-[阶段真机验收](../../docs/compatibility-validation.md#darling-命令行启动)
+[真机通过条件](../../docs/compatibility-validation.md#darling-命令行启动)

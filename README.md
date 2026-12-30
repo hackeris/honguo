@@ -24,7 +24,7 @@ HarmonyOS API 26 平板已安装签名 HAP，能从原始 IPSW 在设备上安�
 | [macOS 用户态移植路线](app/docs/roadmap.md) | iDroid 对齐范围、架构、鸿蒙参考代码和验收条件。 |
 | [iDroid 构建与合并](app/ports/idroid/README.md) | 固定版本、源码边界、补丁重放、冲突处理和回退。 |
 | [HarmonyOS 应用工程](app/README.md) | HAP 构建、Ability 调试入口和回归样例。 |
-| [兼容性验证记录](app/docs/compatibility-validation.md) | Pad 上的镜像安装、系统命令、图形链路及早期样例。 |
+| [兼容性验收与排查](app/docs/compatibility-validation.md) | 当前的 Pad 验收方法、内存观察和会话故障定位。 |
 | [Git 仓库管理规范](docs/git-workflow.md) | 源码、签名配置、制品和合并规则。 |
 | [与 iDroid 的差异](app/docs/idroid-macos-alignment.md) | 已验证功能、设备限制和待测项目。 |
 
