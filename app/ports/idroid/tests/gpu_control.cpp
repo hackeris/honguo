@@ -18,6 +18,16 @@ int main()
         assert(poll(&monitor, 1, 0) == 0);
         assert(poll(&host, 1, 0) == 1);
     };
+    uint32_t report = 0;
+    assert(readCompletion(pair[0], report) == Completion::Pending);
+    const uint32_t results[] = {63, 84};
+    assert(write(pair[1], results, 1) == 1);
+    assert(write(pair[1], results, sizeof results) == sizeof results);
+    assert(write(pair[1], results, sizeof report) == sizeof report);
+    assert(readCompletion(pair[0], report) == Completion::Invalid);
+    assert(readCompletion(pair[0], report) == Completion::Invalid);
+    assert(readCompletion(pair[0], report) == Completion::Reported && report == results[0]);
+    assert(readCompletion(pair[0], report) == Completion::Pending);
     assert(requestCounters(pair[0]));
     pending();
     assert(takeRequest(host) && !takeRequest(host));
@@ -40,5 +50,12 @@ int main()
     assert(poll(&host, 1, 0) == 1 && !takeRequest(host) && host.fd == -1);
     assert(!requestCounters(pair[1]));
     close(pair[1]);
+
+    assert(!socketpair(AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, pair));
+    assert(write(pair[1], results, sizeof report) == sizeof report);
+    close(pair[1]);
+    assert(readCompletion(pair[0], report) == Completion::Reported && report == results[0]);
+    assert(readCompletion(pair[0], report) == Completion::Closed);
+    close(pair[0]);
     puts("GPU diagnostic control channel passed");
 }

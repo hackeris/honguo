@@ -55,6 +55,7 @@ export function failureText(code: number, phase: string = '', signal: number = 0
     return '设备页表和内存压力达到限制，已停止本次桌面会话。';
   }
   if (phase === 'memory-sample') return '暂时无法读取设备内存状态，已停止本次桌面会话。';
+  if (phase === 'gpu-return') return '图形服务报告异常并停止，请重新启动桌面。';
   if (phase === 'gpu-exit') return '图形服务已退出，请重新启动桌面。';
   if (code === -4 && signal > 0) return `会话进程收到信号 ${signal} 后退出，请重新启动。`;
   switch (code) {

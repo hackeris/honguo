@@ -420,9 +420,10 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         // normally after sending this report, including after a crash.
         char line[224];
         const int n = snprintf(line, sizeof line, "\nhost-session-end ms=%llu leader=%d exit=%d "
-            "signal=%d supervisorError=%d phase=%s peakRssKiB=%llu\n",
+            "signal=%d supervisorError=%d phase=%s peakRssKiB=%llu cleanup=%s\n",
             monotonicUs() / 1000, pid, report.exitCode, report.signal, error,
-            report.phase[0] ? report.phase : "-", static_cast<unsigned long long>(report.peakRssKiB));
+            report.phase[0] ? report.phase : "-", static_cast<unsigned long long>(report.peakRssKiB),
+            error ? "requested" : "after-exit");
         if (n > 0 && size_t(n) < sizeof line) log.diagnostics.record(line, n);
     }
 #endif

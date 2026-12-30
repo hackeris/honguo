@@ -1,5 +1,6 @@
 #include "session.h"
 #include "panel.h"
+#include "ohos/gpu_control.h"
 
 #include <AbilityKit/native_child_process.h>
 #include <napi/native_api.h>
@@ -16,9 +17,6 @@
 #include <hilog/log.h>
 #include <csignal>
 #include "stack_target.h"
-#ifdef HONGUO_VGPU
-#include "ohos/gpu_control.h"
-#endif
 #endif
 
 namespace honguo {
@@ -77,10 +75,13 @@ void update()
         if (size < 0 && errno == EINTR) continue;
         if (size < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             if (graphics >= 0 && latest.stage != Stage::Stopping) {
-                char msg;
-                if (recv(graphics, &msg, 1, MSG_PEEK | MSG_DONTWAIT) == 0) {
-                    snprintf(latest.phase, sizeof latest.phase, "gpu-exit");
-                    disconnect(EPIPE);
+                const auto end = gpu::readCompletion(graphics, next);
+                if (end != gpu::Completion::Pending) {
+                    const bool reported = end == gpu::Completion::Reported && next.pid == graphicsPid &&
+                        (next.stage == Stage::Failed || next.stage == Stage::Exited);
+                    snprintf(latest.phase, sizeof latest.phase, "%s", reported ? "gpu-return" : "gpu-exit");
+                    disconnect(reported ? (next.error > 0 ? next.error : EPIPE) :
+                        (end == gpu::Completion::Closed ? EPIPE : EPROTO));
                     return;
                 }
             }
