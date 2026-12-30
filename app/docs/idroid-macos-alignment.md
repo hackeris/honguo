@@ -44,7 +44,8 @@ Pad 上还观察到原生派生回调在新进程执行来宾代码之前向复�
 | 输入 | 直触、触控板、屏幕键盘和修饰键已有适配。Pad 上的鸿蒙拼音可在 TextEdit 选词、换行、退格，关闭再打开文稿可见测试文字。Pad 系统剪贴板和 TextEdit 之间完成两行中文的双向纯文本往返。表情只在隔离的 Aqua 协议样本中验证过。 | 实体鼠标和键盘、其他输入法仍需逐项核对。Unicode Hex Input 与上游同样限于基本多文种平面。 |
 | 文件与应用导入 | 启动页和悬浮工具可访问 Downloads。Pad 系统选择器导出再导回中文 RTF 的摘要相同，在 Finder 双击可用 TextEdit 打开。启动页和桌面均能从合成 DMG 提取顶层应用，来宾能读取包中链接。Finder 双击合成 HFS+ 镜像可打开只读卷并用 ⌘E 弹出，终端可用 hdiutil 挂载和弹出。计数器从只读卷拖放至 Applications 后能独立运行。 | 应用内管理和系统选取暂不提供第三方直接编辑。TextEdit 提示该卷不支持永久保存版本。还需验证更多应用、APFS 和稀疏映像。 |
 | 音频 | 标准服务和第四版精简服务均可在终端用 afplay 播放本地样本。已核对来宾退出码、OHAudio 回调与设备播放位置。 | Mac 音量只改变本应用播放增益。没有接入上游可选的后台播放，未验收实听、音量键双向同步与蓝牙路由。 |
-| 设备服务 | 已验证部分 Metal 命令和回读。 | 标准服务下的网络需独立复测。上游也[未为 macOS 启动蓝牙桥接](https://github.com/tiann/iDroid/blob/a749a5a11c5b209576969e65f9df2eae7563145c/KNOWN-ISSUES.md#bluetooth-stays-off-in-macos)。 |
+| 网络 | Pad 标准服务下已通过系统 IPv4 解析与 HTTPS 证书验证。 | IPv6、代理、网络切换以及图形浏览器联网仍需验证。 |
+| 设备服务 | 已验证部分 Metal 命令和回读。 | 上游也[未为 macOS 启动蓝牙桥接](https://github.com/tiann/iDroid/blob/a749a5a11c5b209576969e65f9df2eae7563145c/KNOWN-ISSUES.md#bluetooth-stays-off-in-macos)。 |
 
 ### 终端语义边界
 
