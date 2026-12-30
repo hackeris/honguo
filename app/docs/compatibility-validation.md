@@ -44,6 +44,8 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
 [`measure_macos_services.py`](../README.md#定位桌面启动等待) 比较同一时间窗内的服务启动次数
 和未预告的宿主信号 9。
 
+活跃的 NotificationCenter 与 Dock、ControlCenter 一样使用桌面界面的宿主回收优先级。
+
 当驱动无法导出可映射的 dma-buf 时，reims-vgpu 会停用来宾的共享池。部分 Metal 无拷贝缓冲
 也会在宿主无法导入对应页面时使用副本，由运行时在提交和完成时同步。
 `rt-imports-copied` 记录这种回退的次数，`rt-copied-live-most-kib` 记录同时存活的副本峰值。
@@ -58,7 +60,10 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
    对照 `.last-session` 中的旧会话尾段。发生日志轮转时，同一会话的另一段为 `.previous`。
 2. `host-memory stopped=1` 与对应的 `reason` 表示鸿果的内存保护触发。
    `host-session-end cleanup=requested` 表示监督进程发起了清理，
-   `after-exit` 表示它先观察到桌面主进程结束。判断 OOM 需要对应进程的设备记录。
+   `after-exit` 表示它先观察到桌面主进程结束。对于单个来宾进程，`ended by pid` 记录了
+   发送终止信号的来宾 PID，`jetsam` 记录来宾内存回收。`ended without notice: host signal 9`
+   只有宿主终止状态。确认宿主 OOM 时按时间和宿主 PID 核对设备回收记录，例如
+   `KERNEL_VENDOR/PROCESS_KILL` 的 `OOM_KILLER`。
 3. `gpu-return` 表示图形子进程回报结束，`gpu-exit` 表示控制连接断开。
    桌面会话优先按 iDroid 的恢复规则重启，重启后需要重新登录。GPU 子进程自发退出的
    来源、桌面壁纸与菜单栏偶发缺失仍在排查。

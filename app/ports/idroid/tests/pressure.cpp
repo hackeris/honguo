@@ -9,6 +9,9 @@ using namespace honguo::pressure;
 static_assert(honguo::sessionUi("/System/Library/Frameworks/Security.framework/Versions/A/MachServices/"
                                  "SecurityAgent.bundle/Contents/MacOS/SecurityAgent"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/Dock.app/Contents/MacOS/Dock"));
+static_assert(honguo::sessionUi("/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/"
+                                "NotificationCenter"));
+static_assert(!honguo::sessionUi("/Applications/NotificationCenter.app/Contents/MacOS/NotificationCenter"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/DiskImageMounter.app/Contents/MacOS/DiskImageMounter"));
 static_assert(honguo::sessionUi("/System/Library/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/"
                                  "Resources/DesktopServicesHelper"));

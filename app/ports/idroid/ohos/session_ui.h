@@ -109,6 +109,9 @@ constexpr bool sessionUi(std::string_view executable)
         "/System/Library/PrivateFrameworks/DesktopServicesPriv.framework/Versions/A/"
         "Resources/DesktopServicesHelper",
         "/System/Library/CoreServices/ControlCenter.app/Contents/MacOS/ControlCenter",
+        // This system UI process stays in the active desktop session. The
+        // generic daemon score caused repeated host SIGKILLs on the Pad.
+        "/System/Library/CoreServices/NotificationCenter.app/Contents/MacOS/NotificationCenter",
         "/System/Library/CoreServices/WallpaperAgent.app/Contents/MacOS/WallpaperAgent",
         "/System/Library/CoreServices/PreloginSystemBannerRenderer.app/Contents/MacOS/PreloginSystemBannerRenderer",
         "/System/Library/CoreServices/MenuBarAgent.app/Contents/MacOS/MenuBarAgent",
