@@ -1,4 +1,4 @@
-# 果子电脑（Honguo）
+# 鸿果（Honguo）
 
 工程目录为 `app/`，应用包名为 `app.hackeris.honguo`。新路线将 iDroid 的
 `ikernel` macOS 路径移植到 HarmonyOS。早期调试 HAP 及 Sandbox/Darling 样例提供回归基线。
@@ -203,7 +203,7 @@ APFS 镜像会把顶层可见的 `.app` 提取到相邻的同名文件夹，例�
 ### 桌面声音
 
 进入桌面后，macOS 的 iDroidAudio 驱动通过应用私有套接字向 OHAudio 输出声音。
-输出使用当前 Pad 的媒体设备。macOS 音量只调整果子电脑的播放增益，Pad 媒体音量仍由
+输出使用当前 Pad 的媒体设备。macOS 音量只调整鸿果的播放增益，Pad 媒体音量仍由
 HarmonyOS 管理。切到后台或关闭桌面会断开音频连接，恢复前台后接收新样本。
 目前只接通输出，没有启用麦克风。
 

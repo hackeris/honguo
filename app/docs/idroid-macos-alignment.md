@@ -1,4 +1,4 @@
-# 果子电脑与 iDroid 的 macOS 支持差异
+# 鸿果与 iDroid 的 macOS 支持差异
 
 基线取 [upstream.lock](../ports/idroid/upstream.lock) 对应的
 [iDroid macOS 27.2.1](https://github.com/tiann/iDroid/tree/a749a5a11c5b209576969e65f9df2eae7563145c)。
