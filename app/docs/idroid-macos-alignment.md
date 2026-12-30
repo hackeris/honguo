@@ -31,5 +31,5 @@ macOS 使用说明、架构契约和客体输入实现。鸿蒙上的取舍须�
 | 网络 | 标准服务下完成系统 IPv4 域名解析及 HTTPS 证书验证。 | IPv6、代理、网络切换和图形浏览器联网。 |
 | 设备服务 | 已验证部分 Metal 提交和读取。 | macOS 蓝牙桥接仍受[上游同一限制](https://github.com/tiann/iDroid/blob/a749a5a11c5b209576969e65f9df2eae7563145c/KNOWN-ISSUES.md#bluetooth-stays-off-in-macos)。 |
 
-标准服务为默认配置。可选精简模式会关闭部分通知、日历、定位、同步和更新功能，
-适合验证本地应用。按[设备验收方法](compatibility-validation.md)分别复测两种模式。
+调试版启动页默认启用精简模式，适合验证本地应用。它会关闭部分通知、日历、定位、同步和更新功能。
+发布版使用标准模式。按[设备验收方法](compatibility-validation.md)分别复测两种模式。

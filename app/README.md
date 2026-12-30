@@ -247,16 +247,15 @@ tools/run-debug-command.sh "$target" macos-stop
 tools/run-debug-command.sh "$target" macos-desktop --services standard
 ```
 
-调试版安装 macOS 后，启动页可以打开“精简后台服务”。开关默认关闭，只影响从当前页面手动启动的桌面。
-它不影响系统自检、镜像安装或调试命令。调试 Ability 接受 `--ps honguoServices lean` 或 `--ps honguoServices standard`。
-未指定时使用 iDroid 标准配置。切换前先关闭桌面，等待会话结束。
+调试版启动页默认选中“精简后台服务”。关闭开关可从该页面启动 iDroid 标准配置的桌面。
+调试 Ability 接受 `--ps honguoServices lean` 或 `--ps honguoServices standard`，未指定时使用标准配置。
+切换前先关闭桌面，等待会话结束。
 服务配置在启动 `launchd` 之前生效，不能通过 `macos-limits` 在运行中改变。
 
 精简配置用于本地文件和桌面交互测试。它关闭定位、无线硬件、系统下载、Spotlight、照片、
-通知、专注模式、日历、实时活动、应用预测和部分跨设备同步服务。第四版恢复本地音频输出
-及组件注册，仍关闭蓝牙和 USB 音频等服务，保留输入法菜单、辅助功能、账户、屏幕捕获
-和下载调度。安装软件、测试更新、
-系统设置或相关功能时请使用标准配置。精简服务能减少部分反复唤起，进程仍可能被系统终止。
+通知、专注模式、日历、实时活动、应用预测和部分跨设备同步服务，也会关闭蓝牙和 USB 音频。
+它保留本地音频输出及组件注册、输入法菜单、辅助功能、账户、屏幕捕获和下载调度。
+安装软件、测试更新、系统设置或相关功能时请使用标准配置。精简服务能减少部分反复唤起。
 两种配置共用同一数据盘。切换由 Pad 上的 fwprep 使用原始服务定义更新启动缓存和目录，
 无需重新传输或解包 IPSW。名单和版本号见 [services.go](ports/idroid/ohos/installer/services.go)。
 

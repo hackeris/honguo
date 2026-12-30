@@ -26,7 +26,7 @@ struct Index {
   @State private diagnostics: boolean = false;
   @State private downloads: boolean = false;
   @State private backAction: number = 0;
-  @State private leanServices: boolean = false;
+  @State private leanServices: boolean = DEBUG_CONTROL_ENABLED;
   @State private resolution: number = 0;
   private settings?: preferences.Preferences;
   private timer: number = -1;
