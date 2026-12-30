@@ -26,6 +26,9 @@ static_assert(!honguo::volumeNotice(false, "/bin/sh", "/bin/bash"));
 static_assert(honguo::sessionUi("/usr/libexec/containermanagerd_system"));
 static_assert(!honguo::sessionUi("/usr/libexec/containermanagerd_system_helper"));
 static_assert(!honguo::sessionUi("/Users/darwin/Downloads/containermanagerd_system"));
+static_assert(honguo::sessionUi("/System/Library/PrivateFrameworks/TrustEvaluationAgent.framework/Versions/A/"
+                                 "Resources/trustevaluationagent"));
+static_assert(!honguo::sessionUi("/Applications/trustevaluationagent"));
 static_assert(!honguo::sessionUi("/bin/bash"));
 static_assert(!honguo::sessionUi("/Users/darwin/DiskImageMounter.app/Contents/MacOS/DiskImageMounter"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/CoreServicesUIAgent.app/Contents/MacOS/"

@@ -49,6 +49,11 @@ constexpr bool sessionUi(std::string_view executable)
         // separate system service. Losing it on the Pad coincided with
         // RunningBoard container requests blocking WindowServer input.
         "/usr/libexec/containermanagerd_system",
+        // On the Pad, certificate verification intermittently failed
+        // when this on-demand helper died during a TLS handshake.
+        // Keep the same priority as trustd for the helper's lifetime.
+        "/System/Library/PrivateFrameworks/TrustEvaluationAgent.framework/Versions/A/"
+        "Resources/trustevaluationagent",
         // On macOS the driver helper, not coreaudiod, holds /dev/idroid-audio.
         // Reclaiming it drops the speaker mid-stream or fails AudioQueueStart.
         // Keep just this system helper at coreaudiod's active priority.
