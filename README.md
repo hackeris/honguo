@@ -8,6 +8,17 @@ HarmonyOS API 26 平板已安装签名 HAP，能从原始 IPSW 在设备上安�
 已在 Pad 上登录桌面，验证 Finder、计算器、TextEdit、Terminal、中文输入、
 纯文本剪贴板和只读 DMG。启动耗时、内存压力和长时稳定性仍在调试。
 
+![鸿蒙 Pad 上运行的 macOS 桌面，Finder 显示应用程序，前台打开计算器](docs/images/macos-desktop.jpg)
+
+*HarmonyOS 平板实机截图，macOS 27.2.1。*
+
+## 移植源码
+
+鸿果将上游版本固定在 [upstream.lock](app/ports/idroid/upstream.lock)。
+[iDroid 补丁](app/ports/idroid/patches) 按 [series](app/ports/idroid/patches/series) 顺序重放。
+[图形补丁](app/ports/idroid/gpu/patches) 分别维护 reims-vgpu 和 metal2vulkan 的适配。
+鸿蒙专用实现位于 [系统适配层](app/ports/idroid/ohos) 和 [应用原生层](app/entry/src/main/cpp/macos)。
+
 | 入口 | 内容 |
 | --- | --- |
 | [macOS 用户态移植路线](app/docs/roadmap.md) | iDroid 对齐范围、架构、鸿蒙参考代码和验收条件。 |
