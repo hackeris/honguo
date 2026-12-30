@@ -537,6 +537,40 @@ Pad 上两份目标文件的 SHA-256 均为
 在同一个 macOS 终端用 `wc -c` 读取两条链接，依次得到 5400、5400，总计 10800。
 样本没有真实可执行程序。这个版本的 `hdiutil attach` 另行报告找不到外部 fwprep。
 
+## 一次停在登录过渡页的现场
+
+2026-12-30，精简服务，签名 HAP `6e405aafa519`。进入桌面前，
+已启动的 Finder、Terminal 和 Dock 尚未在屏幕上出现。画面停留在登录过渡页超过
+两分钟，仍有换帧，内存监控保持 `stopped=0`。期间 `notifyd` 收到断点信号 5 后重启，
+`audiomxd` 后来记录 CoreMedia XPC 超时，两者的先后关系不足以判定根因。
+
+间隔约 30 秒的两份来宾线程栈中，WindowServer 主线程和另五个线程都在系统调用
+515，等待地址和参数相同，调用链包含 `libsystem_trace`。同进程另一个线程在
+`libsystem_trace` → `libdispatch` → Mach 消息中。登录窗口反复采到 QuartzCore，
+Finder 采到 SkyLight，Terminal 和 logd 的线程采到 `libsystem_notify`。
+这些栈快照不能确定持锁线程或某条 Mach 消息的对端。
+
+从日志中 Finder 第一次进入主程序到后续满 60 秒的首条内存采样，统计
+`ended without notice: host signal 9`。卡住的一次有 15 次，未出现桌面输入助手。
+同机另三次分别有 58、62、77 次，输入助手在 Finder 后 18.9、20.4、14.9 秒启动。
+这三次没有出现 `notifyd` 断点。样本使用不同调试包，其中一次打开消息计时。
+这组记录仅用于区分现象，仍需在同一配置下重复性能测试。
+
+## Pad 系统剪贴板与 TextEdit
+
+2026-12-30，SLG-W10，签名 HAP `b6abcbbfc4ab`，第四版精简服务，
+`--min-free-mib 0`。只使用获准的测试文字。TextEdit 打开先前保存的
+`ime42.rtf`，全选并复制，点悬浮工具的「复制」，确认提示已写入本机。
+在新文稿输入 `hg42`，全选复制，在来宾中粘贴并确认只得到 `hg42`。
+这一步排除来宾仍在使用原内容。再点悬浮工具的「粘贴」，经鸿蒙安全控件
+把纯文本送回 macOS。按 ⌘V 后文稿出现「果子电脑」和「测试」，换行保留。
+关闭并丢弃临时文稿，原文稿保留。没有查询 Pad 先前的剪贴板内容。
+
+前一次用签名 HAP `990801086751` 点「复制」时，桌面因
+`memory-free-growth` 退出。退出采样的 MemFree 为 413640 KiB，
+MemAvailable 为 3606528 KiB，全机 PageTables 从 165664 KiB 增至
+357052 KiB。日志显示应用监控发起清理，未证实由剪贴板引起，也未证实为系统 OOM。
+
 ## iDroid 移植的调试包安装
 
 2026-12-29 在 SLG-W10 平板（HarmonyOS 7.0.0.130，API 26）安装了含
