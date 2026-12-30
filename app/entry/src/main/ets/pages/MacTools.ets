@@ -62,11 +62,6 @@ export struct MacTools {
     AppStorage.setOrCreate('mac-tools-y', this.y);
   }
 
-  private select(mode: Input): void {
-    this.onMode(mode);
-    this.open = false;
-  }
-
   @Builder
   private Tool(action: Action) {
     Button({ type: ButtonType.Circle }) {
@@ -87,38 +82,23 @@ export struct MacTools {
   private Expanded() {
     Row({ space: 4 }) {
       this.Tool({ id: 'mac-touch', icon: $r('sys.symbol.hand_point_up_tap'), label: '触屏',
-        active: this.mode === Input.Touch, tap: () => this.select(Input.Touch) })
+        active: this.mode === Input.Touch, tap: () => this.onMode(Input.Touch) })
       this.Tool({ id: 'mac-trackpad', icon: $r('sys.symbol.hand_draw'), label: '触控板',
-        active: this.mode === Input.Trackpad, tap: () => this.select(Input.Trackpad) })
+        active: this.mode === Input.Trackpad, tap: () => this.onMode(Input.Trackpad) })
       this.Tool({ id: 'mac-pointer', icon: $r('sys.symbol.mouse'), label: '鼠标',
-        active: this.mode === Input.Pointer, tap: () => this.select(Input.Pointer) })
+        active: this.mode === Input.Pointer, tap: () => this.onMode(Input.Pointer) })
       this.Tool({ id: 'mac-keyboard-toggle', icon: $r('sys.symbol.keyboard'),
-        label: this.keyboard ? '隐藏键盘' : '显示键盘', active: this.keyboard, tap: () => {
-          this.open = false;
-          this.onKeyboard();
-        } })
+        label: this.keyboard ? '隐藏键盘' : '显示键盘', active: this.keyboard, tap: () => this.onKeyboard() })
       this.Tool({ id: 'mac-ime', label: this.composing ? '关闭本机输入法' : '使用本机输入法',
-        active: this.composing, tap: () => {
-          this.open = false;
-          this.onIme();
-        } })
+        active: this.composing, tap: () => this.onIme() })
       this.Tool({ id: 'mac-clipboard', icon: $r('sys.symbol.text_clipboard'), label: '共享剪贴板',
-        active: false, tap: () => {
-          this.open = false;
-          this.onClipboard();
-        } })
+        active: false, tap: () => this.onClipboard() })
       this.Tool({ id: 'mac-downloads', icon: $r('sys.symbol.folder'), label: '下载文件夹',
-        active: false, tap: () => {
-          this.open = false;
-          this.onDownloads();
-        } })
+        active: false, tap: () => this.onDownloads() })
       if (this.canToggle) {
         this.Tool({ id: 'mac-fullscreen-toggle',
           icon: this.fullscreen ? $r('sys.symbol.exit_full_screen') : $r('sys.symbol.full_screen'),
-          label: this.fullscreen ? '退出全屏' : '全屏', active: this.fullscreen, tap: () => {
-            this.open = false;
-            this.onToggle();
-          } })
+          label: this.fullscreen ? '退出全屏' : '全屏', active: this.fullscreen, tap: () => this.onToggle() })
       }
       this.Tool({ id: 'stop-macos', icon: $r('sys.symbol.power'), label: '停止 macOS',
         active: false, tap: () => this.onStop() })
