@@ -264,6 +264,29 @@ PSS，不能再加一次。`appPageTablesKiB` 单独汇总第二次进程表中�
 单位为微秒。这些阶段在进入 dyld 之前完成，未包含点击到换像、应用自行初始化或窗口显示。
 `host-exit` 只能记录经过客体退出路径的进程，判断 OOM 还需要设备内核日志。
 
+### 定位进程启动中的等待
+
+调试包可在启动桌面时加 `--time-guest TextEdit,Calculator`。对应 Ability 参数
+`--ps honguoTimeGuest TextEdit,Calculator`，不能与 `--trace-guest` 同时使用。
+它只给选中的程序开启 Mach 消息计时。正常启动不会开启计时或额外的驻留页检查。
+
+```sh
+tools/run-debug-command.sh "$target" macos-desktop --time-guest TextEdit,Calculator
+# 在 Pad 上打开选定应用，等窗口出现后取回日志
+mkdir -p .local
+base=/data/storage/el2/base/haps/entry/files
+hdc -t "$target" file recv -b app.hackeris.honguo "$base/honguo-boot.log" .local/boot.log
+python3 tools/measure_macos_waits.py .local/boot.log --window-ms 5000 --receives
+```
+
+`host-msg` 只记录耗时至少 20 ms 且已返回的调用。提前失败的发送没有记录。
+时间从 `host-exec` 进入 dyld 开始。工具按宿主 PID 和换像分组，默认只分析主线程
+前 10 秒内完成的调用。可加 `--host` 限定宿主 PID。总计包含发送及同次调用内的接收，
+不包含用 `--receives` 单列的纯接收（可能是空闲等待）。收发缓冲区分离的向量请求
+在上游分两次提交。一次调用内也可能接收无关的消息。`to` 表示消息入队时持有接收权的
+来宾 PID，`from` 来自取出的消息。未知为 -1。报文内容不会写入这些计时行。
+日志轮转、传递端口、超时、消息过大和服务重启都可能造成信息不完整。
+
 下列命令只供调试包使用。`--trace-guest` 按可执行文件名开启 iDroid 的系统调用入口和返回日志，
 还会启用全局装载和 IPC 细节、缺页计数、映射和驻留页检查。比较运行速度时使用默认日志。
 详细日志写入应用私有目录 `files/honguo-boot.log`，达到 4 MiB 后保留一份轮转文件

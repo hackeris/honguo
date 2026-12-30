@@ -7,6 +7,7 @@ export interface MemoryLimits {
 
 export interface DesktopOptions extends MemoryLimits {
   traceGuest?: string;
+  timeIpcOnly?: boolean;
   leanServices?: boolean;
 }
 

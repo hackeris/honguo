@@ -94,15 +94,19 @@ export class DebugControl {
       if (!request.limits) request.limits = {};
       request.limits.leanServices = services === 'lean';
     }
-    const traceGuest = want.parameters?.honguoTraceGuest;
+    const timing = want.parameters?.honguoTimeGuest;
+    const fullTrace = want.parameters?.honguoTraceGuest;
+    const traceGuest = timing === undefined ? fullTrace : timing;
     if (traceGuest !== undefined) {
-      if (request.command !== 'macos-desktop' || typeof traceGuest !== 'string' || traceGuest.length > 127 ||
+      if (request.command !== 'macos-desktop' || (timing !== undefined && fullTrace !== undefined) ||
+        typeof traceGuest !== 'string' || traceGuest.length > 127 ||
         !/^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$/.test(traceGuest)) {
         this.log(request, 'result', -22, 'trace-guest', '');
         return;
       }
       if (!request.limits) request.limits = {};
       request.limits.traceGuest = traceGuest;
+      request.limits.timeIpcOnly = timing !== undefined;
     }
     if (request.command === 'macos-stacks') {
       const pid = unsignedValue(want.parameters?.honguoGuestHostPid);

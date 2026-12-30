@@ -244,6 +244,14 @@ bool desktopOptions(napi_env env, napi_value object, Request &request)
             strspn(request.traceGuest, "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-,") != size)
             return false;
     }
+    napi_value timing;
+    if (napi_get_named_property(env, object, "timeIpcOnly", &timing) != napi_ok ||
+        napi_typeof(env, timing, &type) != napi_ok) return false;
+    if (type != napi_undefined) {
+        bool only = false;
+        if (napi_get_value_bool(env, timing, &only) != napi_ok || (only && !request.traceGuest[0])) return false;
+        request.timeIpcOnly = only ? 1 : 0;
+    }
     napi_value lean;
     if (napi_get_named_property(env, object, "leanServices", &lean) != napi_ok ||
         napi_typeof(env, lean, &type) != napi_ok) return false;

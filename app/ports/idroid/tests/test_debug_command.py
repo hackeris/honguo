@@ -61,6 +61,12 @@ esac
         self.assertTrue(desktop.endswith(" --ps honguoTraceGuest WindowServer,loginwindow"))
         self.assertTrue(stacks.endswith(" --ps honguoGuestHostPid 12345"))
 
+    def test_ipc_timing(self):
+        proc = self.invoke(["macos-desktop", "--time-guest", "TextEdit,Calculator", "--services", "lean"])
+        self.assertEqual(proc.returncode, 0, proc.stderr)
+        self.assertTrue(self.log.read_text().splitlines()[-2].endswith(
+            " --ps honguoTimeGuest TextEdit,Calculator --ps honguoServices lean"))
+
     def test_services(self):
         for services in ("lean", "standard"):
             proc = self.invoke(["macos-desktop", "--services=" + services, "--trace-guest", "Finder"])
@@ -72,6 +78,9 @@ esac
         bad = [["macos-desktop", "--services"], ["macos-desktop", "--services", "unrecognized"],
                ["macos-limits", "--services", "lean"], ["macos-metal", "--services", "standard"],
                ["macos-desktop", "--services=lean", "--services=standard"],
+               ["macos-desktop", "--time-guest=Dock", "--trace-guest", "Finder"],
+               ["macos-desktop", "--time-guest", ""], ["macos-desktop", "--time-guest", "a,,b"],
+               ["macos-shell", "--time-guest", "Finder"], ["macos-desktop", "--time-guest", "x" * 128],
                ["macos-stacks"], ["macos-stacks", "--guest-host-pid", "1"],
                ["macos-stacks", "--guest-host-pid", "2", "--cold"],
                ["macos-desktop", "--trace-guest", "bad flag"], ["macos-desktop", "--trace-guest", "a,,b"],

@@ -1,0 +1,127 @@
+diff --git a/kernel/ipc.cpp b/kernel/ipc.cpp
+index 6a1ee5589efe4e63d13b9e97fe01bfc0493f3925..22c7e130c3cce20cba35088bdea85b39adc80615 100644
+--- a/kernel/ipc.cpp
++++ b/kernel/ipc.cpp
+@@ -28,6 +28,9 @@
+ #include "threads.h"
+ #include "vm.h"
+ #include "gen/mig_names.inc"
++#ifdef HONGUO_DEBUG_FAULTS
++#include "ohos/mach_wait.h"
++#endif
+
+ namespace idroid::kcdata {
+ void port_gone(uint64_t slot) __attribute__((weak));
+@@ -2208,7 +2211,11 @@ uint32_t ready_port(uint32_t name, bool* bad, uint64_t key = 0) {
+
+ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, int64_t timeout_ms,
+                  uint32_t* out_size, uint32_t* out_member = nullptr, bool* out_more = nullptr,
+-                 uint64_t key = 0, uint64_t aux = 0) {
++                 uint64_t key = 0, uint64_t aux = 0
++#ifdef HONGUO_DEBUG_FAULTS
++                 , honguo::MachWait* sample = nullptr
++#endif
++                 ) {
+   struct timespec deadline{};
+   if (timeout_ms > 0) {
+     clock_gettime(CLOCK_MONOTONIC, &deadline);
+@@ -2295,6 +2302,12 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
+           meta.size = msg_bytes;
+           *out_size = meta.size;
+           got = m;
++#ifdef HONGUO_DEBUG_FAULTS
++          if (sample) {
++            sample->source = m->sender_pid;
++            sample->message = m->id;
++          }
++#endif
+           if (out_more) *out_more = e->pset ? (waitp.ready_head != nullptr) : (p.head != nullptr);
+         }
+       } else {
+@@ -4969,6 +4982,9 @@ void arm_send_possible_on_timeout(int t, Entry* re, Port& p, uint32_t name) {
+ }  // namespace
+
+ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
++#ifdef HONGUO_DEBUG_FAULTS
++  honguo::MachWait sample(log_on(Log::kWaits));
++#endif
+   if (a.options & 1) {
+     if (a.send_size > kMaxSendSize) return MACH_SEND_TOO_LARGE;
+     if (a.send_size < 24) return MACH_SEND_MSG_TOO_SMALL;
+@@ -5069,6 +5085,12 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+                   m->dest_send_port = dest_id;
+                   m->dest_send_gen = dest_gen;
+                 }
++#ifdef HONGUO_DEBUG_FAULTS
++                if (sample.start) {
++                  const int task = g->ports[dest_id].recv_task;
++                  if (task >= 0 && g->tasks[task].used) sample.destination = g->tasks[task].pid;
++                }
++#endif
+                 enqueue(dest_id, m);
+               } else {
+                 release_right(dest_id, dest_gen, right);
+@@ -5135,9 +5157,21 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+   if (a.options & 2) {
+     int64_t timeout = (a.options & 0x100) ? static_cast<int64_t>(a.timeout_ms) : -1;
+     uint32_t out_size = 0;
++#ifdef HONGUO_DEBUG_FAULTS
++    if (sample.start) {
++      sample.receiving();
++      const auto result = receive(a.rcv_name, a.options, reinterpret_cast<uint8_t*>(a.buf), a.rcv_size,
++                                  timeout, &out_size, nullptr, nullptr, 0, a.aux, &sample);
++      sample.finish(a, result, logf);
++      return result;
++    }
++#endif
+     return receive(a.rcv_name, a.options, reinterpret_cast<uint8_t*>(a.buf), a.rcv_size, timeout, &out_size,
+                    nullptr, nullptr, 0, a.aux);
+   }
++#ifdef HONGUO_DEBUG_FAULTS
++  sample.finish(a, MACH_MSG_SUCCESS, logf);
++#endif
+   return MACH_MSG_SUCCESS;
+ }
+
+diff --git a/kernel/log.cpp b/kernel/log.cpp
+index 4cc0f19da68d2f5afde0fbbbdcec6e4a469836f9..08f4c910a5a5d6aa0be58d8610b7414a1230e977 100644
+--- a/kernel/log.cpp
++++ b/kernel/log.cpp
+@@ -28,6 +28,9 @@ void log_program(const char* base) {
+   if (!g_full) g_full = g_log_mask;
+   constexpr uint32_t kDetail = static_cast<uint32_t>(Log::kTrap) | static_cast<uint32_t>(Log::kEnter) |
+                                static_cast<uint32_t>(Log::kVm) | static_cast<uint32_t>(Log::kPath) |
++#ifdef HONGUO_DEBUG_FAULTS
++                               static_cast<uint32_t>(Log::kWaits) |
++#endif
+                                static_cast<uint32_t>(Log::kCaller);
+   bool match = false;
+   size_t n = strlen(base);
+diff --git a/kernel/log.h b/kernel/log.h
+index 1fd8ac82085f24605f7f123345ec5f4221c40aa9..33b870b592b7f9841787650da9379939cf23318a 100644
+--- a/kernel/log.h
++++ b/kernel/log.h
+@@ -16,6 +16,9 @@ enum class Log : uint32_t {
+   kPath = 1u << 4,     // guest path resolution
+   kEnter = 1u << 5,    // every trap at entry (to see calls that block)
+   kCaller = 1u << 6,   // with trap: the guest return address of each call
++#ifdef HONGUO_DEBUG_FAULTS
++  kWaits = 1u << 8,    // completed slow Mach IPC calls, no message bodies
++#endif
+   kFrames = 1u << 7,   // the display: swaps a second and how long each waited for its picture;
+                        // a moving finger's samples a second and how they were spaced
+ };
+diff --git a/kernel/main.cpp b/kernel/main.cpp
+index 7f807d63efbfe22310b65545b33e2b2398dc0dcb..cb7d4c531a4fc2ed47fefda71aaf60e13f034af7 100644
+--- a/kernel/main.cpp
++++ b/kernel/main.cpp
+@@ -90,6 +90,9 @@ uint32_t parse_log(const char* s) {
+   struct { const char* n; Log l; } kNames[] = {
+       {"trap", Log::kTrap}, {"missing", Log::kMissing}, {"load", Log::kLoad},
+       {"vm", Log::kVm}, {"path", Log::kPath}, {"enter", Log::kEnter}, {"caller", Log::kCaller},
++#ifdef HONGUO_DEBUG_FAULTS
++      {"waits", Log::kWaits},
++#endif
+       {"frames", Log::kFrames}};
+   char buf[256];
+   snprintf(buf, sizeof buf, "%s", s);

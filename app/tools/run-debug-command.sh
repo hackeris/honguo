@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop> [--cold] [--trace] [--trace-guest NAME[,NAME]] [--services standard|lean] [--guest-host-pid N] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
+    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop> [--cold] [--trace] [--trace-guest NAME[,NAME] | --time-guest NAME[,NAME]] [--services standard|lean] [--guest-host-pid N] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
     exit 2
 fi
 target=$1
@@ -20,7 +20,7 @@ while (( $# )); do
     if [[ $1 == *=* ]]; then
         value=${1#*=}
         if [[ $option == --cold || $option == --trace ]]; then exit 2; fi
-    elif [[ ( $option == *-mib || $option == --guest-host-pid || $option == --trace-guest || $option == --services ) && $# -ge 2 ]]; then
+    elif [[ ( $option == *-mib || $option == --guest-host-pid || $option == --trace-guest || $option == --time-guest || $option == --services ) && $# -ge 2 ]]; then
         shift
         value=$1
     fi
@@ -34,13 +34,15 @@ while (( $# )); do
                 exit 2
             fi
             services=" --ps honguoServices $value" ;;
-        --trace-guest)
+        --trace-guest|--time-guest)
             if [[ $command != macos-desktop || -n $guesttrace || ${#value} -gt 127 ||
                   ! $value =~ ^[A-Za-z0-9._-]+(,[A-Za-z0-9._-]+)*$ ]]; then
-                printf '%s\n' '--trace-guest requires comma-separated program names for macos-desktop' >&2
+                printf '%s\n' "$option requires comma-separated program names for macos-desktop" >&2
                 exit 2
             fi
-            guesttrace=" --ps honguoTraceGuest $value" ;;
+            param=honguoTraceGuest
+            if [[ $option == --time-guest ]]; then param=honguoTimeGuest; fi
+            guesttrace=" --ps $param $value" ;;
         --guest-host-pid)
             if [[ $command != macos-stacks || -n $stacks || ! $value =~ ^[1-9][0-9]{0,9}$ ]] ||
                 (( value <= 1 || value > 2147483647 )); then

@@ -140,7 +140,8 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
 #ifdef HONGUO_TEST_ROOT
         if (request.traceGuest[0]) {
             if (request.traceGuest[sizeof request.traceGuest - 1]) return EINVAL;
-            args.insert(args.end(), {"--log", "load,frames,enter,trap", "--only", request.traceGuest});
+            const char *kinds = request.timeIpcOnly ? "frames,waits" : "load,frames,enter,trap";
+            args.insert(args.end(), {"--log", kinds, "--only", request.traceGuest});
         } else {
             // kLoad traces individual IPC rights and enables resident page
             // scans during fork. Keep it for explicit diagnostic sessions.
@@ -292,7 +293,7 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
 int run(int fd, const Request &request, const char *dir, Entry entry, Report &report)
 {
 #ifdef HONGUO_TEST_ROOT
-    const bool detailed = request.mode != Mode::Desktop || request.traceGuest[0];
+    const bool detailed = request.mode != Mode::Desktop || (request.traceGuest[0] && !request.timeIpcOnly);
     FaultStats faults(detailed);
 #else
     constexpr bool detailed = false;
