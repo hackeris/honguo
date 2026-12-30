@@ -45,6 +45,10 @@ constexpr bool sessionUi(std::string_view executable)
         // The Aqua agent is part of the active session's input path. If it
         // is reclaimed, direct taps cannot query the menu or switch layouts.
         "/usr/libexec/idroid-mac-input",
+        // Upstream protects containermanagerd. macOS also launches this
+        // separate system service. Losing it on the Pad coincided with
+        // RunningBoard container requests blocking WindowServer input.
+        "/usr/libexec/containermanagerd_system",
         // On macOS the driver helper, not coreaudiod, holds /dev/idroid-audio.
         // Reclaiming it drops the speaker mid-stream or fails AudioQueueStart.
         // Keep just this system helper at coreaudiod's active priority.

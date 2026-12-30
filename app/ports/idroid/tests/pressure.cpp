@@ -23,6 +23,9 @@ static_assert(honguo::volumeNotice(true, "/bin/bash", "/bin/sleep"));
 static_assert(honguo::volumeNotice(true, "/bin/bash", "/usr/bin/open"));
 static_assert(!honguo::volumeNotice(true, "/bin/bash", "/Users/darwin/open"));
 static_assert(!honguo::volumeNotice(false, "/bin/sh", "/bin/bash"));
+static_assert(honguo::sessionUi("/usr/libexec/containermanagerd_system"));
+static_assert(!honguo::sessionUi("/usr/libexec/containermanagerd_system_helper"));
+static_assert(!honguo::sessionUi("/Users/darwin/Downloads/containermanagerd_system"));
 static_assert(!honguo::sessionUi("/bin/bash"));
 static_assert(!honguo::sessionUi("/Users/darwin/DiskImageMounter.app/Contents/MacOS/DiskImageMounter"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/CoreServicesUIAgent.app/Contents/MacOS/"
