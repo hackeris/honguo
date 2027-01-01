@@ -34,5 +34,5 @@ HarmonyOS API 26 平板已安装签名 HAP，能从原始 IPSW 在设备上安�
 （`GPL-3.0-or-later`）。项目基于 [iDroid](https://github.com/tiann/iDroid)，
 固定版本与移植补丁见 [iDroid 移植说明](app/ports/idroid/README.md)。
 
-第三方代码和素材保留各自的版权及许可声明，包括 [Sandbox](app/ports/sandbox/LICENSE)
-和 [Minimal App 样例](app/README.md#macos-窗口样例)。仓库不包含 macOS 系统镜像。
+第三方代码和素材保留各自的版权及许可声明，包括 [Sandbox](app/ports/sandbox/LICENSE)。
+在鸿果主界面选择「下载 macOS 镜像」，将原始 IPSW 保存到「文件管理」可见的目录，再从中选择镜像安装。
