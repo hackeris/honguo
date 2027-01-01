@@ -11,7 +11,7 @@
 ## 构建带 iDroid 的 HAP
 
 先按 [iDroid 源码与升级流程](ports/idroid/README.md) 准备锁定的源码。
-图形版本还需要同一提交的客体组件和两套 Rust 依赖，详见[图形构建](ports/idroid/gpu/README.md)。
+图形版本还需要与主机版本匹配的客体组件和两套 Rust 依赖，详见[图形构建](ports/idroid/gpu/README.md)。
 在仓库根目录执行以下命令，`GUEST_ZIP` 指向 [guest.lock](ports/idroid/guest.lock) 对应的原始制品。
 
 ```bash
@@ -25,66 +25,19 @@ python3 "$port/gpu/build.py" resolve
 然后进入 `app/` 按[构建步骤](#构建)生成 HAP。更新版本锁或补丁后重新准备对应输入。
 图形版 HAP 应包含 `libhonguo_ikernel.so`、`libhonguo_installer.so`、
 `libhonguo_graphics.so` 和 `libreims_vgpu.so`。安装签名包后用 `status` 核对
-`ikernel=true`。只有内置样例的 HAP 无法启动真实系统。
-
-## 内置回归样例
-
-Native 层按 Mach-O 的虚拟地址差装载内置映像，将代码页设为 RX、可写数据页
-设为 RW，然后调用 `LC_MAIN` 指向的入口。
-
-- 「运行样例」执行 `madd` 和 `ret`，预期返回 `42`。
-- 「运行数据段样例」通过 PC 相对寻址修改 `__DATA` 中的计数器。同一次装载
-  预期返回 `41` 和 `42`，重新装载预期返回 `41`。
-- 「运行动态库样例」分别装载主程序和内置 dylib，根据导出字典树和非惰性
-  绑定记录填入 GOT，再将 GOT 页设为只读。主程序两次调用 dylib 的加法函数，
-  预期返回 `42` 和 `11`。当前样例支持单个 dylib 依赖和一个普通指针绑定。
-- 「运行 CLI 样例」将输入作为 Mach-O 主程序的 `argv[1]`。主程序动态调用
-  自建 `libSystem.B.dylib` 的 `write` 入口，宿主接收 stdout，界面显示
-  输出和退出码。默认参数是 `Honguo CLI`，预期退出码为 `0`。
-- 「运行 Mach 消息样例」由 Mach-O 客户端调用动态库中的 `mach_msg`，
-  通过宿主转发 32 字节请求给 NativeChildProcess 服务。样例分配一对固定端口名，
-  按请求和回包的消息头校验端口与消息 ID，并检查无效目的端口和服务连接回收。
-  验收值是回包 `42` 和两个不同的进程号。
-- 「运行图形样例」动态调用 Core Graphics 的 `CGContextFillRect`，由 ArkUI
-  Canvas 显示 guest 计算的矩形。点击画布后，点击坐标会传入 Mach-O 并触发重绘。
-
-执行失败时，界面显示阶段和可用的 errno。
-
-## macOS 窗口样例
-
-在 `app/` 执行 `tools/prepare-minimal-app.sh` 后重新构建 HAP。脚本校验固定版本的
-上游源码，使用 DevEco SDK 的 Clang 和 Mach-O 链接器为 macOS ARM64 交叉编译，
-将产物放入本地的 rawfile 资源目录。样例是 hippietrail 的
-[Minimal App](https://gist.github.com/hippietrail/2997e7e77e20368883a74a6a30e836d0/924d871f608aac745fe9ce2b947bce4c1fa95719)，
-许可证为 [CC BY-SA 4.0](https://creativecommons.org/licenses/by-sa/4.0/)。
-
-在真机点「打开 macOS 应用」。Mach-O 的 `main` 注册应用和窗口委托，并调用
-`NSWindow` 创建标题为 `Minimal App` 的 400×300 点内容窗口。鸿蒙将其呈现在
-独立子窗口中。点击标题栏关闭按钮会调用 Mach-O 中的 `windowShouldClose:`。
-当前实现面向这个固定样例的经典 dyld 重定位、Objective-C 消息与窗口生命周期。
-
-## 跨进程内存探针
-
-在 `app/` 运行 `tools/prepare-memory-probe.sh` 后重新构建调试 HAP，页面会显示
-「运行跨进程内存探针」。服务端通过继承的 Unix socket 发送拷贝请求，目标子进程用
-Sandbox 的同进程内存原语执行。探针覆盖路径回填、Mach 消息结构往返、跨页访问、
-无权访问的地址、部分写入和目标连接退出。通过时 `DarwinCore` 日志记录 `checks=127`。
-Darling 的启动补丁和本机复验命令见 [Darling 移植记录](ports/darling/README.md)。
+`ikernel=true`。未准备运行时的 HAP 无法启动 macOS。
 
 ## Ability 调试入口
 
 调试 HAP 接收 `honguoCommand` 和 `honguoRequestId` 两个 Want 参数。运行
-`status` 查询调试能力，`cli` 执行内置动态 CLI，`memory` 执行内存探针。
-`darling` 在嵌入的 Sandbox 引擎内运行 Darling 启动探针，`darling-ipc` 在同一
-Darling 前缀内验证两个 Mach-O 进程的端口查找、请求回包和服务重启。
-`memory` 使用上节说明的 Sandbox 源码准备步骤。每个请求在 `HonguoDebug` 日志中
-记录请求 ID、冷启动或热启动、执行阶段和结果码。
+`status` 查询调试能力和 macOS 会话状态。`darling` 在嵌入的 Sandbox 引擎内运行
+Darling 启动探针，`darling-ipc` 在同一 Darling 前缀内验证两个 Mach-O 进程的
+端口查找、请求回包和服务重启。每个请求在 `HonguoDebug` 日志中记录请求 ID、
+冷启动或热启动、执行阶段和结果码。
 
 ```sh
 target=YOUR_HDC_TARGET
 tools/run-debug-command.sh "$target" status --cold
-tools/run-debug-command.sh "$target" cli
-tools/run-debug-command.sh "$target" memory
 tools/run-debug-command.sh "$target" darling --cold
 tools/run-debug-command.sh "$target" darling-ipc
 ```
@@ -460,6 +413,6 @@ export DEVECO_SDK_HOME="$DEVECO_HOME/sdk"
 
 调试签名使用包名 `app.hackeris.honguo`，Profile 需包含
 `ohos.permission.kernel.ALLOW_WRITABLE_CODE_MEMORY`。将签名 HAP 安装到
-Profile 已登记的目标平板或 2-in-1 后，依次运行样例。日志标签为 `DarwinCore`。
+Profile 已登记的目标平板或 2-in-1 后，运行宿主探针及 macOS 验收命令。日志标签为 `HonguoDebug`。
 
-内置样例和 Darling 启动的通过条件见 [兼容性验收与排查](docs/compatibility-validation.md)。
+iDroid 和 Darling 启动的通过条件见 [兼容性验收与排查](docs/compatibility-validation.md)。

@@ -3,13 +3,13 @@ import { PANEL_MODES } from './DesktopGeometry';
 import { DesktopWindow } from './DesktopWindow';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import { BUILD_MODE_NAME, DEBUG, VERSION_NAME } from 'BuildProfile';
-import fixture from 'libdarwin_fixture.so';
+import probes from 'libhonguo_debug.so';
 import mac, { DesktopOptions, MemoryLimits, SessionReport } from 'libhonguo.so';
 import { installMac, isActive, MacOperation } from './MacSession';
 
 export const DEBUG_CONTROL_ENABLED: boolean = DEBUG && String(BUILD_MODE_NAME) === 'debug';
 
-type DebugCommand = 'status' | 'cli' | 'memory' | 'darling' | 'darling-ipc' | 'ikernel-host' |
+type DebugCommand = 'status' | 'darling' | 'darling-ipc' | 'ikernel-host' |
   'ikernel-cli' | 'ikernel-gpu' | 'macos-echo' | 'macos-shell' | 'macos-metal' | 'macos-install' | 'macos-desktop' | 'macos-limits' | 'macos-stacks' | 'macos-stop';
 type DebugLaunch = 'cold' | 'hot';
 
@@ -57,8 +57,7 @@ export class DebugControl {
       hilog.warn(0x0, 'HonguoDebug', 'id=- command=- launch=%{public}s phase=result status=-22 stage=request-id', launch);
       return;
     }
-    if (typeof rawCommand !== 'string' || (rawCommand !== 'status' && rawCommand !== 'cli' &&
-      rawCommand !== 'memory' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc' &&
+    if (typeof rawCommand !== 'string' || (rawCommand !== 'status' && rawCommand !== 'darling' && rawCommand !== 'darling-ipc' &&
       rawCommand !== 'ikernel-host' && rawCommand !== 'ikernel-cli' && rawCommand !== 'ikernel-gpu' && rawCommand !== 'macos-echo' &&
       rawCommand !== 'macos-install' && rawCommand !== 'macos-shell' && rawCommand !== 'macos-metal' &&
       rawCommand !== 'macos-desktop' && rawCommand !== 'macos-limits' &&
@@ -215,27 +214,15 @@ export class DebugControl {
         case 'status': {
           const session = mac.status();
           this.log(request, 'result', 0, 'ready',
-            `build=${BUILD_MODE_NAME} version=${VERSION_NAME} memory=${fixture.isDarlingMemoryProbeEnabled()}` +
-            ` darling=${fixture.isDarlingBootEnabled()} ikernel=${session.available}` +
+            `build=${BUILD_MODE_NAME} version=${VERSION_NAME}` +
+            ` darling=${probes.isDarlingBootEnabled()} ikernel=${session.available}` +
             ` installed=${mac.installed(this.filesDir)} session=${session.stage} mode=${session.mode}` +
             ` connected=${session.connected} frames=${session.frames} displayError=${session.displayError}` +
             ` panel=${session.panelWidth}x${session.panelHeight}`);
           break;
         }
-        case 'cli': {
-          const result = fixture.runBuiltInCli('Honguo CLI');
-          const status = result.stage === 'ok' ? result.exitCode : (result.errno || -1);
-          this.log(request, 'result', status, result.stage, `stdout=${result.stdout}`);
-          break;
-        }
-        case 'memory': {
-          const result = await fixture.runDarlingMemoryProbe();
-          this.log(request, 'result', result.status, result.stage,
-            `checks=${result.checks} server=${result.serverPid} target=${result.targetPid}`);
-          break;
-        }
         case 'ikernel-host': {
-          const result = await fixture.runIkernelHostProbe();
+          const result = await probes.runIkernelHostProbe();
           this.log(request, 'result', result.status, result.stage,
             `checks=${result.checks} server=${result.serverPid} target=${result.targetPid}`);
           break;
@@ -310,13 +297,13 @@ export class DebugControl {
         }
         case 'darling':
         case 'darling-ipc': {
-          if (!fixture.isDarlingBootEnabled()) {
+          if (!probes.isDarlingBootEnabled()) {
             this.log(request, 'result', -38, 'sandbox-engine-unavailable', '');
             break;
           }
           const result = request.command === 'darling-ipc' ?
-            await fixture.runDarlingIpc(this.filesDir, request.id, request.trace) :
-            await fixture.runDarlingBoot(this.filesDir, request.id, request.trace);
+            await probes.runDarlingIpc(this.filesDir, request.id, request.trace) :
+            await probes.runDarlingBoot(this.filesDir, request.id, request.trace);
           this.log(request, 'result', result.status, result.stage,
             `exit=${result.exitCode} signal=${result.signal} cleanup=${result.cleanup} killed=${result.killed}` +
             ` output=${result.output}`);

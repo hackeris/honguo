@@ -2,7 +2,7 @@
 set -euo pipefail
 
 if [[ $# -lt 2 ]]; then
-    printf 'Usage: %s <hdc-target> <status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop> [--cold] [--trace] [--trace-guest NAME[,NAME] | --time-guest NAME[,NAME]] [--services standard|lean] [--resolution auto|native|1920|1600|1440|1280] [--guest-host-pid N] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
+    printf 'Usage: %s <hdc-target> <status|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop> [--cold] [--trace] [--trace-guest NAME[,NAME] | --time-guest NAME[,NAME]] [--services standard|lean] [--resolution auto|native|1920|1600|1440|1280] [--guest-host-pid N] [--min-free-mib N] [--min-available-mib N] [--max-page-tables-mib N] [--max-page-table-growth-mib N]\n' "$0" >&2
     exit 2
 fi
 target=$1
@@ -94,7 +94,7 @@ if [[ -n "$trace" && "$command" != darling && "$command" != darling-ipc ]]; then
 fi
 
 case "$command" in
-    status|cli|memory|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop) ;;
+    status|darling|darling-ipc|ikernel-host|ikernel-cli|ikernel-gpu|macos-echo|macos-shell|macos-metal|macos-install|macos-desktop|macos-limits|macos-stacks|macos-stop) ;;
     *) printf 'Unknown command %s\n' "$command" >&2; exit 2 ;;
 esac
 

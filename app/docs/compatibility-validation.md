@@ -92,5 +92,3 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
 Darling 和 Sandbox 适配提供独立诊断样例。其 HAP 与 rootfs 配套验证。Darling
 命令行样例核对参数和退出码 23，Mach 测试核对服务注册、请求回包、注销和重启。
 两项均需检查运行时退出状态和前缀清理。[Darling 构建与复验](../ports/darling/README.md)
-
-内置 Mach-O 控制台、Mach 消息和绘图样例见[自有诊断样例](m0-design.md)。

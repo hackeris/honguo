@@ -2,7 +2,6 @@ import { UIAbility, Want } from '@kit.AbilityKit';
 import { window } from '@kit.ArkUI';
 import { hilog } from '@kit.PerformanceAnalysisKit';
 import mac from 'libhonguo.so';
-import { CocoaWindowHost } from '../host/CocoaWindowHost';
 import { DebugControl } from '../host/DebugControl';
 import { DesktopWindow } from '../host/DesktopWindow';
 
@@ -25,7 +24,6 @@ export default class EntryAbility extends UIAbility {
   }
 
   onWindowStageCreate(windowStage: window.WindowStage): void {
-    CocoaWindowHost.attach(windowStage);
     DesktopWindow.attach(windowStage);
     // The Pad can hide the window while keeping the Ability active.
     // Visibility also covers hiding behind the home screen in this mode.
@@ -39,7 +37,7 @@ export default class EntryAbility extends UIAbility {
     mac.foreground(this.active);
     windowStage.loadContent('pages/Index', (error) => {
       if (error.code !== 0) {
-        hilog.error(0x0, 'DarwinCore', 'loadContent failed (%{public}d)', error.code);
+        hilog.error(0x0, 'Honguo', 'loadContent failed (%{public}d)', error.code);
       }
       this.debugControl.setupWindow(error.code, this.context.filesDir);
     });
@@ -66,6 +64,5 @@ export default class EntryAbility extends UIAbility {
     this.mainWindow = undefined;
     this.debugControl.detachWindow();
     DesktopWindow.detach();
-    CocoaWindowHost.detach();
   }
 }

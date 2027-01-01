@@ -5,7 +5,6 @@ import { picker } from '@kit.CoreFileKit';
 import mac, { DesktopOptions, SessionReport } from 'libhonguo.so';
 import { DEBUG_CONTROL_ENABLED } from '../host/DebugControl';
 import { failureText, installMac, installPhase, isActive, MacOperation } from '../host/MacSession';
-import { Diagnostics } from './Diagnostics';
 import { MacPanel } from './MacPanel';
 import { MacDownloads } from './MacDownloads';
 import { DesktopWindow } from '../host/DesktopWindow';
@@ -23,7 +22,6 @@ struct Index {
   @State private ready: boolean = false;
   @State private picking: boolean = false;
   @State private error: string = '';
-  @State private diagnostics: boolean = false;
   @State private downloads: boolean = false;
   @State private backAction: number = 0;
   @State private leanServices: boolean = DEBUG_CONTROL_ENABLED;
@@ -54,10 +52,6 @@ struct Index {
   onBackPress(): boolean {
     if (this.downloads) {
       ++this.backAction;
-      return true;
-    }
-    if (this.diagnostics) {
-      this.diagnostics = false;
       return true;
     }
     return false;
@@ -120,7 +114,6 @@ struct Index {
     if (this.state.stage === 'stopping') return '正在停止';
     if (this.state.mode === MacOperation.Install) return installPhase(this.state.phase);
     if (this.state.mode === MacOperation.Desktop) return '正在运行 macOS';
-    if (this.state.mode === MacOperation.Fixture) return '正在运行内置样例';
     return '正在运行 macOS 系统自检';
   }
 
@@ -138,14 +131,6 @@ struct Index {
     Row({ space: 10 }) {
       Image($r('app.media.fruit_computer')).width(36).height(36).borderRadius(10)
       Text($r('app.string.app_name')).fontSize(22).fontWeight(FontWeight.Bold).fontColor(INK)
-      Blank()
-      if (DEBUG_CONTROL_ENABLED) {
-        Button(this.diagnostics ? '返回系统' : '开发样例')
-          .id('development-tools')
-          .height(36).fontSize(14).fontColor(PINE).backgroundColor('#DFEAE5')
-          .enabled(!isActive(this.state) || this.diagnostics)
-          .onClick(() => this.diagnostics = !this.diagnostics)
-      }
     }
     .width('100%').padding({ left: 28, right: 28, top: 16, bottom: 16 })
   }
@@ -296,9 +281,6 @@ struct Index {
           connection: this.state.panelConnection, panelWidth: this.state.panelWidth,
           panelHeight: this.state.panelHeight, displayError: this.state.displayError,
           downloadsVisible: this.downloads, onDownloads: () => { this.downloads = true; } })
-      } else if (this.diagnostics) {
-        this.Header()
-        Diagnostics().layoutWeight(1)
       } else {
         this.Header()
         Scroll() {

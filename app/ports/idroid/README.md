@@ -285,8 +285,7 @@ python3 "$port/tests/check-spirv.py"
 ```
 
 按 [应用构建说明](../../README.md) 构建 HAP。启用后应在包内检查
-`libs/arm64-v8a/libhonguo_ikernel.so`。未执行 `prepare` 的全新应用检出可以单独构建
-早期样例，状态接口报告运行时不可用。带 iDroid 的验收必须核对库、启动和输出。
+`libs/arm64-v8a/libhonguo_ikernel.so`。未执行 `prepare` 的全新应用检出仍可生成 HAP，状态接口报告运行时不可用。带 iDroid 的验收必须核对库、启动和输出。
 
 使用有 virtio PCI 的 ARM64 Linux Image、`cpio`、`aarch64-linux-gnu-gcc` 和
 `qemu-system-aarch64` 运行自有探针及 Mach-O。测试只依赖自有引导程序和空映射。
