@@ -85,7 +85,9 @@ tools/run-debug-command.sh "$target" ikernel-cli
 ### Pad 安装与系统命令
 
 在 `app/` 执行。先确认 `target` 指向调试签名允许的平板。安装后在 Honguo 中从
-文件选择器打开[基线配置](ports/idroid/macos.json)指定的原始 IPSW。由 Pad 校验并
+文件选择器打开[基线配置](ports/idroid/macos.json)指定的原始 IPSW。「下载 macOS 镜像」
+在鸿果内从 Apple 下载。用系统选择器选择文件管理的「下载」目录，下载时保持鸿果在前台。
+卸载鸿果不会删除保存在共享目录的镜像。由 Pad 校验并
 安装系统。安装器要求镜像之外至少再有 35 GiB 可用空间，已安装的系统不会被覆盖。
 调试命令 `macos-install` 从应用私有 `files/` 目录读取同名原始文件。
 

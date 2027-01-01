@@ -1,10 +1,13 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
 import { PANEL_MODES } from '../host/DesktopGeometry';
-import { picker } from '@kit.CoreFileKit';
+import { fileIo, picker } from '@kit.CoreFileKit';
+import { request } from '@kit.BasicServicesKit';
 import mac, { DesktopOptions, SessionReport } from 'libhonguo.so';
 import { DEBUG_CONTROL_ENABLED } from '../host/DebugControl';
-import { failureText, installMac, installPhase, isActive, MacOperation } from '../host/MacSession';
+import {
+  failureText, installMac, installPhase, isActive, MACOS_IMAGE_BYTES, MACOS_IMAGE_NAME, MACOS_IMAGE_URL, MacOperation
+} from '../host/MacSession';
 import { MacPanel } from './MacPanel';
 import { MacDownloads } from './MacDownloads';
 import { DesktopWindow } from '../host/DesktopWindow';
@@ -13,6 +16,7 @@ const INK: string = '#132E2A';
 const SECONDARY: string = '#546B65';
 const PINE: string = '#105D50';
 const PAPER: string = '#F3F6F4';
+const IMAGE_GIB: string = (MACOS_IMAGE_BYTES / 1073741824).toFixed(2);
 const PANEL_NAMES: string[] = ['自动', '原生', '1920', '1600', '1440', '1280'];
 
 @Entry
@@ -21,6 +25,11 @@ struct Index {
   @State private state: SessionReport = mac.status();
   @State private ready: boolean = false;
   @State private picking: boolean = false;
+  @State private choosingDownload: boolean = false;
+  @State private downloading: boolean = false;
+  @State private downloadBytes: number = 0;
+  @State private downloadResult: string = '';
+  private imageTask?: request.agent.Task;
   @State private error: string = '';
   @State private downloads: boolean = false;
   @State private backAction: number = 0;
@@ -72,7 +81,7 @@ struct Index {
   }
 
   private async selectImage(): Promise<void> {
-    if (isActive(this.state) || this.picking) return;
+    if (isActive(this.state) || this.picking || this.choosingDownload) return;
     this.picking = true;
     this.error = '';
     try {
@@ -90,6 +99,82 @@ struct Index {
       this.error = '无法打开恢复镜像。请确认文件已下载到本机，并允许应用读取。';
     } finally {
       this.picking = false;
+    }
+  }
+
+  private async downloadImage(): Promise<void> {
+    if (this.downloading || this.choosingDownload || this.picking) return;
+    this.choosingDownload = true;
+    this.downloadResult = '';
+    const context = this.getUIContext().getHostContext() as common.UIAbilityContext;
+    let task: request.agent.Task | undefined;
+    try {
+      const options = new picker.DocumentSaveOptions();
+      options.newFileNames = [MACOS_IMAGE_NAME];
+      const selections = await new picker.DocumentViewPicker(context).save(options);
+      if (selections.length !== 1) return;
+      const uri = selections[0];
+      const target = await fileIo.open(uri, fileIo.OpenMode.READ_ONLY);
+      try {
+        if ((await fileIo.stat(target.fd)).size !== 0) {
+          this.downloadResult = '目标文件已有内容，请选择一个新文件。';
+          return;
+        }
+      } finally {
+        await fileIo.close(target);
+      }
+      // HarmonyOS requires a foreground task for user-file URIs. The file
+      // picker grants access to this one file in the chosen shared folder.
+      const transfer = await request.agent.create(context, {
+        action: request.agent.Action.DOWNLOAD,
+        mode: request.agent.Mode.FOREGROUND,
+        url: MACOS_IMAGE_URL,
+        saveas: uri,
+        overwrite: true,
+        title: 'macOS 恢复镜像'
+      });
+      task = transfer;
+      this.imageTask = transfer;
+      this.downloadBytes = 0;
+      this.downloading = true;
+      transfer.on('progress', (progress: request.agent.Progress) => {
+        if (this.imageTask === transfer) this.downloadBytes = progress.processed;
+      });
+      transfer.on('completed', (progress: request.agent.Progress) => {
+        this.finishDownload(transfer, progress.processed === MACOS_IMAGE_BYTES ?
+          '下载完成，可选择该 IPSW 安装。' : '文件大小不符，请重新下载。');
+      });
+      transfer.on('failed', () => {
+        this.finishDownload(transfer, '下载失败。请检查连接和可用空间后重试。');
+      });
+      await transfer.start();
+    } catch {
+      if (task) this.finishDownload(task, '无法启动下载，请检查连接和保存位置。');
+      else this.downloadResult = '无法保存镜像，请选择有写入权限的文件夹。';
+    } finally {
+      this.choosingDownload = false;
+    }
+  }
+
+  private finishDownload(task: request.agent.Task, result: string): void {
+    if (this.imageTask !== task) return;
+    this.imageTask = undefined;
+    this.downloading = false;
+    this.downloadResult = result;
+    request.agent.remove(task.tid).catch(() => {});
+  }
+
+  private async cancelDownload(): Promise<void> {
+    const task = this.imageTask;
+    if (!task) return;
+    try {
+      await request.agent.remove(task.tid);
+      if (this.imageTask !== task) return;
+      this.imageTask = undefined;
+      this.downloading = false;
+      this.downloadResult = '下载已取消，未完成的文件无法安装。';
+    } catch {
+      if (this.imageTask === task) this.downloadResult = '暂时无法取消下载，请重试。';
     }
   }
 
@@ -231,14 +316,14 @@ struct Index {
           this.CurrentTask()
         } else if (!this.ready) {
           Text('从本机安装系统').fontColor(INK).fontSize(20).fontWeight(FontWeight.Medium)
-          Text('选择完整的 IPSW 恢复镜像。系统将在本机校验并安装，原文件保持不变。')
+          Text('可将镜像下载到本机，再选择下载完成的 IPSW 安装。')
             .fontColor(SECONDARY).fontSize(16).lineHeight(25)
-          Text('镜像约 23.84 GiB，安装另需至少 35 GiB 可用空间。')
+          Text(`镜像约 ${IMAGE_GIB} GiB，安装另需至少 35 GiB 可用空间。`)
             .fontColor(SECONDARY).fontSize(14).lineHeight(22)
           Button(this.picking ? '正在打开文件…' : '选择 IPSW 安装')
             .id('install-macos').fontSize(17).height(48).width('100%')
             .backgroundColor(PINE).fontColor(Color.White)
-            .enabled(!this.picking).onClick(() => this.selectImage())
+            .enabled(!this.picking && !this.choosingDownload).onClick(() => this.selectImage())
         } else {
           this.DisplayProfile()
           if (DEBUG_CONTROL_ENABLED) {
@@ -260,6 +345,23 @@ struct Index {
               .fontColor('#C3F6DF').backgroundColor(INK).fontSize(15).lineHeight(24)
               .width('100%').padding(18).borderRadius(14)
           }
+        }
+        if (this.downloading) {
+          Progress({ value: Math.min(this.downloadBytes / MACOS_IMAGE_BYTES * 100, 100),
+            total: 100, type: ProgressType.Linear })
+            .width('100%').color(PINE).backgroundColor('#DFEAE5')
+          Text(`下载镜像 ${(this.downloadBytes / 1073741824).toFixed(2)} / ${IMAGE_GIB} GiB，请保持鸿果在前台。`)
+            .id('macos-download-progress').fontSize(14).fontColor(SECONDARY)
+          Button('取消下载').id('cancel-macos-download').height(44).width('100%')
+            .fontColor(PINE).backgroundColor('#E3EFE9').onClick(() => this.cancelDownload())
+        } else if (this.state.available && !isActive(this.state)) {
+          Button(this.choosingDownload ? '正在选择保存位置…' : '下载 macOS 镜像')
+            .id('download-macos').height(44).width('100%').fontSize(16)
+            .fontColor(PINE).backgroundColor('#E3EFE9')
+            .enabled(!this.picking && !this.choosingDownload).onClick(() => this.downloadImage())
+        }
+        if (this.downloadResult.length > 0) {
+          Text(this.downloadResult).id('macos-download-result').fontSize(14).fontColor(SECONDARY)
         }
         if (this.error.length > 0) {
           Text(this.error).id('session-error').fontColor('#932B23').fontSize(15)

@@ -1,6 +1,13 @@
 import { fileIo } from '@kit.CoreFileKit';
 import mac, { SessionReport } from 'libhonguo.so';
 
+// Mirrors the macOS firmware URL in iDroid's Device.java. The installer
+// also checks the pinned byte count and SHA-256 from ports/idroid/macos.json.
+export const MACOS_IMAGE_NAME: string = 'UniversalMac_27.2.1_26B131_Restore.ipsw';
+export const MACOS_IMAGE_BYTES: number = 25595954706;
+export const MACOS_IMAGE_URL: string =
+  'https://updates.cdn-apple.com/2026FallFCS/c202a724-db7e-4d56-917b-110aa0226507/' + MACOS_IMAGE_NAME;
+
 export enum MacOperation {
   Fixture = 1,
   Echo,

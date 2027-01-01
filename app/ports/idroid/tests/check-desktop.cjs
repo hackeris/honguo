@@ -31,7 +31,13 @@ function load(name, modules = {}, globals = {}) {
   }, { filename: name });
   return exports;
 }
-const { failureText } = load('MacSession.ets', { '@kit.CoreFileKit': {}, 'libhonguo.so': {} });
+const { failureText, MACOS_IMAGE_BYTES, MACOS_IMAGE_NAME, MACOS_IMAGE_URL } = load('MacSession.ets', { '@kit.CoreFileKit': {}, 'libhonguo.so': {} });
+const macImage = JSON.parse(fs.readFileSync(path.join(__dirname, '../macos.json'), 'utf8'));
+const macDownload = new URL(MACOS_IMAGE_URL);
+assert.equal(macDownload.origin, 'https://updates.cdn-apple.com');
+assert.equal(path.basename(macDownload.pathname), macImage.ipsw);
+assert.equal(MACOS_IMAGE_NAME, macImage.ipsw);
+assert.equal(MACOS_IMAGE_BYTES, macImage.size);
 assert.match(failureText(-4, '', 9), /信号 9/);
 assert.match(failureText(-4, '', 11), /信号 11/);
 assert.doesNotMatch(failureText(-4, '', 9), /内存/);

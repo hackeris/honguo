@@ -385,7 +385,8 @@ bash "$port/build-cli.sh" --port "$proposal" --source "$upstream" --store "$prop
 bash "$port/tests/check-abi.sh" --port "$proposal" --store "$proposal/build"
 ```
 
-5. `export` 只写新目录，并再次重放以核对整个 Git 文件树。为候选版本单独建 Honguo
+5. `export` 只写新目录，并再次重放以核对整个 Git 文件树。macOS 安装基线变化时，
+   核对 `macos.json`、`MacSession.ets` 的 Apple 下载地址和上游 `Device.MAC`。为候选版本单独建 Honguo
    主题分支，在同一提交里更新版本锁、补丁目录和所需配套更改。导入时只取
    `upstream.lock` 和 `patches/`，逐个删除已退役的补丁，禁止把 `build/` 带入源码。
    重跑上述构建与测试，按 [路线](../../docs/roadmap.md) 验证真实系统和 Pad。
