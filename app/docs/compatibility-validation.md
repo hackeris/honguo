@@ -12,7 +12,7 @@
 | 验收项目 | 操作与通过条件 |
 | --- | --- |
 | 系统用户态 | 执行 `macos-echo`、`macos-shell`，核对系统命令、标准输出和退出码。 |
-| 图形 | `ikernel-gpu` 检查宿主 Vulkan，`macos-metal` 在来宾提交 Metal 命令并核对读回。进入桌面后再确认壁纸、菜单栏、Finder 和 Dock。单帧输出只证明显示连接已建立。 |
+| 图形 | `ikernel-gpu` 检查宿主 Vulkan，`macos-metal` 在来宾提交 Metal 命令并核对读回。进入桌面后再确认壁纸、菜单栏、Finder 和 Dock。切到 Home 后回到鸿果，核对原图形 PID 与打开的窗口是否保留。 |
 | 应用 | 打开计算器并验证按键结果。用 TextEdit 编辑并保存文稿，结束并重启桌面，从 Finder 重开文稿核对内容。独立 ARM64 AppKit 应用需另测启动、输入和退出。 |
 | 终端 | 连续打开三个窗口，分别检查普通输出、标准错误、管道、`tty`、Ctrl+C 和关闭窗口。宿主原生派生回调可能干扰复用的描述符，单窗口通过不足以验收此路径。 |
 | 输入 | 用触控板双击后按住第二下拖动窗口，再核对释放、双指右键和滚动。在 TextEdit 验证鸿蒙输入法候选、换行、退格和修饰键，用测试文字核对与 Pad 系统剪贴板的双向纯文本往返。 |
@@ -60,11 +60,11 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
    只有宿主终止状态。确认宿主 OOM 时按时间和宿主 PID 核对设备回收记录，例如
    `KERNEL_VENDOR/PROCESS_KILL` 的 `OOM_KILLER`。在 Pad 上提前用 `hilog -t kmsg` 保存实时日志，
    确认时间戳在更新。`[RSM][SIG]` 可以核对宿主信号的发送方，区分应用清理和系统终止。
-3. `gpu-return` 表示图形子进程回报结束，`gpu-exit` 表示控制连接断开。
-   Pad 在前台和切后台时均可能失去图形子进程，随后鸿果按 iDroid 的恢复规则重启桌面，
-   重启后需要重新登录。复现时用 `AppLifeCycleManager` 的 `onProcessDied` 和
-   `restarting desktop` 核对同一个图形 PID。图形进程退出的直接原因仍待确认。
-   桌面壁纸与菜单栏也可能偶发缺失。
+3. `gpu-return` 表示图形子进程回报结束，`gpu-exit` 表示控制连接断开。Pad 切后台时，
+   内核可把图形进程的 `oom_score_adj` 从 0 提到 280，已有该进程被 OOM 终止的真机证据。
+   进程派生期间的内核分配失败可以与数 GiB 的系统 `MemAvailable` 同时发生。
+   用 `mem_oom`、`onProcessDied` 和 `restarting desktop` 核对同一图形 PID。
+   图形进程退出后，鸿果按上游规则重开桌面，会话需要重新登录。
 4. `queue recovery cut=1` 表示切断了归属异常的消息链接。仅校正数量或尾指针时
    `cut=0`。同时检查共享分配器截断、宿主故障和对应进程的启动时间。
 5. 应用启动慢时，分别测点击到换像、换像到窗口可见。用 `--time-guest` 与

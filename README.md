@@ -5,7 +5,8 @@
 
 HarmonyOS API 26 平板已安装签名 HAP，能从原始 IPSW 在设备上安装 macOS 27.2.1，
 运行系统的 `/bin/sh`、`uname` 与 `sw_vers`。客体 Metal 探针已通过 GPU 写入和回读。
-iDroid v0.15.2 适配已在 Pad 上验证登录界面和登录输入，桌面交互及前后台恢复仍在验收。
+iDroid v0.15.2 适配已在 Pad 上验证桌面、Finder 与计算器。切后台时仍复现了系统 OOM 对
+图形进程的终止。
 应用与文件功能的回归范围见[与 iDroid 的差异](app/docs/idroid-macos-alignment.md)。
 
 ![鸿蒙 Pad 上运行的 macOS 桌面，Finder 显示应用程序，前台打开计算器](docs/images/macos-desktop.jpg)
