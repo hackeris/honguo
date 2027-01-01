@@ -5,12 +5,12 @@
 
 HarmonyOS API 26 平板已安装签名 HAP，能从原始 IPSW 在设备上安装 macOS 27.2.1，
 运行系统的 `/bin/sh`、`uname` 与 `sw_vers`。客体 Metal 探针已通过 GPU 写入和回读。
-已在 Pad 上登录桌面，验证 Finder、计算器、TextEdit、Terminal、中文输入、
-纯文本剪贴板和只读 DMG。启动耗时、内存压力和长时稳定性仍在调试。
+iDroid v0.15.2 适配已在 Pad 上验证登录界面和登录输入，桌面交互及前后台恢复仍在验收。
+应用与文件功能的回归范围见[与 iDroid 的差异](app/docs/idroid-macos-alignment.md)。
 
 ![鸿蒙 Pad 上运行的 macOS 桌面，Finder 显示应用程序，前台打开计算器](docs/images/macos-desktop.jpg)
 
-*鸿果在 HarmonyOS 平板上运行 macOS 27.2.1，原生分辨率 2800 × 1840。*
+*鸿果 v0.1.1 在 HarmonyOS 平板上运行 macOS 27.2.1，原生分辨率 2800 × 1840。*
 
 ## 移植源码
 
