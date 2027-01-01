@@ -92,6 +92,7 @@ struct Index {
       options.maxSelectNumber = 1;
       const files = await new picker.DocumentViewPicker(context).select(options);
       if (files.length !== 1) return;
+      this.downloadResult = '';
       const id = await installMac(this.filesDir, files[0]);
       if (id < 0) this.error = failureText(id);
       else this.refresh();
