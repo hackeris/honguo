@@ -1,5 +1,5 @@
 diff --git a/tools/fwprep/data.go b/tools/fwprep/data.go
-index 3c7959c9306bf6c5c8669e8082719a41c27f1587..f0a0c03699c1cbb6072052ef670955ab6b28581c 100644
+index 19223a70479b848f2d9e8a5d72854dcd5643caa2..3f0ae99e9dfb35429ddaf757c52a1f74dc1e8261 100644
 --- a/tools/fwprep/data.go
 +++ b/tools/fwprep/data.go
 @@ -60,7 +60,7 @@ func prepareData(root, ikernel string, lockscreen bool, islandFill string) error
@@ -12,10 +12,10 @@ index 3c7959c9306bf6c5c8669e8082719a41c27f1587..f0a0c03699c1cbb6072052ef670955ab
  	}
 
 diff --git a/tools/fwprep/image.go b/tools/fwprep/image.go
-index 7e43f5d26718b4803e31e5daa2e2a3ef7b3b4b98..17736d38a6f8e416eecbdae3ffcc2b950debc5c5 100644
+index a751daafa3a32b310fc1c431cde349224a76b37a..5bb89da1b10df9cf87c79f9a75cadfbda1a5fb13 100644
 --- a/tools/fwprep/image.go
 +++ b/tools/fwprep/image.go
-@@ -35,6 +35,14 @@ type image struct {
+@@ -36,6 +36,14 @@ type image struct {
  	size   int64
  }
 
@@ -30,7 +30,7 @@ index 7e43f5d26718b4803e31e5daa2e2a3ef7b3b4b98..17736d38a6f8e416eecbdae3ffcc2b95
  // workers is how many files are unpacked at once: one a processor.
  var workers = runtime.NumCPU()
 
-@@ -384,7 +392,7 @@ func (e *extractor) dirWalk(r volumeReader, id uint64, dest, rel string, stop <-
+@@ -385,7 +393,7 @@ func (e *extractor) dirWalk(r volumeReader, id uint64, dest, rel string, stop <-
  				return fmt.Errorf("%s: %w", childRel, err)
  			}
  			unlink(path)
@@ -40,10 +40,10 @@ index 7e43f5d26718b4803e31e5daa2e2a3ef7b3b4b98..17736d38a6f8e416eecbdae3ffcc2b95
  			}
  		case uint16(types.DT_REG):
 diff --git a/tools/fwprep/install.go b/tools/fwprep/install.go
-index 7200e9aa7a7f861e7f6b51138ec6d981a970dc69..3b829527ce3f5dc8cdf85c408b4bbf0cec109a0f 100644
+index 84184fe2a59980f5be4eb487f2c9fd17533a6744..9c76111c19112105bdb7daefe1241da0496160fc 100644
 --- a/tools/fwprep/install.go
 +++ b/tools/fwprep/install.go
-@@ -330,7 +330,7 @@ func install(args []string) error {
+@@ -340,7 +340,7 @@ func install(args []string) error {
  			}
  			link := filepath.Join(linkDir, "OS")
  			if _, lerr := os.Lstat(link); os.IsNotExist(lerr) {
@@ -53,10 +53,10 @@ index 7200e9aa7a7f861e7f6b51138ec6d981a970dc69..3b829527ce3f5dc8cdf85c408b4bbf0c
  				}
  			}
 diff --git a/tools/fwprep/macos.go b/tools/fwprep/macos.go
-index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f25533bb3 100644
+index ed66096a0fadfcaa7e3e0c17bc47fc57b9947799..8385b9315335242a68a1cdb722c04eaead9eb69c 100644
 --- a/tools/fwprep/macos.go
 +++ b/tools/fwprep/macos.go
-@@ -592,7 +592,7 @@ func copyTreeIfMissing(src, dst string) error {
+@@ -636,7 +636,7 @@ func copyTreeIfMissing(src, dst string) error {
  			return err
  		}
  		target := filepath.Join(dst, rel)
@@ -65,7 +65,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  		if err != nil {
  			return err
  		}
-@@ -600,12 +600,12 @@ func copyTreeIfMissing(src, dst string) error {
+@@ -644,12 +644,12 @@ func copyTreeIfMissing(src, dst string) error {
  			if _, err := os.Lstat(target); err == nil {
  				return nil
  			}
@@ -80,7 +80,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  		}
  		if info.IsDir() {
  			mode := info.Mode().Perm() | 0o700
-@@ -1204,7 +1204,7 @@ func ensureMacFirmlinkDataAliases(root string) error {
+@@ -1264,7 +1264,7 @@ func ensureMacFirmlinkDataAliases(root string) error {
  		if err := os.MkdirAll(filepath.Dir(dst), 0o755); err != nil {
  			return err
  		}
@@ -89,7 +89,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  			return err
  		}
  	}
-@@ -2372,7 +2372,7 @@ func ensureMacApplicationsLinks(root string) error {
+@@ -2432,7 +2432,7 @@ func ensureMacApplicationsLinks(root string) error {
  		}
  		osLink := filepath.Join(cryptexLinkDir, "OS")
  		if _, err := os.Lstat(osLink); os.IsNotExist(err) {
@@ -98,7 +98,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  				return err
  			}
  		}
-@@ -2382,11 +2382,11 @@ func ensureMacApplicationsLinks(root string) error {
+@@ -2442,11 +2442,11 @@ func ensureMacApplicationsLinks(root string) error {
  			return err
  		}
  		appLink := filepath.Join(cryptexLinkDir, "App")
@@ -112,7 +112,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  				return err
  			}
  		}
-@@ -2396,12 +2396,12 @@ func ensureMacApplicationsLinks(root string) error {
+@@ -2456,12 +2456,12 @@ func ensureMacApplicationsLinks(root string) error {
  		}
  		safariLink := filepath.Join(appsDir, "Safari.app")
  		const wantSafari = "../System/Cryptexes/App/System/Applications/Safari.app"
@@ -128,7 +128,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  			replace := rerr != nil ||
  				target == "../System/Applications/Safari.app" ||
  				target == "/System/Applications/Safari.app"
-@@ -2418,7 +2418,7 @@ func ensureMacApplicationsLinks(root string) error {
+@@ -2478,7 +2478,7 @@ func ensureMacApplicationsLinks(root string) error {
  			}
  			if replace {
  				_ = os.Remove(safariLink)
@@ -137,7 +137,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  					return err
  				}
  			}
-@@ -2445,7 +2445,7 @@ func ensureMacApplicationsLinks(root string) error {
+@@ -2505,7 +2505,7 @@ func ensureMacApplicationsLinks(root string) error {
  			}
  			dst := filepath.Join(dstDir, name)
  			if _, err := os.Lstat(dst); os.IsNotExist(err) {
@@ -146,7 +146,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  			}
  		}
  		return nil
-@@ -3292,13 +3292,13 @@ func preferMacLoginJPEG(root string) error {
+@@ -3352,13 +3352,13 @@ func preferMacLoginJPEG(root string) error {
  	const aerial = "/System/Library/Wallpapers/.default/DefaultAerial"
  	dir := filepath.Join(root, "System/Library/CoreServices")
  	heic := filepath.Join(dir, "DefaultDesktop.heic")
@@ -163,7 +163,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  		return nil
  	}
  	backup := heic + ".idroid-original"
-@@ -3404,7 +3404,7 @@ func prepareMacOSData(root string) error {
+@@ -3464,7 +3464,7 @@ func prepareMacOSData(root string) error {
  	// /.resolve/33/private/var/db/.AppleSetupDone; without it loginwindow loops SetupAssistant.
  	resolve33 := filepath.Join(root, ".resolve/33")
  	_ = os.Remove(resolve33)
@@ -172,7 +172,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  		return err
  	}
  	setupDone := filepath.Join(root, "private/var/db/.AppleSetupDone")
-@@ -3414,10 +3414,10 @@ func prepareMacOSData(root string) error {
+@@ -3474,10 +3474,10 @@ func prepareMacOSData(root string) error {
  	_ = os.Chmod(setupDone, 0o644)
  	tzDir := filepath.Join(root, "private/var/db/timezone")
  	_ = os.Remove(filepath.Join(tzDir, "zoneinfo"))
@@ -185,7 +185,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
 
  	if err := ensureMacFirmlinkDataAliases(root); err != nil {
  		return err
-@@ -3642,7 +3642,7 @@ func repairMacOSData(root string) error {
+@@ -3702,7 +3702,7 @@ func repairMacOSData(root string) error {
  				}
  				dst := filepath.Join(root, sub, rel)
  				if st, serr := os.Stat(dst); serr == nil && st.IsDir() {
@@ -194,7 +194,7 @@ index 6112a6a3290bbcbfcd2c36c375fd3f021cb7365e..bd586fcf6a622c9f033cc583ed994c7f
  						_ = os.Chmod(dst, tinfo.Mode().Perm()|0o700)
  					}
  				}
-@@ -3673,12 +3673,12 @@ func repairMacOSData(root string) error {
+@@ -3733,12 +3733,12 @@ func repairMacOSData(root string) error {
  	}
  	resolve33 := filepath.Join(root, ".resolve/33")
  	_ = os.Remove(resolve33)

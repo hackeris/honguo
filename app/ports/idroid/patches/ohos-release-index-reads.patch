@@ -1,8 +1,8 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 4d769add87d5e45230406a4ea9a7b01782cacac5..830e5bf37b5a20a5cd827494933004a51bb2b418 100644
+index adabcc70f1c65e0e5ced19607adc88a294497ff2..ae6d2c6b9e59fd8305a7735a7099c637d472058c 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -381,6 +381,8 @@ void map_cache_file(const char* host_path, bool first) {
+@@ -412,6 +412,8 @@ void map_cache_file(const char* host_path, bool first) {
          honguo::cache_text::track(cm.addr, cm.size)) {
        r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, PROT_READ, MAP_PRIVATE | MAP_FIXED,
                 fd, static_cast<off_t>(cm.file_off));
@@ -11,7 +11,7 @@ index 4d769add87d5e45230406a4ea9a7b01782cacac5..830e5bf37b5a20a5cd827494933004a5
      } else if (cm.init_prot & 4) {
        r = honguo::stage_code(reinterpret_cast<void*>(cm.addr), cm.size, cm.size, fd, cm.file_off);
        if (r != MAP_FAILED && honguo::publish_code(r, cm.size, to_host_prot(cm.init_prot))) r = MAP_FAILED;
-@@ -874,7 +876,8 @@ bool read_tsd_index(int dir, int map, TSDSites& sites, [[maybe_unused]] bool ori
+@@ -944,7 +946,8 @@ bool read_tsd_index(int dir, int map, TSDSites& sites, [[maybe_unused]] bool ori
    honguo::cache_text::IndexWindow view;
    if (original && count && identity::mac()) {
      const auto& src = g_exec_sources[map];

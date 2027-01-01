@@ -1,8 +1,8 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index f5eb077d188358f3f89b97bafb8002c274bc2e9f..baab59fe0e007ae0939519656e4c0000dfbeb492 100644
+index 36755b17d4d1272860d56aad1836f435e7c911c2..8b1524454dc04d6ffb69f367da2fc0c522250cfb 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -645,7 +645,7 @@ bool encode_b(uint64_t from, uint64_t to, uint32_t* out) {
+@@ -676,7 +676,7 @@ bool encode_b(uint64_t from, uint64_t to, uint32_t* out) {
  bool is_safe_svc_next(uint32_t next) {
  #ifdef __OHOS__
    // The HarmonyOS signal dispatcher uses host TLS before our SA_SIGINFO
@@ -11,7 +11,7 @@ index f5eb077d188358f3f89b97bafb8002c274bc2e9f..baab59fe0e007ae0939519656e4c0000
    (void)next;
    return false;
  #else
-@@ -1071,6 +1071,10 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text, std::vector<T
+@@ -1141,6 +1141,10 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text, std::vector<T
                uint32_t insn = w[i];
                if (do_tpidr && (insn & kMrsTpidrMask) == kMrsTpidrEl0) {
                  tpidr_sites.emplace_back(saddr + i * 4, insn & 31u);
@@ -22,7 +22,7 @@ index f5eb077d188358f3f89b97bafb8002c274bc2e9f..baab59fe0e007ae0939519656e4c0000
                } else if (do_svc && insn == kSvcInsn && i + 1 < nw && is_safe_svc_next(w[i + 1])) {
                  // Keep sigreturn (184) and indirect syscall (0) on the SIGSYS path so Linux's
                  // rt_sigreturn restores all 31 GPRs (including live x17), FPCR/FPSR, and uc_sigmask.
-@@ -1476,6 +1480,12 @@ void reset_and_map_shared_cache(const char* guest_dir) {
+@@ -1678,6 +1682,12 @@ void reset_and_map_shared_cache(const char* guest_dir) {
  }
 
  static bool rewrite_thread_read(uint32_t& insn) {
@@ -35,7 +35,7 @@ index f5eb077d188358f3f89b97bafb8002c274bc2e9f..baab59fe0e007ae0939519656e4c0000
    if ((insn & kMrsTpidrMask) == 0xD53BD060u) {
      insn = kMovFromX18 | (insn & 31);
    } else if ((insn & kMrsTpidrMask) == kMrsTpidrEl0) {
-@@ -1495,11 +1505,18 @@ void rewrite_tpidrro(uint64_t addr, uint64_t len) {
+@@ -1697,11 +1707,18 @@ void rewrite_tpidrro(uint64_t addr, uint64_t len) {
  #if defined(__aarch64__)
    const uint32x4_t mask = vdupq_n_u32(0xFFFFFFC0u);
    const uint32x4_t target = vdupq_n_u32(0xD53BD040u);
@@ -59,7 +59,7 @@ index f5eb077d188358f3f89b97bafb8002c274bc2e9f..baab59fe0e007ae0939519656e4c0000
      if (vmaxvq_u32(any) != 0) {
        for (uint64_t j = i; j < i + 16; ++j) hits += rewrite_thread_read(w[j]);
 diff --git a/kernel/loader.h b/kernel/loader.h
-index ef13b57a91ef471463a8be71265805d2482e5a4b..e92ae9c9d636e1da162720d7a34f1e925997b4c3 100644
+index 0454eaf3d96d9eae71ab51614a23d4a3a9d28eb1..89abb9f474bac16596e84e6ca0fbebe804157a26 100644
 --- a/kernel/loader.h
 +++ b/kernel/loader.h
 @@ -7,6 +7,11 @@
@@ -75,10 +75,10 @@ index ef13b57a91ef471463a8be71265805d2482e5a4b..e92ae9c9d636e1da162720d7a34f1e92
    uint64_t base = 0;   // mapped address of the first subcache header
    uint64_t size = 0;   // shared region size (end of the last mapping - base)
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index c0f6ab1c145dc2fcb297cb0b9d20a1be9f6d10e6..9db296ac9b22609a35e3bcc0f1db7f4f80425585 100644
+index a6291ec51591679fb270289131d2887bfd3b470d..935b9fcdce72cf715470c6f658b40b382c06957d 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
-@@ -2309,6 +2309,18 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
+@@ -2353,6 +2353,18 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx, int fr
      return;
    }
    proc::stay_if_ending();  // (nor does a fault of such a thread count)
@@ -94,6 +94,6 @@ index c0f6ab1c145dc2fcb297cb0b9d20a1be9f6d10e6..9db296ac9b22609a35e3bcc0f1db7f4f
 +    }
 +  }
 +#endif
-   switch (sig) {
-     case SIGSYS: {
-       ThreadHost* th = current_thread();
+   siginfo_t access;
+   if (sig == SIGILL && si->si_code == ILL_ILLOPC) {
+     access = {};

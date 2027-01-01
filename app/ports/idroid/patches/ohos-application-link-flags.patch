@@ -1,5 +1,5 @@
 diff --git a/kernel/darwin.cpp b/kernel/darwin.cpp
-index 832e1abdef90eb089c4f0b5ea9bac1d3c2310877..72899662e81e919a2e9d262b2b564ebeb5f7f6dc 100644
+index 10124bb85f8e2a1f5a33e46ae33fd6559d804519..85479bdca01d3147d0cbb1f738205e3095603176 100644
 --- a/kernel/darwin.cpp
 +++ b/kernel/darwin.cpp
 @@ -14,6 +14,9 @@
@@ -12,7 +12,7 @@ index 832e1abdef90eb089c4f0b5ea9bac1d3c2310877..72899662e81e919a2e9d262b2b564ebe
 
  namespace idroid::darwin {
 
-@@ -591,12 +594,22 @@ int read_guest_flags(const char* host_path, int fd, bool follow, uint32_t* flags
+@@ -613,12 +616,22 @@ int read_guest_flags(const char* host_path, int fd, bool follow, uint32_t* flags
      // O_PATH pins the inode but cannot read xattrs directly.
      struct ::stat st;
      if (fstat(fd, &st)) return -1;
@@ -32,6 +32,6 @@ index 832e1abdef90eb089c4f0b5ea9bac1d3c2310877..72899662e81e919a2e9d262b2b564ebe
 +    return 0;
 +  }
 +#endif
-   if (n < 0 && errno == EACCES && finish && fd >= 0) {
-     // The parent can permit unlink or rename even when umask left the
-     // file write-only. Linux can list the keys without reading values.
+   if (n < 0 && errno == EACCES && fd >= 0 && (finish || document)) {
+     // A write-only file can still be listed, renamed or unlinked. Linux
+     // can list keys without reading values. Only a confirmed missing key

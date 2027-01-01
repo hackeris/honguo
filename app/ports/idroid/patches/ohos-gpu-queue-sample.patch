@@ -1,5 +1,5 @@
 diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
-index 0f7b2328cb473a769977339588241ba9b7b01c34..100cef0056c9123b65dade527d1056d604cbb540 100644
+index f9a28c222510ca24fc6ca6166daa460be3e0eb52..faccd24d48b4fb6e689515e14f7e637ffec9f463 100644
 --- a/gpu/host/gpu-host.cpp
 +++ b/gpu/host/gpu-host.cpp
 @@ -108,6 +108,9 @@
@@ -12,7 +12,7 @@ index 0f7b2328cb473a769977339588241ba9b7b01c34..100cef0056c9123b65dade527d1056d6
  extern "C" int honguo_graphics_region_fd(const RvgGraphicsDevice* device);
  #else
  #include "display_out.hpp"
-@@ -1125,6 +1128,42 @@ class Host {
+@@ -1144,6 +1147,42 @@ class Host {
      return all;
    }
 
@@ -54,8 +54,8 @@ index 0f7b2328cb473a769977339588241ba9b7b01c34..100cef0056c9123b65dade527d1056d6
 +
    // SIGUSR1: where every client's rings stand, for a guest that waits and is not answered.
    void dump() {
-     {
-@@ -5839,7 +5878,7 @@ class Host {
+     uint64_t raised = 0;
+@@ -5900,7 +5939,7 @@ class Host {
  #ifdef __OHOS__
  // The IPC native child only uses the system Vulkan loader. Its owner
  // provides a private socket and controls the service lifetime by fd.
@@ -64,7 +64,7 @@ index 0f7b2328cb473a769977339588241ba9b7b01c34..100cef0056c9123b65dade527d1056d6
    constexpr uint64_t surface_ram_mib = 1024;
    g_frame_hint = false;
  #else
-@@ -6114,13 +6153,20 @@ int main(int argc, char** argv) {
+@@ -6183,13 +6222,20 @@ int main(int argc, char** argv) {
  #endif
    say("listening on %s", path);
    // A missing eventfd leaves the original startup and QueueCreate scans in place.

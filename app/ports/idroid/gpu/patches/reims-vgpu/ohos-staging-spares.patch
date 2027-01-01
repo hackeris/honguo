@@ -1,5 +1,5 @@
 diff --git a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
-index e690510a09117fc3cc3cf3b574dd8e18bb755e6f..67545aeaa1c51892e73b9286edbaa51285306b00 100644
+index 6753fbb6a12cbc57a2b6d74dedd49caa1ff46601..dc9d62745c2b07aa32dd03209c4ff1d77dd8a602 100644
 --- a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
 +++ b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
 @@ -224,14 +224,14 @@
@@ -20,7 +20,7 @@ index e690510a09117fc3cc3cf3b574dd8e18bb755e6f..67545aeaa1c51892e73b9286edbaa512
  //!   Nothing makes one after, and none is let go of. A copy that finds none idle once all four are
  //!   kept makes a scratch piece of the length it needs on its own thread, let go of once its copy
  //!   is done. A copy out whose bytes take more than two pieces
-@@ -13989,7 +13989,7 @@ impl<P: Platform> Staging<P> {
+@@ -14040,7 +14040,7 @@ impl<P: Platform> Staging<P> {
  }
 
  /// How many pieces a staged copy out longer than they hold circulates ([`Rounds`]): two of the
@@ -29,7 +29,7 @@ index e690510a09117fc3cc3cf3b574dd8e18bb755e6f..67545aeaa1c51892e73b9286edbaa512
  const ROUND_PIECES: usize = 2;
 
  /// The value of a circulating copy's own event once its first [`ROUND_PIECES`] rounds are done
-@@ -14310,15 +14310,19 @@ impl<P: Platform> Circulation<P> {
+@@ -14361,15 +14361,19 @@ impl<P: Platform> Circulation<P> {
      }
  }
 

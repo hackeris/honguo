@@ -23,6 +23,9 @@ public:
         size_t size;
     };
 
+    // The client has switched away from its last software frame.
+    void invalidate() { needsFullFrame = true; }
+
     Block read(const idroid::hostlink::Picture &p, uint32_t sequence, bool rows)
     {
         const size_t source = p.rgba16f ? 8 : 4;
@@ -44,6 +47,10 @@ public:
                 end = y + 1;
             }
         }
+        if (needsFullFrame) {
+            needsFullFrame = false;
+            return {{kFullFrame, width, height, sequence}, pixels.data(), pixels.size()};
+        }
         if (!end) return {};
         // A partial frame is also copied once into the receiver's current
         // image. Prefer a full frame and a buffer swap for broad changes.
@@ -55,6 +62,7 @@ public:
 
 private:
     uint32_t width = 0, height = 0;
+    bool needsFullFrame = false;
     std::vector<uint8_t> pixels;
 
     static uint32_t xr(uint32_t v)

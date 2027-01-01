@@ -1,5 +1,5 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index 0c428122a668c34dd941e6c703d487defe793b3e..3ac59a7ae7a325900fdfea62469a2a2d1e7877a2 100644
+index dce70fd7011295de38a947fa6f5001581dbbda5c..744bdae27548138fb8206a662bf1346afe42d224 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
 @@ -8,6 +8,8 @@
@@ -11,7 +11,7 @@ index 0c428122a668c34dd941e6c703d487defe793b3e..3ac59a7ae7a325900fdfea62469a2a2d
  #include "ohos/cache_data.h"
  #endif
  #include <linux/futex.h>
-@@ -3266,7 +3268,7 @@ void reset_fd_slots_after_fork() {
+@@ -3759,7 +3761,7 @@ Interrupted interrupted(Wait& w) {
 
  int close_guest_slot(int fd) {
  #ifdef __OHOS__
@@ -19,8 +19,8 @@ index 0c428122a668c34dd941e6c703d487defe793b3e..3ac59a7ae7a325900fdfea62469a2a2d
 +  if (honguo::cache_pins::files.owns(fd) || honguo::runtime_fd::remember(fd)) { errno = EBADF; return -1; }
  #endif
    if (gpu::is_host_file(fd)) { errno = EBADF; return -1; }
-   Hold guard(fd_slot(fd));
-@@ -3279,7 +3281,8 @@ int close_guest_slot(int fd) {
+   EndedCalls guard(fd);
+@@ -3773,7 +3775,8 @@ int close_guest_slot(int fd) {
 
  int replace_guest_slot(int from, int to, int flags) {
  #ifdef __OHOS__
@@ -29,8 +29,8 @@ index 0c428122a668c34dd941e6c703d487defe793b3e..3ac59a7ae7a325900fdfea62469a2a2d
 +      honguo::runtime_fd::remember(from) || honguo::runtime_fd::remember(to)) { errno = EBADF; return -1; }
  #endif
    if (gpu::is_host_file(from) || gpu::is_host_file(to)) { errno = EBADF; return -1; }
-   Hold guard(fd_slot(to));
-@@ -3309,6 +3312,9 @@ int replace_guest_slot(int from, int to, int flags) {
+   EndedCalls guard(to, from);
+@@ -3808,6 +3811,9 @@ int replace_guest_slot(int from, int to, int flags) {
  }
 
  int replace_matching_slot(int source, int target, dev_t old_dev, ino_t old_ino) {
@@ -40,7 +40,7 @@ index 0c428122a668c34dd941e6c703d487defe793b3e..3ac59a7ae7a325900fdfea62469a2a2d
    if (target < 0 || gpu::is_host_file(target)) { errno = EBADF; return -1; }
    Hold guard(fd_slot(target));
    Hold hold(g_pipe_exec_lock);
-@@ -4052,8 +4058,13 @@ __attribute__((noinline)) static Sys readv_watcher(uint64_t watcher, int fd, con
+@@ -4732,8 +4738,13 @@ __attribute__((noinline)) static Sys readv_watcher(uint64_t watcher, int fd, con
 
  Sys bsd(Ctx& c, int n, const uint64_t* a) {
  #ifdef __OHOS__
@@ -56,18 +56,18 @@ index 0c428122a668c34dd941e6c703d487defe793b3e..3ac59a7ae7a325900fdfea62469a2a2d
    if (static_cast<int>(a[0]) >= fileport::kPrivate && takes_fd(n) &&
        (is_open_receiver(a[0]) || gpu::is_host_file(static_cast<int>(a[0]))))
 diff --git a/kernel/fileport.cpp b/kernel/fileport.cpp
-index 504ff3a5fe16ae22f810d64b86e05e5ac47acc11..50333d7be4028aec72f303c1d3fa76d62e440ffa 100644
+index e0ebcf1ffa1ef88dfdbb4c12fce6eaa002598202..761d6590d8c85dce2e8e6dd4c4e314dd69af84e1 100644
 --- a/kernel/fileport.cpp
 +++ b/kernel/fileport.cpp
-@@ -3,6 +3,7 @@
- #include "fileport.h"
+@@ -4,6 +4,7 @@
+ #include "fileport_io.h"
  #ifdef __OHOS__
  #include "ohos/cache_image.h"
 +#include "ohos/cache_pins.h"
  #include "ohos/runtime_fd.h"
  #include "ohos/terminal.h"
  #endif
-@@ -314,7 +315,7 @@ bool is_endpoint(int fd) {
+@@ -316,7 +317,7 @@ bool is_endpoint(int fd) {
  #endif
    if (fd < kPrivate) return false;
  #ifdef __OHOS__
@@ -77,10 +77,10 @@ index 504ff3a5fe16ae22f810d64b86e05e5ac47acc11..50333d7be4028aec72f303c1d3fa76d6
    if (fd == client || fd == server || fd == added) return true;
    for (unsigned i = 0; i < nshared; ++i)
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 5704e9563dda3373931eac8578e04fc7410ca7ad..db09f249ed280523189a8b1cb03da87f39182d6d 100644
+index a03c339cda6b07b3c5db31fc419f0b15560ff92c..bc94da48981b993dacd1ed0a059423a7d15439c9 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -11,6 +11,8 @@
+@@ -12,6 +12,8 @@
  #include "ohos/cache_read.h"
  #include "ohos/footprint.h"
  #include "ohos/cache_exec.h"
@@ -89,7 +89,7 @@ index 5704e9563dda3373931eac8578e04fc7410ca7ad..db09f249ed280523189a8b1cb03da87f
  #include "ohos/launch_clock.h"
  #include "mac_allocator.h"
  #include "fileport.h"
-@@ -93,6 +95,7 @@ struct ExecSource {
+@@ -94,6 +96,7 @@ struct ExecSource {
  #ifdef __OHOS__
    dev_t device;
    ino_t inode;
@@ -97,7 +97,7 @@ index 5704e9563dda3373931eac8578e04fc7410ca7ad..db09f249ed280523189a8b1cb03da87f
  #endif
  };
  ExecSource g_exec_sources[kMaxExecMaps];
-@@ -397,8 +400,9 @@ void map_cache_file(const char* host_path, bool first) {
+@@ -428,8 +431,9 @@ void map_cache_file(const char* host_path, bool first) {
      if (honguo::cache_image::enabled && cm.init_prot == 1 && !(cm.max_prot & 6))
        honguo::cache_read::prepare(fd, r, cm.size, cm.file_off);
      if (honguo::cache_image::enabled && cm.init_prot == 1 && cm.max_prot == 1 &&
@@ -109,7 +109,7 @@ index 5704e9563dda3373931eac8578e04fc7410ca7ad..db09f249ed280523189a8b1cb03da87f
      if ((cm.max_prot & 2) && identity::mac()) {
        if (int e = honguo::cache_image::stage(fd, r, cm.size, cm.file_off, to_host_prot(cm.init_prot),
                                               g_cache.base, g_cache.size))
-@@ -415,6 +419,9 @@ void map_cache_file(const char* host_path, bool first) {
+@@ -446,6 +450,9 @@ void map_cache_file(const char* host_path, bool first) {
  #ifdef __OHOS__
        src.device = cache_st.st_dev;
        src.inode = cache_st.st_ino;
@@ -119,7 +119,7 @@ index 5704e9563dda3373931eac8578e04fc7410ca7ad..db09f249ed280523189a8b1cb03da87f
  #endif
        g_exec_maps[g_nexec_maps++] = {cm.addr, cm.addr + cm.size};
      }
-@@ -1316,6 +1323,7 @@ const char* shared_cache_dir() {
+@@ -1389,6 +1396,7 @@ const char* shared_cache_dir() {
 
  void map_shared_cache(const char* guest_dir) {
  #ifdef __OHOS__
@@ -127,7 +127,7 @@ index 5704e9563dda3373931eac8578e04fc7410ca7ad..db09f249ed280523189a8b1cb03da87f
    honguo::cache_text::reset();
    honguo::cache_image::reset();
    honguo::traceFootprint("entry");
-@@ -1545,26 +1553,29 @@ bool is_pacga_branch(uint64_t site, uint32_t insn) {
+@@ -1722,26 +1730,29 @@ bool is_pacga_branch(uint64_t site, uint32_t insn) {
  }
 
  #ifdef __OHOS__
@@ -161,7 +161,7 @@ index 5704e9563dda3373931eac8578e04fc7410ca7ad..db09f249ed280523189a8b1cb03da87f
        fatal("refreshing immutable linkedit pages: %s", strerror(e));
    }
  #ifdef HONGUO_DEBUG_FAULTS
-@@ -1578,12 +1589,35 @@ static void refresh_cache_text(bool at_startup) {
+@@ -1755,7 +1766,29 @@ static void refresh_cache_text(bool at_startup) {
  void after_cache_initialization() {
    if (!honguo::cache_text::startup.claim(::gettid()) || !g_cache_ready || !lone_guest_thread()) return;
    honguo::cache_text::Guard guard;
@@ -192,17 +192,19 @@ index 5704e9563dda3373931eac8578e04fc7410ca7ad..db09f249ed280523189a8b1cb03da87f
  }
  #endif
 
- void reset_and_map_shared_cache(const char* guest_dir) {
+@@ -1763,6 +1796,7 @@ void reset_and_map_shared_cache(const char* guest_dir) {
+   g_cc_check_end = 0;
+   g_cc_checked.store(false, std::memory_order_relaxed);
  #ifdef __OHOS__
 +  honguo::cache_text::later.reset();
    honguo::cache_text::startup.arm(honguo::cache_text::history ? ::gettid() : 0);
  #endif
    // One thread now: a lock another thread held at fork is no one's.
 diff --git a/kernel/loader.h b/kernel/loader.h
-index 452430f1970a2fc4e7befb193d598df9de017fc4..e19672a16a40b7a9123ef7e35eb0eb59cbb9ef4f 100644
+index 29d45641226995b30f521dcab2b530999c46375a..c53586892fb222e8a72a1623a16725e1efcf5839 100644
 --- a/kernel/loader.h
 +++ b/kernel/loader.h
-@@ -45,6 +45,7 @@ void map_shared_cache(const char* guest_dir);
+@@ -47,6 +47,7 @@ void map_shared_cache(const char* guest_dir);
  void reset_and_map_shared_cache(const char* guest_dir);
  #ifdef __OHOS__
  void after_cache_initialization();
@@ -211,7 +213,7 @@ index 452430f1970a2fc4e7befb193d598df9de017fc4..e19672a16a40b7a9123ef7e35eb0eb59
  // A PACGA in the shared cache's code that trapped (a host without FEAT_PAuth, which
  // ikernel then emulates): rewrites it to a branch into a stub that computes the same code
 diff --git a/kernel/mach.cpp b/kernel/mach.cpp
-index 47f5b25f639ea31028031445a45c2e4d5f4ab9fd..d9a2e0e26b21eaa35c8f854e424f305959f8ad85 100644
+index c39eb22c73ca0144fb173b0445b9b78b0e56ada4..00b03e09001214803a10e284276cfba0c2e97684 100644
 --- a/kernel/mach.cpp
 +++ b/kernel/mach.cpp
 @@ -11,6 +11,10 @@

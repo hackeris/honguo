@@ -1,5 +1,5 @@
 diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
-index 17878694b93a035e5bf6a6458d265fdbd26efe60..0f7b2328cb473a769977339588241ba9b7b01c34 100644
+index b87fd0f596449391e18e53a843c8042fbebea356..f9a28c222510ca24fc6ca6166daa460be3e0eb52 100644
 --- a/gpu/host/gpu-host.cpp
 +++ b/gpu/host/gpu-host.cpp
 @@ -108,6 +108,7 @@
@@ -10,7 +10,7 @@ index 17878694b93a035e5bf6a6458d265fdbd26efe60..0f7b2328cb473a769977339588241ba9
  #else
  #include "display_out.hpp"
  #endif
-@@ -1283,6 +1284,12 @@ class Host {
+@@ -1309,6 +1310,12 @@ class Host {
    // The region's file: the library maps a memfd of its own and hands out the mapping alone,
    // so it is found among this process's files by the mapping's inode.
    int find_region_file() {
@@ -23,7 +23,7 @@ index 17878694b93a035e5bf6a6458d265fdbd26efe60..0f7b2328cb473a769977339588241ba9
      FILE* maps = fopen("/proc/self/maps", "r");
      if (!maps) return -1;
      unsigned long long inode = 0;
-@@ -1314,6 +1321,7 @@ class Host {
+@@ -1340,6 +1347,7 @@ class Host {
        }
      }
      closedir(dir);

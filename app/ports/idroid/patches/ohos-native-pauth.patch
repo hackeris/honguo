@@ -1,8 +1,8 @@
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index 11d2b767d24edfdebe3b9528a7423bc631862363..3798e54a013d42ebdf87903ebaa819ce10718c41 100644
+index ecbacb39b5083201912de903cff6f63233856c16..d07d2c011128128def21fe7ec870f1eea269ff23 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
-@@ -1529,6 +1529,8 @@ ThreadHost* thread_prepare() {
+@@ -1554,6 +1554,8 @@ ThreadHost* thread_prepare() {
      // Non-leader threads inherit the creator's mask in host_thread_main (threads.cpp).
      th->guest_sigmask = 0;
    }
@@ -11,7 +11,7 @@ index 11d2b767d24edfdebe3b9528a7423bc631862363..3798e54a013d42ebdf87903ebaa819ce
    // Apple's code signs pointers; with the address keys off every PAC* leaves the
    // pointer as it is and every AUT* passes, as the preprocessed cache expects.
    // A processor without PAuth has no keys (its PAC instructions trap: isa_compat.cpp); one
-@@ -1537,6 +1539,7 @@ ThreadHost* thread_prepare() {
+@@ -1562,6 +1564,7 @@ ThreadHost* thread_prepare() {
    if (prctl(60 /* PR_PAC_SET_ENABLED_KEYS */, 0xf, 0, 0, 0) != 0 && (getauxval(AT_HWCAP) & HWCAP_PACA))
      fatal("the processor has pointer authentication, and its keys cannot be turned off "
            "(PR_PAC_SET_ENABLED_KEYS needs Linux 5.13 or later, or a kernel with the backport)");

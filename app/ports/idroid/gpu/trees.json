@@ -1,10 +1,10 @@
 {
   "reims-vgpu": {
-    "idroid": "f86bc6bef53e1f89734432fa7dec8d0bb9df31e3",
-    "honguo": "72dfcaab6b09429e512a545357af7db914ab23dd"
+    "idroid": "cce301e697e21040bd3d9681285650ec7174cee6",
+    "honguo": "ab4371a4990ddd9cbbbd76e11d6cd75a954996b7"
   },
   "metal2vulkan": {
-    "idroid": "cc605ca031047d4dc96914ec41c1aa0265f539d7",
-    "honguo": "2cafe8f68635d21e25d8839966d2a062e171d16a"
+    "idroid": "58b3724d4aef13d9f170d0c703649d1c95766be9",
+    "honguo": "47d071e4c1a5aac943bdba04202e0aa883e7875c"
   }
 }

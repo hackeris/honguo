@@ -1,5 +1,5 @@
 diff --git a/CMakeLists.txt b/CMakeLists.txt
-index f510f40c7c9ec986cf1d3b9510a27d015b132d71..163c3b662ff57b67ea3ba47df9ed6a0afe6fddf5 100644
+index f10b161cd796f054537581a14f6aaddcc7b84b8c..f3a2ac2bc31810bc12c6b59e3d937bda873abce9 100644
 --- a/CMakeLists.txt
 +++ b/CMakeLists.txt
 @@ -14,7 +14,7 @@ add_compile_options(-Wall -Wextra -Wno-unused-parameter -fno-exceptions -fno-rtt
@@ -11,7 +11,7 @@ index f510f40c7c9ec986cf1d3b9510a27d015b132d71..163c3b662ff57b67ea3ba47df9ed6a0a
    kernel/main.cpp
    kernel/avc.cpp
    kernel/log.cpp
-@@ -73,5 +73,15 @@ add_executable(ikernel
+@@ -76,5 +76,15 @@ add_executable(ikernel
    kernel/threads.cpp
    kernel/kevent.cpp
  )

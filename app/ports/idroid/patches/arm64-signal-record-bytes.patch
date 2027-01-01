@@ -1,5 +1,5 @@
 diff --git a/kernel/isa_compat.cpp b/kernel/isa_compat.cpp
-index d9bf06f419313010273a3b659129cb8d22834967..6956ff7cd9af3eaac51372d0098e5939578c658b 100644
+index aa56ad9ae36cc870d1389f952872bc536d73eb5e..8d85cc4653a25d23f7ad9e2b3bc1ba533ef39830 100644
 --- a/kernel/isa_compat.cpp
 +++ b/kernel/isa_compat.cpp
 @@ -39,7 +39,7 @@ bool g_soft_pacga = false;
@@ -12,10 +12,10 @@ index d9bf06f419313010273a3b659129cb8d22834967..6956ff7cd9af3eaac51372d0098e5939
    while (static_cast<size_t>(end - p) >= sizeof(_aarch64_ctx)) {
      auto* header = reinterpret_cast<_aarch64_ctx*>(p);
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index 9db296ac9b22609a35e3bcc0f1db7f4f80425585..3e7921a290f2492a417ebda069e83083da60dfcf 100644
+index 935b9fcdce72cf715470c6f658b40b382c06957d..66034e25877140a51e3e314e58afcbe826fb355a 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
-@@ -430,7 +430,8 @@ struct SigActHold {
+@@ -432,7 +432,8 @@ struct SigActHold {
  };
 
  fpsimd_context* find_fpsimd(mcontext_t& m) {
@@ -25,7 +25,7 @@ index 9db296ac9b22609a35e3bcc0f1db7f4f80425585..3e7921a290f2492a417ebda069e83083
    auto* end = p + sizeof m.__reserved;
    while (static_cast<size_t>(end - p) >= sizeof(_aarch64_ctx)) {
      auto* hdr = reinterpret_cast<_aarch64_ctx*>(p);
-@@ -444,7 +445,7 @@ fpsimd_context* find_fpsimd(mcontext_t& m) {
+@@ -446,7 +447,7 @@ fpsimd_context* find_fpsimd(mcontext_t& m) {
 
  // The fault's syndrome (ESR_EL1), which Linux leaves in the frame of a memory fault; 0 without one.
  uint32_t find_esr(const mcontext_t& m) {

@@ -1,8 +1,8 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index d483db5cccc02f59e1bf8c7c1313fd73cb548720..b11224ae7e627e2ccf789dec1b39bb33a4a5d3fe 100644
+index 74e9c59cc16d2f98df52e59efbe879a622329311..b75a423d02f9273f629a00a04e15c3e650504877 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -855,6 +855,16 @@ bool read_tsd_index(int dir, int map, TSDSites& sites) {
+@@ -912,6 +912,16 @@ bool read_tsd_index(int dir, int map, TSDSites& sites) {
      const uint32_t reg = entry & 31;
      if (pc >= g_corecrypto.lo && pc < g_corecrypto.hi) continue;
      // Cache overlays may have replaced a site since preparation.
@@ -19,7 +19,7 @@ index d483db5cccc02f59e1bf8c7c1313fd73cb548720..b11224ae7e627e2ccf789dec1b39bb33
      if (*reinterpret_cast<const uint32_t*>(pc) == (kMovFromX18 | reg)) sites.emplace_back(pc, reg);
    }
    return true;
-@@ -949,6 +959,12 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
+@@ -1006,6 +1016,12 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
      TSDSites sites;
      if (read_tsd_index(dir, i, sites)) {
        // Share a stub allocation across the images of each executable mapping.
@@ -33,10 +33,10 @@ index d483db5cccc02f59e1bf8c7c1313fd73cb548720..b11224ae7e627e2ccf789dec1b39bb33
        continue;
      }
 diff --git a/tools/fwprep/cache.go b/tools/fwprep/cache.go
-index a88eee6c3c1d995d67feeed7ff062010f3f5f8fe..e73762471060065ac9c22f6389153fcb568c5387 100644
+index d5a0ba60b990a5421656161306d711770c731f41..3f749bbabfab4564bd31d7d6adb3fc16622565cb 100644
 --- a/tools/fwprep/cache.go
 +++ b/tools/fwprep/cache.go
-@@ -853,6 +853,9 @@ func rewriteImage(b []byte, m mapping, h uint64, o Options, tsd *[]uint64) int {
+@@ -865,6 +865,9 @@ func rewriteImage(b []byte, m mapping, h uint64, o Options, tsd *[]uint64) int {
  				if record && w&mrsTpidrroMask == mrsTpidrro && w&31 != 31 {
  					*tsd = append(*tsd, (addr+off-from)<<5|uint64(w&31))
  				}
@@ -46,21 +46,23 @@ index a88eee6c3c1d995d67feeed7ff062010f3f5f8fe..e73762471060065ac9c22f6389153fcb
  				p := plainPauth(w)
  				if p == 0 && o.NoPauth && w&xpacdMask == xpaci {
  					p = insnNop
-@@ -1433,9 +1436,10 @@ func applyCodePatches(b []byte) (int, error) {
+@@ -1486,10 +1489,11 @@ func unpatchedAtomics(dir string, b []byte) error {
 
  // Options are the host-dependent parts of the preparation.
  type Options struct {
 -	Ldar    bool // LDAPR to LDAR: for a host without RCpc
 -	NoPauth bool // XPACI to NOP, the stubs' BRAA to BR: for a host without PAuth
 -	NoLse2  bool // objc_msgSend checks for an entry read in halves: for a host without LSE2
+-	NoLse   bool // atomics to LL/SC loops (rewriteLse, once all files are there): for a host without LSE
 +	IndexOnly bool // Collect native Mac thread register sites without changing cache bytes.
 +	Ldar      bool // LDAPR to LDAR: for a host without RCpc
 +	NoPauth   bool // XPACI to NOP, the stubs' BRAA to BR: for a host without PAuth
 +	NoLse2    bool // objc_msgSend checks for an entry read in halves: for a host without LSE2
++	NoLse     bool // atomics to LL/SC loops (rewriteLse, once all files are there): for a host without LSE
  	// PACGA to a UDF that ikernel answers: for a host whose cores do not agree on it
  	SoftPacga bool
  }
-@@ -1565,6 +1569,45 @@ func writeTSDIndex(dir string, uuid []byte, addr uint64, sites []uint64) error {
+@@ -1624,6 +1628,45 @@ func writeTSDIndex(dir string, uuid []byte, addr uint64, sites []uint64) error {
  	return writeFileAtomic(filepath.Join(dir, fmt.Sprintf("idroid-tsd-%x", addr)), buf)
  }
 
@@ -107,12 +109,12 @@ index a88eee6c3c1d995d67feeed7ff062010f3f5f8fe..e73762471060065ac9c22f6389153fcb
  // install a subcache may be unpacked before the main file, so leave the small
  // UUID-dependent patch list for patchCache once all files are present.
 diff --git a/tools/fwprep/install.go b/tools/fwprep/install.go
-index 01a95c0854d81b172b7524d05417aac790d028f0..7200e9aa7a7f861e7f6b51138ec6d981a970dc69 100644
+index a7ca4c990b4b9570f924c34204cf0ad5b804b19f..84184fe2a59980f5be4eb487f2c9fd17533a6744 100644
 --- a/tools/fwprep/install.go
 +++ b/tools/fwprep/install.go
-@@ -308,7 +308,13 @@ func install(args []string) error {
+@@ -318,7 +318,13 @@ func install(args []string) error {
  		if err = mkdirInRoot(*root, cryptexRoot); err == nil {
- 			options := installOptions(cryptexRoot, false, cryptexCache)
+ 			options := installOptions(cryptexRoot, false, cryptexCache, *host)
  			if *nativeMac {
 -				options.afterWrite = nil
 +				prefix := filepath.Join(cryptexRoot, cryptexCache) + "/"

@@ -1,8 +1,8 @@
 diff --git a/kernel/ipc.cpp b/kernel/ipc.cpp
-index 6a1ee5589efe4e63d13b9e97fe01bfc0493f3925..22c7e130c3cce20cba35088bdea85b39adc80615 100644
+index 25adf61f2a76edb5e9578895d10ce1640d666d38..5cd2cbe98efa21a264fc7530cede90f6bbc9f32f 100644
 --- a/kernel/ipc.cpp
 +++ b/kernel/ipc.cpp
-@@ -28,6 +28,9 @@
+@@ -29,6 +29,9 @@
  #include "threads.h"
  #include "vm.h"
  #include "gen/mig_names.inc"
@@ -12,7 +12,7 @@ index 6a1ee5589efe4e63d13b9e97fe01bfc0493f3925..22c7e130c3cce20cba35088bdea85b39
 
  namespace idroid::kcdata {
  void port_gone(uint64_t slot) __attribute__((weak));
-@@ -2208,7 +2211,11 @@ uint32_t ready_port(uint32_t name, bool* bad, uint64_t key = 0) {
+@@ -2342,7 +2345,11 @@ uint32_t ready_port(uint32_t name, bool* bad, uint64_t key = 0) {
 
  uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, int64_t timeout_ms,
                   uint32_t* out_size, uint32_t* out_member = nullptr, bool* out_more = nullptr,
@@ -25,7 +25,7 @@ index 6a1ee5589efe4e63d13b9e97fe01bfc0493f3925..22c7e130c3cce20cba35088bdea85b39
    struct timespec deadline{};
    if (timeout_ms > 0) {
      clock_gettime(CLOCK_MONOTONIC, &deadline);
-@@ -2295,6 +2302,12 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
+@@ -2429,6 +2436,12 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
            meta.size = msg_bytes;
            *out_size = meta.size;
            got = m;
@@ -38,7 +38,7 @@ index 6a1ee5589efe4e63d13b9e97fe01bfc0493f3925..22c7e130c3cce20cba35088bdea85b39
            if (out_more) *out_more = e->pset ? (waitp.ready_head != nullptr) : (p.head != nullptr);
          }
        } else {
-@@ -4969,6 +4982,9 @@ void arm_send_possible_on_timeout(int t, Entry* re, Port& p, uint32_t name) {
+@@ -5176,6 +5189,9 @@ void arm_send_possible_on_timeout(int t, Entry* re, Port& p, uint32_t name) {
  }  // namespace
 
  uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
@@ -48,7 +48,7 @@ index 6a1ee5589efe4e63d13b9e97fe01bfc0493f3925..22c7e130c3cce20cba35088bdea85b39
    if (a.options & 1) {
      if (a.send_size > kMaxSendSize) return MACH_SEND_TOO_LARGE;
      if (a.send_size < 24) return MACH_SEND_MSG_TOO_SMALL;
-@@ -5069,6 +5085,12 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+@@ -5280,6 +5296,12 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
                    m->dest_send_port = dest_id;
                    m->dest_send_gen = dest_gen;
                  }
@@ -61,7 +61,7 @@ index 6a1ee5589efe4e63d13b9e97fe01bfc0493f3925..22c7e130c3cce20cba35088bdea85b39
                  enqueue(dest_id, m);
                } else {
                  release_right(dest_id, dest_gen, right);
-@@ -5135,9 +5157,21 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+@@ -5346,9 +5368,21 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
    if (a.options & 2) {
      int64_t timeout = (a.options & 0x100) ? static_cast<int64_t>(a.timeout_ms) : -1;
      uint32_t out_size = 0;
@@ -112,10 +112,10 @@ index 1fd8ac82085f24605f7f123345ec5f4221c40aa9..33b870b592b7f9841787650da9379939
                         // a moving finger's samples a second and how they were spaced
  };
 diff --git a/kernel/main.cpp b/kernel/main.cpp
-index 7f807d63efbfe22310b65545b33e2b2398dc0dcb..cb7d4c531a4fc2ed47fefda71aaf60e13f034af7 100644
+index 277ff6bdba8e2e75204c6678dc81e8d10c96e39e..fda9d90d4b7b16e50991752006918bd80838b36e 100644
 --- a/kernel/main.cpp
 +++ b/kernel/main.cpp
-@@ -90,6 +90,9 @@ uint32_t parse_log(const char* s) {
+@@ -98,6 +98,9 @@ uint32_t parse_log(const char* s) {
    struct { const char* n; Log l; } kNames[] = {
        {"trap", Log::kTrap}, {"missing", Log::kMissing}, {"load", Log::kLoad},
        {"vm", Log::kVm}, {"path", Log::kPath}, {"enter", Log::kEnter}, {"caller", Log::kCaller},

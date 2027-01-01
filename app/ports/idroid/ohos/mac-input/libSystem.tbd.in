@@ -6,6 +6,6 @@ install-name: '/usr/lib/libSystem.B.dylib'
 exports:
   - targets: [ arm64-macos ]
     symbols: [ ___chkstk_darwin, ___error, ___stack_chk_fail, ___stack_chk_guard, _accept,
-               _bind, _close, _getsockopt, _getuid, _listen, _lstat, _read, _recv, _setsockopt,
+               _bind, _clock_gettime, _close, _fcntl, _getsockopt, _getuid, _listen, _lstat, _poll, _read, _recv, _send, _setsockopt,
                _signal, _socket, _umask, _unlink, _write, dyld_stub_binder ]
 ...

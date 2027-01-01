@@ -1,8 +1,8 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index ccfeaead4d737246ad3a71cecfc3df5b17b585c7..ee4387f19e3b15f3310d625fcc947ebb20aa73f0 100644
+index 91995cd8093835c1a68e2b68220832a81fdafccd..783b0db650b5ace42f8328f498a6e42eec1bb484 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -757,6 +757,10 @@ bool is_tsd_library(std::string_view name) {
+@@ -814,6 +814,10 @@ bool is_tsd_library(std::string_view name) {
 
  bool is_tsd_read(uint32_t insn) {
    const uint32_t rd = insn & 31;
@@ -13,7 +13,7 @@ index ccfeaead4d737246ad3a71cecfc3df5b17b585c7..ee4387f19e3b15f3310d625fcc947ebb
    return (insn & 0xFFFFFFE0u) == kMovFromX18 && rd != 18 && rd != 31;
  }
 
-@@ -978,7 +982,11 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text, std::vector<T
+@@ -1035,7 +1039,11 @@ void patch_shared_cache_fast_svc(std::vector<vm::Range>& tsd_text, std::vector<T
                     strcmp(name, "/System/Library/Frameworks/IOKit.framework/Versions/A/IOKit") == 0 ||
                     strcmp(name, "/System/Library/Frameworks/IOKit.framework/IOKit") == 0);
      const bool is_pthread = strcmp(name, "/usr/lib/system/libsystem_pthread.dylib") == 0;

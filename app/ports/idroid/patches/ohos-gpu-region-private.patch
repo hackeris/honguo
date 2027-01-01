@@ -1,8 +1,8 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index eb30f91c202cf7f662e5447088733f5e5c644d51..a7e3fc37ee3565c00049b30902a8a757f297c905 100644
+index 5b119af0abb2321fcbfd722f36a5c4b25c29d8b2..40ebc0517265701734d79ba27c96e81ff0233d7d 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
-@@ -1401,6 +1401,10 @@ Sys do_mmap(const uint64_t* a) {
+@@ -1717,6 +1717,10 @@ Sys do_mmap(const uint64_t* a) {
    int64_t off = static_cast<int64_t>(a[5]);
    if (len == 0) return Sys::fail(d::EINVAL_);
    bool anon = flags & d::MAP_ANON_;
@@ -11,27 +11,27 @@ index eb30f91c202cf7f662e5447088733f5e5c644d51..a7e3fc37ee3565c00049b30902a8a757
 +  if (!anon && gpu::is_host_file(fd)) return Sys::fail(d::EBADF_);
 +#endif
    if (flags & d::MAP_FIXED_) {
-     if ((addr & (vm::kPage - 1)) || !vm::range_in_guest(addr, len)) return Sys::fail(d::EINVAL_);
-     vm::note_ro_cache_write(addr, len);
-@@ -3210,7 +3214,7 @@ void reset_fd_slots_after_fork() {
+     if (addr & (vm::kPage - 1)) return Sys::fail(d::EINVAL_);
+     // Check the guest offset before anonymous mappings discard it. An invalid
+@@ -3703,7 +3707,7 @@ Interrupted interrupted(Wait& w) {
  }
 
  int close_guest_slot(int fd) {
 -  if (gpu::is_host_pidfd(fd)) { errno = EBADF; return -1; }
 +  if (gpu::is_host_file(fd)) { errno = EBADF; return -1; }
-   Hold guard(fd_slot(fd));
+   EndedCalls guard(fd);
    fd_replaced(fd);
-   const uint64_t gen = exec_fd_gen(fd);
-@@ -3220,7 +3224,7 @@ int close_guest_slot(int fd) {
+   guard.replaced();
+@@ -3714,7 +3718,7 @@ int close_guest_slot(int fd) {
  }
 
  int replace_guest_slot(int from, int to, int flags) {
 -  if (gpu::is_host_pidfd(from) || gpu::is_host_pidfd(to)) { errno = EBADF; return -1; }
 +  if (gpu::is_host_file(from) || gpu::is_host_file(to)) { errno = EBADF; return -1; }
-   Hold guard(fd_slot(to));
+   EndedCalls guard(to, from);
+   if (guard.no_source()) { errno = EBADF; return -1; }
    if (!flags) {
-     const uint64_t gen = from != to ? exec_fd_gen(to) : 0;
-@@ -3248,7 +3252,7 @@ int replace_guest_slot(int from, int to, int flags) {
+@@ -3747,7 +3751,7 @@ int replace_guest_slot(int from, int to, int flags) {
  }
 
  int replace_matching_slot(int source, int target, dev_t old_dev, ino_t old_ino) {
@@ -40,7 +40,7 @@ index eb30f91c202cf7f662e5447088733f5e5c644d51..a7e3fc37ee3565c00049b30902a8a757
    Hold guard(fd_slot(target));
    Hold hold(g_pipe_exec_lock);
    int flags = fcntl(target, F_GETFD);
-@@ -3819,7 +3823,7 @@ static Sys send_file(Ctx& c, const uint64_t* a, off_t& sent) {
+@@ -4455,7 +4459,7 @@ static Sys send_file(Ctx& c, const uint64_t* a, off_t& sent) {
      return Sys::fail(d::ENOTSUP_);
    if ((fcntl(in.fd, F_GETFL) & O_ACCMODE) == O_WRONLY) return Sys::fail(d::EBADF_);
    if (!S_ISREG(st.st_mode) || fd_is_disk(in.fd, &st)) return Sys::fail(d::ENOTSUP_);
@@ -49,7 +49,7 @@ index eb30f91c202cf7f662e5447088733f5e5c644d51..a7e3fc37ee3565c00049b30902a8a757
      return Sys::fail(d::EBADF_);
    int type = 0;
    socklen_t type_len = sizeof type;
-@@ -3883,6 +3887,11 @@ static Sys send_file(Ctx& c, const uint64_t* a, off_t& sent) {
+@@ -4519,6 +4523,11 @@ static Sys send_file(Ctx& c, const uint64_t* a, off_t& sent) {
  // Only interpret argument zero as a descriptor on descriptor operations.
  static bool takes_fd(int n) {
    switch (n) {
@@ -61,7 +61,7 @@ index eb30f91c202cf7f662e5447088733f5e5c644d51..a7e3fc37ee3565c00049b30902a8a757
      case B_read: case B_read_nocancel: case B_readv: case B_readv_nocancel:
      case B_write: case B_write_nocancel: case B_writev: case B_writev_nocancel:
      case B_recvmsg: case B_recvmsg_nocancel: case B_recvmsg_x:
-@@ -3986,7 +3995,7 @@ __attribute__((noinline)) static Sys readv_watcher(uint64_t watcher, int fd, con
+@@ -4666,7 +4675,7 @@ __attribute__((noinline)) static Sys readv_watcher(uint64_t watcher, int fd, con
 
  Sys bsd(Ctx& c, int n, const uint64_t* a) {
    if (static_cast<int>(a[0]) >= fileport::kPrivate && takes_fd(n) &&
@@ -70,7 +70,7 @@ index eb30f91c202cf7f662e5447088733f5e5c644d51..a7e3fc37ee3565c00049b30902a8a757
      return Sys::fail(d::EBADF_);
    switch (n) {
      case B_exit: do_exit(static_cast<int>(a[0]));
-@@ -4274,7 +4283,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+@@ -4972,7 +4981,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
        // (fd, guard*, guardflags, nguard*, nguardflags, fdflagsp*): guards are not enforced
        // here, but preserve XNU's FD_CLOEXEC transition and return the previous fd flags.
        int fd = static_cast<int>(a[0]);
@@ -79,7 +79,7 @@ index eb30f91c202cf7f662e5447088733f5e5c644d51..a7e3fc37ee3565c00049b30902a8a757
        if (a[5] && !vm::range_in_guest(a[5], sizeof(int))) return Sys::fail(d::EFAULT_);
        int old_flags = fcntl(fd, F_GETFD);
        if (old_flags < 0) return Sys::fail(d::err(errno));
-@@ -4307,7 +4316,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+@@ -5005,7 +5014,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
      case B_dup: return duplicated(static_cast<int>(a[0]), dup(static_cast<int>(a[0])));
      case B_dup2: {
        int from = static_cast<int>(a[0]), to = static_cast<int>(a[1]), lo = -1;
@@ -88,7 +88,7 @@ index eb30f91c202cf7f662e5447088733f5e5c644d51..a7e3fc37ee3565c00049b30902a8a757
        bool replacing = from != to && to >= 0 && fcntl(from, F_GETFD) >= 0;
        kevent::FdReplacement reserve(replacing ? to : -1);
        if (replacing) {
-@@ -4323,7 +4332,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+@@ -5021,7 +5030,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
        int from = static_cast<int>(a[0]), to = static_cast<int>(a[1]), flags = static_cast<int>(a[2]), lo = -1;
        if (flags & ~(d::O_CLOEXEC_ | d::O_CLOFORK_)) return Sys::fail(d::EINVAL_);
        if (from == to) return Sys::fail(d::EINVAL_);
@@ -98,10 +98,10 @@ index eb30f91c202cf7f662e5447088733f5e5c644d51..a7e3fc37ee3565c00049b30902a8a757
        kevent::FdReplacement reserve(replacing ? to : -1);
        if (replacing) {
 diff --git a/kernel/bsd_proc.cpp b/kernel/bsd_proc.cpp
-index aea8f8d42138604e39574b9a0218c41142a2729d..60018b4868a5a8704f61f539b1658373f8bfd75b 100644
+index b9ed20e0c3ed15bd8188829b3e4918ae9fa3582f..b2729ce0eb72ede527fdd4179542a5abaa95cd10 100644
 --- a/kernel/bsd_proc.cpp
 +++ b/kernel/bsd_proc.cpp
-@@ -197,7 +197,7 @@ bool is_hidden_fd(int32_t target, int32_t caller, int fd, int self_dir_fd = -1)
+@@ -215,7 +215,7 @@ bool is_hidden_fd(int32_t target, int32_t caller, int fd, int self_dir_fd = -1)
    if (fd < 0 || fd == self_dir_fd || fd == kLogFd) return true;
    if (target == caller) {
      return is_open_receiver(fd) || fileport::is_internal_fd(fd) || proc::is_image_fd(fd) ||
@@ -111,10 +111,10 @@ index aea8f8d42138604e39574b9a0218c41142a2729d..60018b4868a5a8704f61f539b1658373
    }
    return fd >= fileport::kPrivate;
 diff --git a/kernel/gpu.cpp b/kernel/gpu.cpp
-index adea395b2d1bcc9701968006df08d20ca20f4a87..476291c15e7e770c2ea948096f487fa3762582ab 100644
+index 4f42a679f72fe70ed66043f8b9f5955e89ba55e9..571e3f221e32f280b0ca07dee31759ff4b6f2b69 100644
 --- a/kernel/gpu.cpp
 +++ b/kernel/gpu.cpp
-@@ -319,7 +319,13 @@ bool owns_low_ram_fd() {
+@@ -325,7 +325,13 @@ bool owns_low_ram_fd() {
 
  // This process's client at the host (g_lock).
  uint64_t g_client = 0, g_key = 0;
@@ -128,7 +128,7 @@ index adea395b2d1bcc9701968006df08d20ca20f4a87..476291c15e7e770c2ea948096f487fa3
  std::vector<int> g_idle, g_busy;  // its connections
  // Dedicated ordered connection for one-way (kMethodNoReply) calls and fast synchronous calls
  // that must stay strictly FIFO-ordered behind them. Optionally upgraded to a shared-memory
-@@ -1107,8 +1113,24 @@ int take_connection(uint32_t* generation, uint64_t* owner, bool require_open,
+@@ -1116,8 +1122,24 @@ int take_connection(uint32_t* generation, uint64_t* owner, bool require_open,
    gpulink::Reply rp{};
    std::vector<uint8_t> bytes;
    int region = -1;
@@ -153,7 +153,7 @@ index adea395b2d1bcc9701968006df08d20ca20f4a87..476291c15e7e770c2ea948096f487fa3
    auto it = std::find(g_connecting.begin(), g_connecting.end(), fd);
    if (it != g_connecting.end()) g_connecting.erase(it);
    if (!answered || rp.result != 0 || (!client && (region < 0 || !rp.client))) {
-@@ -1937,11 +1959,18 @@ bool pci_ids(uint32_t* vendor_id, uint32_t* device_id) {
+@@ -2022,11 +2044,18 @@ bool pci_ids(uint32_t* vendor_id, uint32_t* device_id) {
    if (device_id) *device_id = g_device_id;
    return true;
  }
@@ -175,7 +175,7 @@ index adea395b2d1bcc9701968006df08d20ca20f4a87..476291c15e7e770c2ea948096f487fa3
    return fd == g_ram_fd;
  }
 diff --git a/kernel/gpu.h b/kernel/gpu.h
-index b1555ba34e19a0fed9f14ff39f0d416ba2d5fc21..246951b2dbab1eb23e3b0d178aa144136bc9b1fc 100644
+index 1e318d2d973488631ef2e25d048e245394fb7a0c..681c729708e402e69ea80bab32880dd81e99611a 100644
 --- a/kernel/gpu.h
 +++ b/kernel/gpu.h
 @@ -38,9 +38,10 @@ bool present();
@@ -193,10 +193,10 @@ index b1555ba34e19a0fed9f14ff39f0d416ba2d5fc21..246951b2dbab1eb23e3b0d178aa14413
  // --gpu-only NAME (repeatable): only these programs may see an accelerator.
  void allow_only(const char* program);
 diff --git a/kernel/proc.cpp b/kernel/proc.cpp
-index b0d7d48379dec26cb02c6f18a2bbea39709ef2c1..055a45f3edca21aecf72f76acac486b21cdd2d3e 100644
+index 81b01a229dda3da06dd9bf2966b9e3451d074047..3877adc11b791be430018f380148688421ff3e55 100644
 --- a/kernel/proc.cpp
 +++ b/kernel/proc.cpp
-@@ -4064,14 +4064,14 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
+@@ -4436,14 +4436,14 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
      memcpy(&type, act, 4);
      memcpy(&fd, act + 4, 4);
      if (type >= 0 && type <= 3 &&
@@ -214,10 +214,10 @@ index b0d7d48379dec26cb02c6f18a2bbea39709ef2c1..055a45f3edca21aecf72f76acac486b2
        else if (nfd >= 1024) keep_high.push_back(nfd);
      } else if (type != 1) {
 diff --git a/tests/host/bsdproctest.cpp b/tests/host/bsdproctest.cpp
-index 4c1662e661ef70134ea046a0aa35cfaf0c67d6ff..486e2ebf8e3db7703912ee7bc6948436560ea665 100644
+index 3e71c6b9b863df3cbd8009d9e139d75514dbd4a5..84263fadff9762731f539be0ffe340844d580ce2 100644
 --- a/tests/host/bsdproctest.cpp
 +++ b/tests/host/bsdproctest.cpp
-@@ -76,7 +76,7 @@ void sealed_volume_times(const char*, struct stat&) {}
+@@ -81,7 +81,7 @@ void stat_from_linux(const struct stat& in, stat64_* out) {
  }  // namespace darwin
 
  namespace gpu {
@@ -227,7 +227,7 @@ index 4c1662e661ef70134ea046a0aa35cfaf0c67d6ff..486e2ebf8e3db7703912ee7bc6948436
 
  static int g_internal_fd = -1;
 diff --git a/tests/host/gpulocktest.cpp b/tests/host/gpulocktest.cpp
-index d1141de02b14d1e31090a14ec9a743add4cd1f97..06c68b6b776c5b777359e840aa4bd10c83d25d0b 100644
+index ee16ec53170a85b4761d41b0a786a59c3e18fc21..31aacb6a44b2bed617414fff8f674e1b3bddc3db 100644
 --- a/tests/host/gpulocktest.cpp
 +++ b/tests/host/gpulocktest.cpp
 @@ -30,6 +30,10 @@
@@ -241,7 +241,7 @@ index d1141de02b14d1e31090a14ec9a743add4cd1f97..06c68b6b776c5b777359e840aa4bd10c
  #include "../../kernel/gpu_link.h"
  #include "../../kernel/gpu_shm_rpc.h"
  #include "../../kernel/shm.h"
-@@ -643,7 +647,31 @@ int main() {
+@@ -683,7 +687,31 @@ int main() {
    host.stop = false;
    host.thread = std::thread([&] { host.serve(); });
    check(request() == 0, "the first call after the host returns succeeds");
@@ -287,10 +287,10 @@ index b8c917be0e3275354cd3cf9f6485bbbd045c938a..86f5753e02c05887e3d4e1a547238105
  namespace hostlink { bool is_internal_fd(int) { return false; } }
  namespace fsevents { void forget(int) {} }
 diff --git a/tests/host/test_gpu_host_pidfd.py b/tests/host/test_gpu_host_pidfd.py
-index ec072125d3d91ceb335cc71eeb426806f6af1898..bc3e4a12134b7db43c6f455da018223cab63d218 100644
+index bc1d32a953e362e7a1963bc4d1cc6f2a1036b6e0..62782c9b677db284df4a254ca217acaf3754cbcd 100644
 --- a/tests/host/test_gpu_host_pidfd.py
 +++ b/tests/host/test_gpu_host_pidfd.py
-@@ -77,7 +77,7 @@ bool g_present = true;
+@@ -78,7 +78,7 @@ bool g_present = true;
  std::string g_host = "@pidfd-fixture";
  int g_host_pidfd = -1;
  pid_t g_host_pid = -1;
@@ -299,7 +299,7 @@ index ec072125d3d91ceb335cc71eeb426806f6af1898..bc3e4a12134b7db43c6f455da018223c
  void adopt_peer(pid_t pid) { ucred peer{}; peer.pid = g_host_pid = pid;
  ''' + setup + r'''
  }
-@@ -108,7 +108,7 @@ bool is_open_receiver(int) { return false; }
+@@ -115,7 +115,7 @@ bool is_open_receiver(int) { return false; }
  bool net_is_internal_fd(int) { return false; }
  bool is_internal_exec_fd(int fd) {
    return proc::is_image_fd(fd) || fileport::is_internal_fd(fd) ||

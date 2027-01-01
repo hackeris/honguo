@@ -1,8 +1,8 @@
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index 20af680304b4a64808eac41a804a8a0c7258383c..c0f6ab1c145dc2fcb297cb0b9d20a1be9f6d10e6 100644
+index 62627d7f361453cff207cdc6823eca131ce4e978..a6291ec51591679fb270289131d2887bfd3b470d 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
-@@ -59,6 +59,7 @@
+@@ -60,6 +60,7 @@
  #include "vm.h"
  #ifdef __OHOS__
  #include "ohos/cache_text.h"
@@ -10,7 +10,7 @@ index 20af680304b4a64808eac41a804a8a0c7258383c..c0f6ab1c145dc2fcb297cb0b9d20a1be
  #endif
 
  extern "C" void idroid_signal_entry(int, siginfo_t*, void*);
-@@ -298,7 +299,11 @@ int32_t load(const int32_t* w) { return __atomic_load_n(w, __ATOMIC_SEQ_CST); }
+@@ -300,7 +301,11 @@ int32_t load(const int32_t* w) { return __atomic_load_n(w, __ATOMIC_SEQ_CST); }
      for (;;) sigsuspend(&set);
    }
    thread_retire();
@@ -23,7 +23,7 @@ index 20af680304b4a64808eac41a804a8a0c7258383c..c0f6ab1c145dc2fcb297cb0b9d20a1be
 
  // Stands still with the guest registers `uc` while the thread is suspended. Where it would
 diff --git a/kernel/threads.cpp b/kernel/threads.cpp
-index e7869a5d79b15380f9fe8f158541e413fc8e4607..143d4e7e4c39489609a2bdede028f5da6e2799d0 100644
+index 40de70c90dd849fc2b1437e9ab236f87316014ce..a4078082dd2f8b75bfba7575fd479c41c5f9736f 100644
 --- a/kernel/threads.cpp
 +++ b/kernel/threads.cpp
 @@ -22,6 +22,9 @@
@@ -36,7 +36,7 @@ index e7869a5d79b15380f9fe8f158541e413fc8e4607..143d4e7e4c39489609a2bdede028f5da
  #include "trap.h"
  #include "vm.h"
  #include "ipc.h"
-@@ -198,7 +201,16 @@ void fill_startup_state(ThreadHost* th, const GuestState& st) {
+@@ -212,7 +215,16 @@ void fill_startup_state(ThreadHost* th, const GuestState& st) {
    m.pstate = st.cpsr;
  }
 
@@ -53,7 +53,7 @@ index e7869a5d79b15380f9fe8f158541e413fc8e4607..143d4e7e4c39489609a2bdede028f5da
    Start s = *static_cast<Start*>(arg);
    delete static_cast<Start*>(arg);
    ThreadHost* th = thread_prepare();
-@@ -986,7 +998,11 @@ trap::Sys bsdthread_terminate(trap::Ctx& c, const uint64_t* a) {
+@@ -1005,7 +1017,11 @@ trap::Sys bsdthread_terminate(trap::Ctx& c, const uint64_t* a) {
      finish_exiting_worker(w);
    }
    thread_retire();

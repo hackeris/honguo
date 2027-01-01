@@ -83,6 +83,22 @@ class UpdateTest(unittest.TestCase):
         self.assertEqual(git(self.source, "status", "--porcelain"), "")
         self.tool("export", self.review, self.proposal, success=False)
 
+    def test_prepare_and_rebase_use_a_fetched_shallow_revision(self):
+        origin = self.source
+        self.source = self.root / "shallow"
+        git(self.root, "clone", "--depth=1", origin.as_uri(), self.source)
+        (origin / "independent").write_text("new\n")
+        git(origin, "add", "independent")
+        git(origin, "commit", "-qm", "advance origin")
+        candidate = git(origin, "rev-parse", "HEAD")
+        git(self.source, "fetch", "--depth=2", "origin", "main")
+        self.assertEqual(git(self.source, "rev-parse", "HEAD"), self.base)
+        self.tool("rebase", candidate, self.review)
+        self.assertEqual((self.review / "independent").read_text(), "new\n")
+        (self.port / "upstream.lock").write_text(candidate + "\n")
+        prepared = Path(self.tool("prepare"))
+        self.assertEqual((prepared / "independent").read_text(), "new\n")
+
     def test_upstreamed_change_drops_out(self):
         candidate = self.commit("hello", "local\n")
         self.tool("rebase", candidate, self.review)

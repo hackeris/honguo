@@ -1,5 +1,5 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index ef9f49d471bfd0157b773c8f48837d3ae33ee9c5..071f721dd1594e6a596cc0df1131d6920f770872 100644
+index 3c6601c1ff6ae5cd5856f6fc6837d594a4d8df55..be6b292f9a2f50cf289eeec64b0d79ecf2e84e8c 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
 @@ -6,6 +6,7 @@
@@ -10,7 +10,7 @@ index ef9f49d471bfd0157b773c8f48837d3ae33ee9c5..071f721dd1594e6a596cc0df1131d692
  #endif
  #include <linux/futex.h>
  #include <linux/magic.h>
-@@ -1429,6 +1430,23 @@ Sys do_mmap(const uint64_t* a) {
+@@ -1756,6 +1757,23 @@ Sys do_mmap(const uint64_t* a) {
      return p > 0 ? static_cast<uint64_t>(p) : 4096ull;
    }();
    const bool code = !anon && !(flags & d::MAP_SHARED_) && (prot & PROT_EXEC);

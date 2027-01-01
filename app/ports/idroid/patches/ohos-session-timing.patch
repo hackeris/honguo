@@ -1,5 +1,5 @@
 diff --git a/kernel/proc.cpp b/kernel/proc.cpp
-index 298fe4aec10ffdf7fe047a3823a931cf8c305ae5..d926f47bcb8351bb9cffabe85a3f1f16fe4f8c1d 100644
+index 86d477c1d1ceb526e6830396b0d96d4387c7a88c..65cd7ee5b83b3113e08da56fdeda3edddb4f74b4 100644
 --- a/kernel/proc.cpp
 +++ b/kernel/proc.cpp
 @@ -14,6 +14,9 @@
@@ -11,8 +11,8 @@ index 298fe4aec10ffdf7fe047a3823a931cf8c305ae5..d926f47bcb8351bb9cffabe85a3f1f16
 +#endif
  #endif
  #include "launch_boost.h"
- #include "panel_clients.h"
-@@ -1408,6 +1411,9 @@ static void clear_assumed_identity();
+ #include "start_boost.h"
+@@ -1626,6 +1629,9 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
  [[noreturn]] void exec_image_impl(const char* path_in, const char* invoked_path, const char* const* argv_in,
                                    const char* const* envp_in, bool notify_exec,
                                    bool own_responsibility = false) {
@@ -22,7 +22,7 @@ index 298fe4aec10ffdf7fe047a3823a931cf8c305ae5..d926f47bcb8351bb9cffabe85a3f1f16
    // Copy everything that may live in the old image first.
    char path_buf[path::kMax];
    snprintf(path_buf, sizeof path_buf, "%s", path_in);
-@@ -1868,7 +1874,13 @@ static void clear_assumed_identity();
+@@ -2063,7 +2069,13 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
    threads::GuestRegs r{};
    r.pc = dyld.entry;
    r.sp = sp;
@@ -36,7 +36,7 @@ index 298fe4aec10ffdf7fe047a3823a931cf8c305ae5..d926f47bcb8351bb9cffabe85a3f1f16
    if (readahead::should_prefetch_app(resolved, spawned_as_app())) {
      readahead::begin_launch_window();
      loader::start_cache_prefetch();
-@@ -1877,6 +1889,16 @@ static void clear_assumed_identity();
+@@ -2072,6 +2084,16 @@ void write_safe_mode_marker(const char* culprit, bool exact, uint32_t crashes) {
      launch_boost::begin_with(cpu_topo::info());
      if (gpu::frame_thread(false, true)) g_frame_thread_sent = true;
    }
@@ -53,7 +53,7 @@ index 298fe4aec10ffdf7fe047a3823a931cf8c305ae5..d926f47bcb8351bb9cffabe85a3f1f16
    idroid_enter_guest_regs(&r.x[0]);
  }
 
-@@ -1933,6 +1955,11 @@ void on_exit(int status) {
+@@ -2133,6 +2155,11 @@ void on_exit(int status) {
    int none = 0;
    if (!g_ending.compare_exchange_strong(none, gettid(), std::memory_order_acq_rel)) stay_if_ending();
    if (g) {

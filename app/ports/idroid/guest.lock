@@ -1,6 +1,7 @@
 {
-  "commit": "a749a5a11c5b209576969e65f9df2eae7563145c",
-  "workflow": "https://github.com/tiann/iDroid/actions/runs/52484925205",
-  "artifact": 18130177248,
-  "sha256": "b9fd0fcad2649c2e8480fb2affa093f67ac23e398a0996d59d986cbae17a8869"
+  "commit": "416b5ad430f1c04372f9f898c2e93a744d14bb53",
+  "artifact_commit": "505964b9074fcf9f78d27fe7edc1c79c19776be7",
+  "workflow": "https://github.com/tiann/iDroid/actions/runs/53143840819",
+  "artifact": 18403731320,
+  "sha256": "0d8c540f7744881edcfbe3e5e84ca84d1c9566a048a22d0694c2ca3ccdea615e"
 }

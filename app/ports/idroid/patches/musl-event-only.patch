@@ -1,8 +1,8 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index 498a2a80e9cd41c44e1d0a4091fd534ddcf93507..e8780d8b54e0cbe4409d8241cf55902298e9b4fe 100644
+index 7de098aaf8e1821d9fd9789f4127090d199ce16d..7b94c12d765dfa136a5f3a61440c91903f137fb6 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
-@@ -559,7 +559,7 @@ int open_known(const char* path, int flags, mode_t mode, bool& created) {
+@@ -634,7 +634,7 @@ int open_known(const char* path, int flags, mode_t mode, bool& created) {
  shm::Lock* g_open_mode_lock;
 
  bool needs_write(int flags) {
@@ -11,7 +11,7 @@ index 498a2a80e9cd41c44e1d0a4091fd534ddcf93507..e8780d8b54e0cbe4409d8241cf559022
  }
 
  // The guest's mode can be narrower than the host owner's. Only check
-@@ -992,7 +992,7 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
+@@ -1204,7 +1204,7 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
    // Keep O_NOFOLLOW on host open(2) for "/.nofollow/" paths so a concurrent swap of the
    // final component to a symlink after path::resolve() cannot open or truncate its target.
    if (path::has_nofollow_prefix(gpth)) lflags |= O_NOFOLLOW;
@@ -20,7 +20,7 @@ index 498a2a80e9cd41c44e1d0a4091fd534ddcf93507..e8780d8b54e0cbe4409d8241cf559022
    if (sandbox::host_path_denied(host_path, destructive)) return Sys::fail(d::EPERM_);
    if ((lflags & O_DIRECTORY) && sandbox::profile_vault_denied(host_path, -1)) return Sys::fail(d::EPERM_);
    // Under /Volumes, checked with its folder pinned against an attach placing a volume there
-@@ -3001,7 +3001,7 @@ int spawn_open(const char* name, int flags, unsigned mode) {
+@@ -3445,7 +3445,7 @@ int spawn_open(const char* name, int flags, unsigned mode) {
    // image, whose files an eject or the next boot deletes; the sealed System volume), and under
    // /Volumes opened through its pinned folder with nothing held (pin_volume_path).
    bool created = false;
@@ -29,7 +29,7 @@ index 498a2a80e9cd41c44e1d0a4091fd534ddcf93507..e8780d8b54e0cbe4409d8241cf559022
      if (sandbox::host_path_denied(name, true)) {
        errno = EPERM;
        return -1;
-@@ -5691,8 +5691,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+@@ -6410,8 +6410,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
            if (rc != 0) return errno == ENOENT || errno == ENOTDIR;
            return static_cast<uint64_t>(st.st_ino) != ino || !identity_matches(fsid, host);
          };
@@ -40,7 +40,7 @@ index 498a2a80e9cd41c44e1d0a4091fd534ddcf93507..e8780d8b54e0cbe4409d8241cf559022
            *err_out = d::EPERM_;
            *stale_out = path_stale();
 diff --git a/kernel/darwin.cpp b/kernel/darwin.cpp
-index 56cc230cbde26af1ad5fa7d0734bc6ed540de0bf..832e1abdef90eb089c4f0b5ea9bac1d3c2310877 100644
+index d39fb042abe175fd55eafa2872a60f7bcb9258d6..10124bb85f8e2a1f5a33e46ae33fd6559d804519 100644
 --- a/kernel/darwin.cpp
 +++ b/kernel/darwin.cpp
 @@ -72,6 +72,12 @@ int err(int e) {
@@ -57,7 +57,7 @@ index 56cc230cbde26af1ad5fa7d0734bc6ed540de0bf..832e1abdef90eb089c4f0b5ea9bac1d3
    int l = d & O_ACCMODE_;
    if (d & O_NONBLOCK_) l |= O_NONBLOCK;
 diff --git a/kernel/darwin.h b/kernel/darwin.h
-index ba60b9f08aef687e293eb6cfd5dac6667f0cf5e1..e219b9203b3a0572621e9f58520cb53cc2674c5b 100644
+index be72b7c4a6f97ed6bf30f4b6f0eca1622cf7a5ef..9c78b617fa8d12652632310b47822777a7dc8f15 100644
 --- a/kernel/darwin.h
 +++ b/kernel/darwin.h
 @@ -34,6 +34,7 @@ enum : int {
@@ -66,5 +66,5 @@ index ba60b9f08aef687e293eb6cfd5dac6667f0cf5e1..e219b9203b3a0572621e9f58520cb53c
  int open_flags_to_linux(int darwin_flags, const char* host_path = nullptr);
 +bool open_modifies(int linux_flags);
 
- // mmap(2).
+ // mmap(2), Darwin <sys/mman.h>.
  enum : int {

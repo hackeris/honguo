@@ -1,5 +1,5 @@
 diff --git a/kernel/hostlink.cpp b/kernel/hostlink.cpp
-index aa5a3c552c3ccbf238d34abb54e217d3bd1d96fd..f5d26a9a592e53ea0bbb084d104157516bc86d3b 100644
+index be068f7a278635b176d61eda4fdad92d08482c43..c95ae4e8d97a32ddb45ffcfdf6eb8d919855579f 100644
 --- a/kernel/hostlink.cpp
 +++ b/kernel/hostlink.cpp
 @@ -2,6 +2,9 @@
@@ -62,7 +62,22 @@ index aa5a3c552c3ccbf238d34abb54e217d3bd1d96fd..f5d26a9a592e53ea0bbb084d10415751
    ScanPacer pacer;
    int sent_power = -1;
    uint32_t sent_brightness = 0;
-@@ -764,6 +780,9 @@ void* serve_client(void* arg) {
+@@ -668,7 +684,13 @@ void* serve_client(void* arg) {
+       }
+       // The host showed a picture meanwhile: the client dropped the link's last one, so the next
+       // is sent though it is the same.
+-      if (!client.host_shown && g_host_changes != seen_host) sent_hash = 0;
++      if (!client.host_shown && g_host_changes != seen_host) {
++#ifdef __OHOS__
++        picture.invalidate();
++#else
++        sent_hash = 0;
++#endif
++      }
+       if (!client.host_shown && g_changes - seen == g_host_changes - seen_host) {
+         seen = g_changes;
+         seen_host = g_host_changes;
+@@ -767,6 +789,9 @@ void* serve_client(void* arg) {
          p.send_lights = false;
        }
      }
@@ -72,7 +87,7 @@ index aa5a3c552c3ccbf238d34abb54e217d3bd1d96fd..f5d26a9a592e53ea0bbb084d10415751
      pthread_mutex_unlock(&g_lock);
      if (gone) break;
      if (hdr[0] && hdr[0] != kCursorImageMagic) {
-@@ -778,6 +797,16 @@ void* serve_client(void* arg) {
+@@ -781,6 +806,16 @@ void* serve_client(void* arg) {
        continue;
      }
      pacer.note_scan(now_us(), scan_cap_fps);
@@ -89,7 +104,7 @@ index aa5a3c552c3ccbf238d34abb54e217d3bd1d96fd..f5d26a9a592e53ea0bbb084d10415751
      uint32_t w = 0, h = 0;
      uint64_t hash = scan(&out, &w, &h);
      if (!hash || hash == sent_hash) continue;  // nothing to show, or the same picture again
-@@ -787,6 +816,7 @@ void* serve_client(void* arg) {
+@@ -790,6 +825,7 @@ void* serve_client(void* arg) {
      hdr[2] = h;
      hdr[3] = seen;
      if (!write_all(fd, hdr, sizeof hdr) || !write_all(fd, out.data(), out.size())) break;

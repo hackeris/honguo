@@ -29,7 +29,7 @@ macOS 使用说明、架构契约和客体输入实现。鸿蒙上的取舍须�
 | 终端 | 支持多个窗口、普通输出、标准错误、管道、窗口尺寸及前台组信号。 | `VMIN > 1` 的字节间超时、完整 `TCSADRAIN`、后台组 `SIGTTIN` / `SIGTTOU` 和从端关闭后重新打开。 |
 | 音频 | 标准和精简模式均能通过 OHAudio 播放来宾本地声音，Mac 音量控制本应用播放增益。 | 后台播放、系统音量键双向同步、蓝牙路由和实听。 |
 | 网络 | 标准服务下完成系统 IPv4 域名解析及 HTTPS 证书验证。 | IPv6、代理、网络切换和图形浏览器联网。 |
-| 设备服务 | 已验证部分 Metal 提交和读取。 | macOS 蓝牙桥接仍受[上游同一限制](https://github.com/tiann/iDroid/blob/a749a5a11c5b209576969e65f9df2eae7563145c/KNOWN-ISSUES.md#bluetooth-stays-off-in-macos)。 |
+| 设备服务 | 已验证部分 Metal 提交和读取。 | macOS 蓝牙桥接仍受[上游同一限制](https://github.com/tiann/iDroid/blob/416b5ad430f1c04372f9f898c2e93a744d14bb53/KNOWN-ISSUES.md#bluetooth-stays-off-in-macos)。 |
 
 调试版启动页默认启用精简模式，适合验证本地应用。它会关闭部分通知、日历、定位、同步和更新功能。
 发布版使用标准模式。按[设备验收方法](compatibility-validation.md)分别复测两种模式。

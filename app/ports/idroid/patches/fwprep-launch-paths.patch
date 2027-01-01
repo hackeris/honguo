@@ -1,8 +1,8 @@
 diff --git a/tools/fwprep/macos.go b/tools/fwprep/macos.go
-index bd586fcf6a622c9f033cc583ed994c7f25533bb3..4c3c76dbb0681c4423b39ec6e6cb892a1e89d6ad 100644
+index 8385b9315335242a68a1cdb722c04eaead9eb69c..fa45ea37433eb57be19b2267145df1bbb4628c18 100644
 --- a/tools/fwprep/macos.go
 +++ b/tools/fwprep/macos.go
-@@ -1591,6 +1591,13 @@ func ensureMacGuestJobs(root string) error {
+@@ -1651,6 +1651,13 @@ func ensureMacGuestJobs(root string) error {
  	return nil
  }
 
@@ -16,7 +16,7 @@ index bd586fcf6a622c9f033cc583ed994c7f25533bb3..4c3c76dbb0681c4423b39ec6e6cb892a
  // pruneMacLaunchd trims hardware- and cloud-only Apple daemons from the offline system
  // image's launchd cache and LaunchDaemons/LaunchAgents directories so boot stays responsive.
  func pruneMacLaunchd(root string) error {
-@@ -1636,11 +1643,9 @@ func pruneMacLaunchd(root string) error {
+@@ -1696,11 +1703,9 @@ func pruneMacLaunchd(root string) error {
  				delete(lds, key)
  				continue
  			}
@@ -31,7 +31,7 @@ index bd586fcf6a622c9f033cc583ed994c7f25533bb3..4c3c76dbb0681c4423b39ec6e6cb892a
  			}
  			if label == "com.apple.WindowServer" {
  				env, _ := job["EnvironmentVariables"].(map[string]any)
-@@ -1811,10 +1816,8 @@ func pruneMacLaunchDir(root, relDir string, core map[string]bool, reabsorbDisabl
+@@ -1871,10 +1876,8 @@ func pruneMacLaunchDir(root, relDir string, core map[string]bool, reabsorbDisabl
  		if macDisabledDaemons[label] || macDisabledAgents[label] {
  			continue
  		}

@@ -28,16 +28,25 @@
 
 typedef unsigned socklen_t;
 typedef long ssize_t;
+typedef long time_t;
+typedef int suseconds_t;
+typedef unsigned nfds_t;
+typedef unsigned clockid_t;
 struct sockaddr;
 struct sockaddr_un { uint8_t sun_len, sun_family; char sun_path[104]; };
-struct timeval { long tv_sec; int tv_usec; };
+struct timeval { time_t tv_sec; suseconds_t tv_usec; };
+struct timespec { time_t tv_sec; long tv_nsec; };
+struct pollfd { int fd; short events; short revents; };
 struct stat { int st_dev; uint16_t st_mode; uint16_t st_nlink; uint64_t rest[17]; };
 _Static_assert(sizeof(struct sockaddr_un) == 106 && sizeof(struct timeval) == 16 &&
+               sizeof(struct timespec) == 16 && sizeof(struct pollfd) == 8 &&
                sizeof(struct stat) == 144 && offsetof(struct stat, st_mode) == 4, "Darwin ABI");
 enum {
     AF_UNIX = 1, SOCK_STREAM = 1, SOL_LOCAL = 0, LOCAL_PEERPID = 2,
     SOL_SOCKET = 0xffff, SO_SNDTIMEO = 0x1005, SO_RCVTIMEO = 0x1006,
-    MSG_WAITALL = 0x40, SIGPIPE = 13, ESRCH = 3, EINTR = 4, noErr = 0
+    F_GETFL = 3, F_SETFL = 4, O_NONBLOCK = 0x4, POLLOUT = 0x4, CLOCK_MONOTONIC = 6,
+    SIGPIPE = 13, ESRCH = 3, EINTR = 4, EPIPE = 32, EAGAIN = 35,
+    EWOULDBLOCK = EAGAIN, ETIMEDOUT = 60, noErr = 0
 };
 #define errno (*__error())
 #define SIG_IGN ((void (*)(int))1)
@@ -57,7 +66,11 @@ int setsockopt(int, int, int, const void *, socklen_t);
 long read(int, void *, size_t);
 long recv(int, void *, size_t, int);
 long write(int, const void *, size_t);
+long send(int, const void *, size_t, int);
 int close(int);
+int fcntl(int, int, ...);
+int poll(struct pollfd *, nfds_t, int);
+int clock_gettime(clockid_t, struct timespec *);
 
 typedef signed long CFIndex;
 typedef unsigned long CFOptionFlags;

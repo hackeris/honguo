@@ -13,7 +13,7 @@ Honguo 的 Git 提交同时记录 [iDroid](https://github.com/tiann/iDroid) 的�
 | `app/entry/src/main/cpp/macos/`、`app/entry/src/main/ets/` | Honguo 的子进程、会话、显示、输入和应用界面。直接改源码并提交。 |
 | `app/ports/idroid/ohos/` | 与上游相接的鸿蒙宿主实现。CLI 和 HAP 使用相同头文件。 |
 | [`app/ports/idroid/gpu/`](gpu/README.md) | 两个图形依赖的源码树校验、分仓重放和导出。SPIR-V 地址转换保留为独立源码和测试。 |
-| [`guest.lock`](guest.lock)、[`guest.py`](guest.py) | 固定同一 iDroid 提交构建的 macOS 客体工具版本和校验值。驱动、音频和输入工具由构建脚本按清单选取。 |
+| [`guest.lock`](guest.lock)、[`guest.py`](guest.py) | 固定与 iDroid 主机源码匹配的 macOS 客体工具版本和校验值。驱动、音频和输入工具由构建脚本按清单选取。 |
 | `app/ports/idroid/patches/` | 只保存必须改上游文件的差异。按单一目的拆分，一行一个补丁。上游接受后随下次升级删除。 |
 | `app/ports/idroid/tests/`、`app/entry/src/main/cpp/fixtures/` | 升级演练、ABI 和 ARM64 端到端样例。只提交源文件。 |
 | `.temp/iDroid` | 只读参考检出。构建只读已锁定的 Git 对象，忽略参考检出中的工作区改动。 |
@@ -352,10 +352,10 @@ sh guest-network.sh
 ## 更新上游
 
 1. 在独立的版本跟踪检出中抓取目标版本，检查提交历史、许可和 macOS 支持范围。
-   若参考仓库是浅克隆，在另一份完整检出中操作。保留旧提交，选择新提交的完整 SHA。
-   脚本要求新提交包含旧提交历史。遇到上游改写历史，单独审查共同基线后再移植。
+   保留旧提交，选择新提交的完整 SHA。脚本要求从候选提交能沿历史找到旧提交。
+   浅克隆可以抓取候选，缺少共同历史时深化检出。遇到上游改写历史，先审查共同基线。
 2. 在独立目录重放。工具将现有队列转成一组仅供审查的 Git 提交，提交标题是补丁文件名。
-   `rebase` 使用 Git 的三方合并。冲突留在审查目录，不改当前应用依赖或版本锁。
+   `rebase` 使用 Git 的三方合并。候选可以只存在于本地检出的 `origin/main`。冲突留在审查目录，不改当前应用依赖或版本锁。
 
 ```sh
 port=app/ports/idroid

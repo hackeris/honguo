@@ -1,8 +1,8 @@
 diff --git a/kernel/shm.cpp b/kernel/shm.cpp
-index 2d401d41327a02b717322a86059d9ef5710f7c9d..b67ef9c5c0762060290b00f70dbedf63d94a3bcb 100644
+index f1b96e697b855c548a1b6244266414a689ca35b8..9660057b9b7583cdc07c0433144ff4b99935db55 100644
 --- a/kernel/shm.cpp
 +++ b/kernel/shm.cpp
-@@ -498,28 +498,38 @@ void publish_head(Block*& head, Block* b) {
+@@ -708,28 +708,38 @@ void publish_head(Block*& head, Block* b) {
  }
 
  Block* pop_small(SizeClass& cls, uint64_t size, bool& punched) {

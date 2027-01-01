@@ -1,5 +1,5 @@
 diff --git a/kernel/diskimage.cpp b/kernel/diskimage.cpp
-index afcb0ca841e745d8e21caad8cfef59d38ef98f4a..01d3335e7284db7a0623dea302e07d2e836c5bdb 100644
+index cb8971f67dbbbe67fb6d6a21fe9e14cf092f419e..9bb58d5b1cb54fd751ffc86dee67e1f6a22449c9 100644
 --- a/kernel/diskimage.cpp
 +++ b/kernel/diskimage.cpp
 @@ -2,6 +2,10 @@
@@ -21,7 +21,7 @@ index afcb0ca841e745d8e21caad8cfef59d38ef98f4a..01d3335e7284db7a0623dea302e07d2e
  // fwprep beside ikernel: the app's libfwprep.so (its native libraries are ikernel's
  // directory), or a host build's fwprep.
  bool fwprep_path(char* out, size_t cap) {
-@@ -185,10 +190,22 @@ bool fwprep_path(char* out, size_t cap) {
+@@ -185,10 +190,57 @@ bool fwprep_path(char* out, size_t cap) {
    return false;
  }
 
@@ -31,6 +31,39 @@ index afcb0ca841e745d8e21caad8cfef59d38ef98f4a..01d3335e7284db7a0623dea302e07d2e
  // and fwprep's message.
  int unpack(const char* image, const char* dest, std::string* name, uint64_t* size, uint64_t* free,
             std::string* error) {
++  // Scan output line by line with bounded memory so >64 KiB of leading diagnostics
++  // never hides the trailing capacity/volume records or the final error line.
++  constexpr size_t kMaxLine = 4096;
++  std::string line, last_line;
++  bool line_cut = false;
++  bool named = false;
++  auto consume_line = [&]() {
++    if (!line_cut) {
++      unsigned long long s = 0, f = 0;
++      if (line.compare(0, 9, "capacity ") == 0 && sscanf(line.c_str() + 9, "%llu %llu", &s, &f) == 2) {
++        *size = s;
++        *free = f;
++      } else if (line.compare(0, 7, "volume ") == 0 && line.size() > 7) {
++        *name = line.substr(7);
++        named = true;
++      }
++    }
++    if (!line.empty()) last_line = line;
++    line.clear();
++    line_cut = false;
++  };
++  auto feed_output = [&](const char* data, size_t len) {
++    for (size_t i = 0; i < len; ++i) {
++      const char ch = data[i];
++      if (ch == '\n') {
++        consume_line();
++      } else if (line.size() < kMaxLine) {
++        line.push_back(ch);
++      } else {
++        line_cut = true;
++      }
++    }
++  };
 +#ifdef HONGUO_DISK_WORKER
 +  // The HAP ships fwprep as a native child library, not a host executable.
 +  std::string out;
@@ -40,33 +73,75 @@ index afcb0ca841e745d8e21caad8cfef59d38ef98f4a..01d3335e7284db7a0623dea302e07d2e
 +    return d::err(r);
 +  }
 +  const int status = 0;
++  feed_output(out.data(), out.size());
++  if (!line.empty()) consume_line();
 +#else
    char prog[path::kMax];
    if (!fwprep_path(prog, sizeof prog)) {
      *error = "no fwprep to read disk images with";
-@@ -267,6 +284,7 @@ int unpack(const char* image, const char* dest, std::string* name, uint64_t* siz
+@@ -230,39 +282,6 @@ int unpack(const char* image, const char* dest, std::string* name, uint64_t* siz
+   }
+   // Its output until it ends. A guest process forked meanwhile holds the pipe too, so its
+   // end is also looked for (the kernel's reaper may have collected it: ECHILD).
+-  // Scan output line by line with bounded memory so >64 KiB of leading diagnostics
+-  // never hides the trailing capacity/volume records or the final error line.
+-  constexpr size_t kMaxLine = 4096;
+-  std::string line, last_line;
+-  bool line_cut = false;
+-  bool named = false;
+-  auto consume_line = [&]() {
+-    if (!line_cut) {
+-      unsigned long long s = 0, f = 0;
+-      if (line.compare(0, 9, "capacity ") == 0 && sscanf(line.c_str() + 9, "%llu %llu", &s, &f) == 2) {
+-        *size = s;
+-        *free = f;
+-      } else if (line.compare(0, 7, "volume ") == 0 && line.size() > 7) {
+-        *name = line.substr(7);
+-        named = true;
+-      }
+-    }
+-    if (!line.empty()) last_line = line;
+-    line.clear();
+-    line_cut = false;
+-  };
+-  auto feed_output = [&](const char* data, size_t len) {
+-    for (size_t i = 0; i < len; ++i) {
+-      const char ch = data[i];
+-      if (ch == '\n') {
+-        consume_line();
+-      } else if (line.size() < kMaxLine) {
+-        line.push_back(ch);
+-      } else {
+-        line_cut = true;
+-      }
+-    }
+-  };
+   int status = -1;
+   bool ended = false;
+   for (;;) {
+@@ -300,6 +319,7 @@ int unpack(const char* image, const char* dest, std::string* name, uint64_t* siz
      } while (w < 0 && errno == EINTR);
      if (w == pid) status = st;
    }
 +#endif
-   // Its records, a line each: "capacity TOTAL FREE", "volume NAME" (the rest of the line).
-   bool named = false;
-   for (size_t pos = 0; pos < out.size();) {
+   if (named && status <= 0) return 0;  // -1: ended, collected by the reaper
+   // The message: its last non-empty line ("error ..." from main.go).
+   *error = last_line;
 diff --git a/kernel/proc.cpp b/kernel/proc.cpp
-index 9cace07fd8707902b74e0a0a598f729e0c5fea8e..392eb559b10629c47415cbff04cdc4db0879fab3 100644
+index aea25f8ee1c4233618b5b4a310a29e55b11b8bb7..9617ef73853381a6b108698c5204aeed32ad762e 100644
 --- a/kernel/proc.cpp
 +++ b/kernel/proc.cpp
-@@ -206,6 +206,9 @@ struct Proc {
-   bool defer_release;            // teardown began before host death was confirmed
-   bool exit_ready;               // on_exit can hand off to a surviving process
-   bool exit_reported;             // on_exit ran; host death is confirmed separately by the parent
+@@ -217,6 +217,9 @@ struct Proc {
+   bool exit_ru_known;             // leave() got to exit_ru
+   int32_t waiter_tid;             // the parent's thread in the host's waitid for it (wait_child), or 0
+   struct rusage exit_ru;          // what it used, its collected children's too, where exit_ru_known
 +#ifdef HONGUO_DISK_WORKER
 +  bool volume_notice;            // exec chain in diskimage::opening
 +#endif
    int32_t killed_by;              // who sent the SIGKILL ending it: a guest pid, kKilledByJetsam, 0 none
    int32_t pid;
    int32_t ppid;
-@@ -1173,6 +1176,9 @@ static void write_oom_score_adj(pid_t host, int score) {
+@@ -1317,6 +1320,9 @@ static void write_oom_score_adj(pid_t host, int score) {
 
  static int process_score(const Proc& p, bool suspended) {
  #ifdef __OHOS__
@@ -76,7 +151,7 @@ index 9cace07fd8707902b74e0a0a598f729e0c5fea8e..392eb559b10629c47415cbff04cdc4db
    // login and shell jobs have no .app path. On the Pad classifying
    // them as daemons lost login before it could start a shell. At exec
    // and resume, only the actual tty foreground job gets desktop priority.
-@@ -1206,6 +1212,9 @@ void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_
+@@ -1350,6 +1356,9 @@ void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_
    {
      shm::Hold h(g->lock);
      Proc& me = self();
@@ -86,7 +161,7 @@ index 9cace07fd8707902b74e0a0a598f729e0c5fea8e..392eb559b10629c47415cbff04cdc4db
      snprintf(me.path, sizeof me.path, "%s", stored);
      set_comm(me, stored);
      me.image = img;
-@@ -3914,6 +3923,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
+@@ -4279,6 +4288,9 @@ trap::Sys posix_spawn(trap::Ctx& c, const uint64_t* a) {
      p.pid = pid;
      p.ppid = self().pid;
      p.parent_slot = g_self;
@@ -96,7 +171,7 @@ index 9cace07fd8707902b74e0a0a598f729e0c5fea8e..392eb559b10629c47415cbff04cdc4db
      p.pgid = self().pgid ? self().pgid : kProcessGroup;
      p.sid = self().sid ? self().sid : kProcessGroup;
      p.host_pgid = self().host_pgid;
-@@ -4266,6 +4278,9 @@ trap::Sys fork() {
+@@ -4654,6 +4666,9 @@ trap::Sys fork() {
      p.pid = pid;
      p.ppid = self().pid;
      p.parent_slot = g_self;

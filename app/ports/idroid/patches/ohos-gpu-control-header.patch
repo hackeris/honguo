@@ -1,8 +1,8 @@
 diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
-index 100cef0056c9123b65dade527d1056d604cbb540..34f2ff05cf1ecb300464e81a6b02c2d15eb1c8c5 100644
+index faccd24d48b4fb6e689515e14f7e637ffec9f463..bbb465baaff1bf7883c09481c4323d0454d842e2 100644
 --- a/gpu/host/gpu-host.cpp
 +++ b/gpu/host/gpu-host.cpp
-@@ -1616,8 +1616,33 @@ class Host {
+@@ -1642,8 +1642,33 @@ class Host {
      return h.type;
    }
 
@@ -36,7 +36,7 @@ index 100cef0056c9123b65dade527d1056d604cbb540..34f2ff05cf1ecb300464e81a6b02c2d1
      store64(ring0_submit() + kProducer, produced_);
      __atomic_thread_fence(__ATOMIC_SEQ_CST);
      if (load32(ring0_submit() + kConsumerIdle) == 1) write_reg(RGFX_REG_DOORBELL, RGFX_CONTROL_RING_ID);
-@@ -1700,9 +1725,7 @@ class Host {
+@@ -1726,9 +1751,7 @@ class Host {
        const uint64_t pad = left < h.size ? left : 0;
        // Room for it: the host takes what is published so far as the ring is rung.
        for (int spins = 0; data - (produced_ - load64(ring0_submit() + kConsumer)) < pad + h.size; spins++) {
@@ -47,7 +47,7 @@ index 100cef0056c9123b65dade527d1056d604cbb540..34f2ff05cf1ecb300464e81a6b02c2d1
          std::this_thread::sleep_for(std::chrono::microseconds(spins < 100 ? 50 : 1000));
        }
        if (pad) {
-@@ -1717,9 +1740,7 @@ class Host {
+@@ -1743,9 +1766,7 @@ class Host {
        produced_ += h.size;
        messages += h.size;
      }

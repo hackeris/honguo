@@ -10,7 +10,9 @@ iDroid 本身的修订号在 [upstream.lock](../upstream.lock)。三者一同验
 在仓库根目录执行。使用含 OHOS 原生 SDK 的 DevEco 安装和带
 `aarch64-unknown-linux-ohos` 标准库的稳定版 Rust。测试环境的 Rust 为 1.98.1。
 `GUEST_ZIP` 指向 [guest.lock](../guest.lock) 对应的 iDroid guest 工作流制品。
-`guest.py` 核对修订号、SHA-256 和预期的文件集合。完整桌面需要与主机相同版本的
+`guest.py` 核对版本锁、SHA-256 和预期的文件集合。上游从缓存复用制品时，
+用 APK 工作流的 `ios-kept` 输入清单逐项比较源码树，输入完全相同时可沿用发布前的
+归档，在 `guest.lock` 中以 `artifact_commit` 记录实际构建提交。完整桌面需要与主机匹配的
 macOS 驱动和服务。制品只留在本地的生成目录。
 
 ```sh
@@ -36,8 +38,12 @@ Git 仓库。Cargo 使用上游锁文件，可在依赖齐备后设置 `CARGO_NE
 - 在 OHOS 上，已登记的 BAR 2 映射直接提供独立的文件描述符。限定单一文件、
   零起始偏移和完整长度，保留上游的控制环写入及第二个映射的读取验证。
   关闭副本不会释放设备自身持有的映射。此流程无需利用 `/proc` 或 `fstat` 猜测所有权。
+- 图形主机沿用上游的 Vulkan 表面复用与双平面布局探测。查不到可用布局时，
+  按协议保守复制。无 Android 显示中继时，鸿蒙从 IOSurface 走面板和 NativeWindow。
+  从 GPU 显示退回软件面板时，发送端使行差分基线失效，下一次交付整帧。
 - `ohos-private-pool.patch` 在 OHOS 上用 16 MiB 单元分配私有显存，采用上游
-  `PoolSizing::low_ram()` 的闲置预留和回收策略。大对象仍按实际需求申请。
+  `PoolSizing::low_ram()` 的分池、闲置预留和回收策略。大对象仍按实际需求申请。
+  图形主机对未呈现的表面保留 56 MiB 闲置预算，同时采用上游新的复用时限。
   合并上游时检查分配单元、预留策略和上限计算，并在 Pad 复测 Metal 回读和 WindowServer。
 - `ohos-staging-spares.patch` 让 OHOS 只常驻两块 16 MiB 的图形传输暂存缓冲。
   两块缓冲可供一次循环复制复用，额外的并发传输仍按需申请暂存区，完成即释放。

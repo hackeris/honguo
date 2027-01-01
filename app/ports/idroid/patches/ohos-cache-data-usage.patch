@@ -1,5 +1,5 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index 071f721dd1594e6a596cc0df1131d6920f770872..112614780d457bc87f5533d63d97b6647040295a 100644
+index be6b292f9a2f50cf289eeec64b0d79ecf2e84e8c..210ad1526987743be59ba8911e88ed8f78335fd6 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
 @@ -7,6 +7,9 @@
@@ -12,10 +12,10 @@ index 071f721dd1594e6a596cc0df1131d6920f770872..112614780d457bc87f5533d63d97b664
  #endif
  #include <linux/futex.h>
  #include <linux/magic.h>
-@@ -4738,6 +4741,14 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
-       uint64_t addr = a[0], len = 0;
+@@ -5441,6 +5444,14 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
        if (!vm::mprotect_range(addr, a[1], &len)) return Sys::fail(d::EINVAL_);
        int prot = linux_prot(a[2]);
+       if (vm::cache_data_protect(addr, len, prot)) return Sys::ok();
 +#if defined(__OHOS__) && defined(HONGUO_DEBUG_FAULTS)
 +      if (honguo::cache_data::protect(addr, len, prot)) {
 +        memobj::on_protect(addr, len, prot);
@@ -28,10 +28,10 @@ index 071f721dd1594e6a596cc0df1131d6920f770872..112614780d457bc87f5533d63d97b664
        memobj::on_protect(addr, len, prot);
        Sys r = host(mprotect(reinterpret_cast<void*>(addr), len, prot));
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index 3e7921a290f2492a417ebda069e83083da60dfcf..922673d3734b9322525018ee1808e4dd23b2dac2 100644
+index 66034e25877140a51e3e314e58afcbe826fb355a..f9489714c2ce16bb1dc1c64d33dc9482f4687951 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
-@@ -59,6 +59,9 @@
+@@ -60,6 +60,9 @@
  #include "vm.h"
  #ifdef __OHOS__
  #include "ohos/cache_text.h"
@@ -41,7 +41,7 @@ index 3e7921a290f2492a417ebda069e83083da60dfcf..922673d3734b9322525018ee1808e4dd
  #include "ohos/thread_exit.h"
  #endif
 
-@@ -2256,6 +2259,12 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
+@@ -2297,6 +2300,12 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx, int fr
      const int saved_errno = errno;
      const uint64_t faddr = reinterpret_cast<uint64_t>(si->si_addr);
  #ifdef __OHOS__
@@ -55,10 +55,10 @@ index 3e7921a290f2492a417ebda069e83083da60dfcf..922673d3734b9322525018ee1808e4dd
        errno = saved_errno;
        return;
 diff --git a/kernel/vm.cpp b/kernel/vm.cpp
-index 789c8d39a5d8f5569ff644d2004d61685a0d8c7f..415c92551beba74b336f43d6a7604e2c4bbf4f0f 100644
+index a459f3a25424c1846c50e76c9450106dc254dd26..d259d98fb11f309bd4d8b91b3bf2fd9447dad129 100644
 --- a/kernel/vm.cpp
 +++ b/kernel/vm.cpp
-@@ -303,6 +303,9 @@ void set_ro_cache_ranges(const Range* ranges, int nranges) {
+@@ -373,6 +373,9 @@ bool cache_data_protect(uint64_t addr, uint64_t len, int prot) {
 
  void note_ro_cache_write(uint64_t addr, uint64_t len) {
  #ifdef __OHOS__
@@ -67,9 +67,9 @@ index 789c8d39a5d8f5569ff644d2004d61685a0d8c7f..415c92551beba74b336f43d6a7604e2c
 +#endif
    honguo::cache_text::forget(addr, len);
  #endif
-   if (overlaps_ro_cache(addr, len)) g_ro_dirty.store(true, std::memory_order_relaxed);
-@@ -784,6 +787,14 @@ int protect(uint64_t a, uint64_t size, int prot) {
-   if (!range_in_guest(addr, len)) return 1;
+   note_cache_data_change(addr, len);
+@@ -855,6 +858,14 @@ int protect(uint64_t a, uint64_t size, int prot) {
+   if (cache_data_protect(addr, len, prot)) return 0;
    const bool ro_hit = overlaps_ro_cache(addr, len);
  #ifdef __OHOS__
 +#ifdef HONGUO_DEBUG_FAULTS
@@ -83,7 +83,7 @@ index 789c8d39a5d8f5569ff644d2004d61685a0d8c7f..415c92551beba74b336f43d6a7604e2c
    if (!(prot & PROT_WRITE)) honguo::cache_text::forget(addr, len);
  #endif
    if (prot & PROT_WRITE) note_ro_cache_write(addr, len);
-@@ -1258,11 +1269,17 @@ void before_fork() {
+@@ -1329,11 +1340,17 @@ void before_fork() {
  #ifdef __OHOS__
    honguo::cache_text::lock();
    honguo::cache_text::warm();

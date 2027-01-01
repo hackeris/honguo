@@ -37,6 +37,13 @@ static void checkFrames()
     assert(!scan.read(p, 3, true).size);
     pixels[3] = 41;
     assert(!scan.read(p, 4, true).size);
+    scan.invalidate();
+    Decoder afterHost;
+    const auto unchanged = scan.read(p, 4, true);
+    assert(unchanged.header[0] == kFullFrame && unchanged.size == pixels.size());
+    receive(afterHost, unchanged);
+    assert(afterHost.frame.pixels == decoder.frame.pixels);
+    assert(!scan.read(p, 4, true).size);
     pixels[129] = 0;
     auto full = scan.read(p, 5, false);
     assert(full.header[0] == tag("IDFB") && full.size == pixels.size());

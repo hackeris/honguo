@@ -1,8 +1,8 @@
 diff --git a/kernel/bsd_net.cpp b/kernel/bsd_net.cpp
-index 4653708b89d3f8157b46b77f03f110d86ef4ccf1..452dd9ff2cddf53c57a48cc0b6527bfaf09c50f2 100644
+index 0d4d1150971860957ec0f4fbcba8835a9d014017..7f9a1bb3a493ad63ef08244ceb2e0ef528d96aca 100644
 --- a/kernel/bsd_net.cpp
 +++ b/kernel/bsd_net.cpp
-@@ -46,6 +46,9 @@
+@@ -48,6 +48,9 @@
  #include "fsevents.h"
  #include "gen/trap_names.inc"
  #include "identity.h"
@@ -12,7 +12,7 @@ index 4653708b89d3f8157b46b77f03f110d86ef4ccf1..452dd9ff2cddf53c57a48cc0b6527bfa
  #include "kevent.h"
  #include "log.h"
  #include "proc.h"
-@@ -4151,8 +4154,14 @@ Sys local_peer_option(int fd, int opt, const uint64_t* a, bool get) {
+@@ -4379,8 +4382,14 @@ Sys local_peer_option(int fd, int opt, const uint64_t* a, bool get) {
    if (peer.pid <= 0) return Sys::fail(d::ENOTCONN_);
    proc::PeerIdentity id{};
    // ESRCH is how guest/panel/mac-input.c knows the panel from a guest process.

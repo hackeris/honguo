@@ -1,8 +1,8 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index eea490374a1b4be0823249bcd8df121115b5f2d2..5704e9563dda3373931eac8578e04fc7410ca7ad 100644
+index 836ac2f2cd92023ba661904a12f6d67e3ac8e895..a03c339cda6b07b3c5db31fc419f0b15560ff92c 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -396,6 +396,9 @@ void map_cache_file(const char* host_path, bool first) {
+@@ -427,6 +427,9 @@ void map_cache_file(const char* host_path, bool first) {
  #ifdef __OHOS__
      if (honguo::cache_image::enabled && cm.init_prot == 1 && !(cm.max_prot & 6))
        honguo::cache_read::prepare(fd, r, cm.size, cm.file_off);
@@ -12,7 +12,7 @@ index eea490374a1b4be0823249bcd8df121115b5f2d2..5704e9563dda3373931eac8578e04fc7
      if ((cm.max_prot & 2) && identity::mac()) {
        if (int e = honguo::cache_image::stage(fd, r, cm.size, cm.file_off, to_host_prot(cm.init_prot),
                                               g_cache.base, g_cache.size))
-@@ -1557,10 +1560,17 @@ static void refresh_cache_text(bool at_startup) {
+@@ -1734,10 +1737,17 @@ static void refresh_cache_text(bool at_startup) {
                                    r.lo, r.hi - r.lo, honguo::cache_image::enabled))
        fatal("refreshing immutable cache pages: %s", strerror(e));
    }

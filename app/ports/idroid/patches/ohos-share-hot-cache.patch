@@ -1,8 +1,8 @@
 diff --git a/kernel/vm.cpp b/kernel/vm.cpp
-index 360c0cf9e1e5e8974f9cb0bcb781c2287689bf6e..789c8d39a5d8f5569ff644d2004d61685a0d8c7f 100644
+index 956f2a06850ff38cd9870287ec3051da4e6320ca..a459f3a25424c1846c50e76c9450106dc254dd26 100644
 --- a/kernel/vm.cpp
 +++ b/kernel/vm.cpp
-@@ -1257,6 +1257,7 @@ void before_fork() {
+@@ -1328,6 +1328,7 @@ void before_fork() {
    g_lock.lock();
  #ifdef __OHOS__
    honguo::cache_text::lock();

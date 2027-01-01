@@ -1,8 +1,8 @@
 diff --git a/kernel/darwin.cpp b/kernel/darwin.cpp
-index 3b4ac7de5ba6cbd5b7f75722f0afd1b1bb5d82ab..56cc230cbde26af1ad5fa7d0734bc6ed540de0bf 100644
+index 618bf696b088a97039abac11f3901ac85f508821..d39fb042abe175fd55eafa2872a60f7bcb9258d6 100644
 --- a/kernel/darwin.cpp
 +++ b/kernel/darwin.cpp
-@@ -112,10 +112,25 @@ int32_t dev_from_linux(uint64_t dev) {
+@@ -113,10 +113,25 @@ int32_t dev_from_linux(uint64_t dev) {
  }
 
  void rusage_from_linux(const struct ::rusage& in, void* out) {
@@ -33,7 +33,7 @@ index 3b4ac7de5ba6cbd5b7f75722f0afd1b1bb5d82ab..56cc230cbde26af1ad5fa7d0734bc6ed
 
  void stat_from_linux(const struct ::stat& s, stat64_* o) {
 diff --git a/kernel/darwin.h b/kernel/darwin.h
-index efeada8a80901fc7fcacba7465d687df7068fe0b..ba60b9f08aef687e293eb6cfd5dac6667f0cf5e1 100644
+index 885c470d9aed4d708823f68272d0aed2cc261ccb..be72b7c4a6f97ed6bf30f4b6f0eca1622cf7a5ef 100644
 --- a/kernel/darwin.h
 +++ b/kernel/darwin.h
 @@ -115,9 +115,7 @@ struct stat;

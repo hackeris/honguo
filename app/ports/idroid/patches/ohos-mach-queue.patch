@@ -1,8 +1,8 @@
 diff --git a/kernel/ipc.cpp b/kernel/ipc.cpp
-index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062358892bf 100644
+index f71b238993fb46817639a627cfba2cf337a0d321..3ed894be76e954987abb61e299cf9b8f80f21db3 100644
 --- a/kernel/ipc.cpp
 +++ b/kernel/ipc.cpp
-@@ -28,6 +28,9 @@
+@@ -29,6 +29,9 @@
  #include "threads.h"
  #include "vm.h"
  #include "gen/mig_names.inc"
@@ -12,7 +12,7 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
  #ifdef HONGUO_DEBUG_FAULTS
  #include "ohos/mach_wait.h"
  #endif
-@@ -112,6 +115,9 @@ struct Msg {
+@@ -113,6 +116,9 @@ struct Msg {
      if (body && body != small_body) shm::free(body);
    }
  };
@@ -22,7 +22,7 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
  static_assert(sizeof(Msg) <= 112);  // shm's 128-byte class includes a 16-byte header
 
  struct NotifyRef {
-@@ -869,6 +875,29 @@ void port_clear_ready(Port& p) {
+@@ -984,6 +990,29 @@ void port_clear_ready(Port& p) {
      if (l->in_ready) set_ready_remove(g->ports[l->set], l);
  }
 
@@ -52,7 +52,7 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
  void set_link(uint32_t port_id, uint32_t set_id) {
    Port& p = g->ports[port_id];
    Port& s = g->ports[set_id];
-@@ -957,6 +986,7 @@ void destroy_msg(Msg* m);
+@@ -1080,6 +1109,7 @@ void destroy_msg(Msg* m);
  void drop_io_callbacks(uint32_t wake, uint64_t key) {
    if (!wake) return;
    Port& p = g->ports[wake];
@@ -60,20 +60,21 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
    const bool had_msgs = p.head != nullptr;
    Msg* dropped = nullptr;
    Msg* prev = nullptr;
-@@ -1251,8 +1281,12 @@ void enqueue(uint32_t id, Msg* m) {
+@@ -1375,9 +1405,13 @@ void enqueue(uint32_t id, Msg* m) {
          logf("ipc: msg id %#x from pid %d carries receive right of port %u to port %u (recv task %d, kind %d)",
               m->id, m->sender_pid, m->descs[i].port, id, p.recv_task, static_cast<int>(p.kind));
    }
 +  check_queue(id);
    const bool was_empty = p.head == nullptr;
    m->next = nullptr;
+   end_sending(m);
 +#ifdef __OHOS__
 +  shm::set_queue(m, honguo::mach::queueKey(id, p.gen));
 +#endif
    if (p.tail) p.tail->next = m;
    else p.head = m;
    p.tail = m;
-@@ -1339,6 +1373,7 @@ void kill_port(uint32_t id, bool wake_self) {
+@@ -1466,6 +1500,7 @@ void kill_port(uint32_t id, bool wake_self) {
    // notification; take it before draining so queued send rights cannot fire it.
    NotifyRef ns = p.ns_notify;
    p.ns_notify = {};
@@ -81,7 +82,7 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
    Msg* msgs = p.head;
    p.head = nullptr;
    p.tail = nullptr;
-@@ -2199,13 +2234,22 @@ uint32_t ready_port(uint32_t name, bool* bad, uint64_t key = 0) {
+@@ -2333,13 +2368,22 @@ uint32_t ready_port(uint32_t name, bool* bad, uint64_t key = 0) {
      // Only a member whose receive right is in the set's own space: a receive right that has
      // left takes its set membership with it (copyin), this is the guard behind that.
      Port& s = g->ports[e->port];
@@ -107,7 +108,7 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
    return g->ports[e->port].head ? e->port : 0;
  }
 
-@@ -2298,6 +2342,9 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
+@@ -2432,6 +2476,9 @@ uint64_t receive(uint32_t name, uint64_t options, uint8_t* buf, uint32_t cap, in
            --p.count;
            if (!p.head) port_clear_ready(p);
            if (p.count < p.qlimit) on_queue_space(id);
@@ -117,7 +118,7 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
            meta = prepare_copyout_msg(m, id, options);
            meta.size = msg_bytes;
            *out_size = meta.size;
-@@ -3259,6 +3306,7 @@ bool exception_raise(uint64_t thread_key, uint64_t thread_id, uint32_t type, con
+@@ -3455,6 +3502,7 @@ bool exception_raise(uint64_t thread_key, uint64_t thread_id, uint32_t type, con
          IpcHold h;
          // The task is gone (another thread's exit), and its ports: the place may be anybody's.
          if (!port_alive(reply, gen)) return false;
@@ -125,7 +126,7 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
          const Msg* m = rp.head;
          const bool ending = thread_ending();
          if (m || ending) {
-@@ -4690,6 +4738,7 @@ int port_peek(int task, int32_t expected_pid, uint32_t name, uint32_t trailer_ty
+@@ -4897,6 +4945,7 @@ int port_peek(int task, int32_t expected_pid, uint32_t name, uint32_t trailer_ty
    if (!e || (!e->pset && (e->dead_urefs || !port_alive(e->port, e->port_gen)))) return 15;
    if (!e->recv) return 17;  // KERN_INVALID_RIGHT
    const Port& p = g->ports[e->port];
@@ -133,7 +134,7 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
    uint32_t want = *seqno, skip = 0;
    if (want == 0) want = p.seqno;
    else if (want - p.seqno < p.count) skip = want - p.seqno;  // unsigned: below p.seqno wraps past count
-@@ -5051,6 +5100,8 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+@@ -5258,6 +5307,8 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
                re && !re->dead_urefs && re->port != kDead &&
                (remote_disp == 20 ? re->recv : re->send_urefs > 0) &&
                port_alive(re->port, re->port_gen);
@@ -143,7 +144,7 @@ index 1095461987ecb14fd487b8a42cebacecc31273b9..18f73b0c48515508523959e714db1062
                g->ports[re->port].count >= g->ports[re->port].qlimit) {
              if (uint64_t err = scan_msg_descriptors(buf, a.send_size, a.bits, nullptr, nullptr, nullptr, nullptr)) {
 diff --git a/kernel/shm.cpp b/kernel/shm.cpp
-index 49f193205bbc9a29de109dc186f5335c717f62e9..bdd969453f652d5a092cc6585c0e224c94d128d2 100644
+index 85dbb0529967d7f378c8838ad14d937edd6b52b8..85233fb4b1299b4f05a4e73c89717e092d49ebf9 100644
 --- a/kernel/shm.cpp
 +++ b/kernel/shm.cpp
 @@ -37,7 +37,14 @@ constexpr uint64_t kPunchedBit = 1;
@@ -161,7 +162,7 @@ index 49f193205bbc9a29de109dc186f5335c717f62e9..bdd969453f652d5a092cc6585c0e224c
  };
 
  struct alignas(64) SizeClass {
-@@ -580,6 +587,26 @@ void* alloc_impl(size_t n, bool zero_fill) {
+@@ -790,6 +797,26 @@ void* alloc_impl(size_t n, bool zero_fill) {
 
  }  // namespace
 
@@ -189,10 +190,10 @@ index 49f193205bbc9a29de109dc186f5335c717f62e9..bdd969453f652d5a092cc6585c0e224c
  void* alloc_raw(size_t n) { return alloc_impl(n, false); }
 
 diff --git a/kernel/shm.h b/kernel/shm.h
-index 1821e8d96babf1ccaae1a3d815984584abeacb4a..fd7278f723cc0003085db2886e182142b6d9b3b0 100644
+index 4d0f6e3b46a8f629279f74eb617c9ce56c659eae..0635a8b0e6ff0b48c7cae405a6b4af5ade362ddf 100644
 --- a/kernel/shm.h
 +++ b/kernel/shm.h
-@@ -20,6 +20,10 @@ void* alloc(size_t size);
+@@ -22,6 +22,10 @@ void* alloc(size_t size);
  // Uninitialized arena allocation for callers that immediately overwrite all `size` bytes.
  void* alloc_raw(size_t size);
  void free(void* p);

@@ -1,9 +1,9 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 8287360538f8f4972da5cede214f2f6d0234c90f..08168e88f58aea9f79502e2dc8dff5915430f366 100644
+index 8c12d8cb8cadf48654ca054cfa3a44dd4736f6d3..f5ca02f7acbb01b05dbed8fd3cfbb5f1ea317e60 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -3,6 +3,9 @@
- #include "loader.h"
+@@ -4,6 +4,9 @@
+ #include "loaderbounds.h"
  #include "identity.h"
  #include "isa_compat.h"
 +#ifdef __OHOS__
@@ -12,11 +12,12 @@ index 8287360538f8f4972da5cede214f2f6d0234c90f..08168e88f58aea9f79502e2dc8dff591
 
  #include <dirent.h>
  #include <fcntl.h>
-@@ -361,8 +364,15 @@ void map_cache_file(const char* host_path, bool first) {
-     // __TPRO_CONST and __DATA_CONST start read-only; dyld makes them writable with
-     // mprotect when it must. TPRO hardware is not there: dyld is told so (no
+@@ -379,9 +382,15 @@ void map_cache_file(const char* host_path, bool first) {
+     // (vm::cache_data_protect answers those calls). TPRO hardware is not there: dyld is told so (no
      // dyld_hw_tpro in apple[]).
--    void* r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, to_host_prot(cm.init_prot),
+     const bool keeps_writable = (cm.max_prot & 2) || (cm.init_prot & 2);
+-    void* r = mmap(reinterpret_cast<void*>(cm.addr), cm.size,
+-                   to_host_prot(keeps_writable ? cm.init_prot | 2 : cm.init_prot),
 -                   MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(cm.file_off));
 +    void* r;
 +#ifdef __OHOS__
@@ -25,41 +26,88 @@ index 8287360538f8f4972da5cede214f2f6d0234c90f..08168e88f58aea9f79502e2dc8dff591
 +      if (r != MAP_FAILED && honguo::publish_code(r, cm.size, to_host_prot(cm.init_prot))) r = MAP_FAILED;
 +    } else
 +#endif
-+    r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, to_host_prot(cm.init_prot),
++    r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, to_host_prot(keeps_writable ? cm.init_prot | 2 : cm.init_prot),
 +             MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(cm.file_off));
      if (r == MAP_FAILED) fatal("map %s @%#llx: %s", host_path, (unsigned long long)cm.addr, strerror(errno));
      vm::mark(cm.addr, cm.size, true);
      memobj::bump_maps_gen();
-@@ -1648,8 +1658,14 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
-           if (base && (fileoff > limit || filesize > limit - fileoff)) { close(fd); return 8; }
-           mapped = (filesize + host_page - 1) & ~(host_page - 1);
-           int prot = to_host_prot(initprot) | (initprot ? PROT_READ : 0);
--          void* r = mmap(reinterpret_cast<void*>(vmaddr), mapped, prot | PROT_WRITE,
--                         MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(base + fileoff));
-+          void* r;
+@@ -1700,7 +1709,7 @@ struct DyldText {
+ };
+ static DyldText g_dyld_text;
+
+-static void keep_dyld_text(const struct stat& of, const char* host, uint64_t offset, uint64_t at, uint64_t mapped,
++[[maybe_unused]] static void keep_dyld_text(const struct stat& of, const char* host, uint64_t offset, uint64_t at, uint64_t mapped,
+                            const std::vector<uint64_t>& sites) {
+   g_dyld_text = {of, host, offset, "", {}, 0, {}};
+   struct rlimit limit;
+@@ -1741,7 +1750,7 @@ static const char* kept_dyld_path(const char* name, uint64_t& off) {
+ }
+
+ // Maps the kept text at `at` and makes its trampolines, which name their sites, at `tramp`.
+-static bool map_kept_dyld_text(const struct stat& of, uint64_t offset, uint64_t at, uint64_t mapped, uint64_t tramp) {
++[[maybe_unused]] static bool map_kept_dyld_text(const struct stat& of, uint64_t offset, uint64_t at, uint64_t mapped, uint64_t tramp) {
+   const DyldText& k = g_dyld_text;
+   if (k.path.empty() || k.mapped != mapped || k.offset != offset || !same_file(k.of, of)) return false;
+   const int fd = open(k.path.c_str(), O_RDONLY | O_CLOEXEC | O_NOFOLLOW);
+@@ -1944,12 +1953,25 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
+           const bool sealed_dyld = filetype == 7 && (initprot & 4) && filesize <= UINT32_MAX &&
+                                    (!darwin::g_macos_ssv || darwin::is_macos_sealed_guest_path(canonical));
+           const bool whole_text = !fileoff && prot == (PROT_READ | PROT_EXEC) && vmaddr == vm::round_down(vmaddr);
 +#ifdef __OHOS__
-+          if (prot & PROT_EXEC)
-+            r = honguo::stage_code(reinterpret_cast<void*>(vmaddr), mapped, filesize, fd, base + fileoff);
-+          else
++          // App data cannot be mapped executable on OHOS. Keep dyld's
++          // instruction index, and publish each image in anonymous memory.
++          const bool kept = false;
++#else
+           const bool kept = sealed_dyld && whole_text && dyld_tramp &&
+                             map_kept_dyld_text(st, base + fileoff, vmaddr, mapped, dyld_tramp);
 +#endif
-+          r = mmap(reinterpret_cast<void*>(vmaddr), mapped, prot | PROT_WRITE,
-+                   MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(base + fileoff));
+           if (kept) dyld_tramp = 0;  // made
+           void* r = reinterpret_cast<void*>(vmaddr);
+-          if (!kept) r = mmap(r, mapped, prot | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd,
+-                              static_cast<off_t>(base + fileoff));
++          if (!kept) {
++#ifdef __OHOS__
++            if (prot & PROT_EXEC)
++              r = honguo::stage_code(r, mapped, filesize, fd, base + fileoff);
++            else
++#endif
++              r = mmap(r, mapped, prot | PROT_WRITE, MAP_PRIVATE | MAP_FIXED, fd,
++                       static_cast<off_t>(base + fileoff));
++          }
            if (r == MAP_FAILED) { close(fd); return darwin::err(errno); }
-           if (mapped > filesize) memset(reinterpret_cast<void*>(vmaddr + filesize), 0, mapped - filesize);
+           if (!kept && mapped > filesize) memset(reinterpret_cast<void*>(vmaddr + filesize), 0, mapped - filesize);
            const bool seq_scan = (initprot & 4) && filetype == 2 && mapped >= 64 * 1024;
-@@ -1701,6 +1717,15 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
+@@ -1993,11 +2015,13 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
+                 ILOG(kLoad, "fast-svc: patched %zu svc sites in dyld @%#llx", sites.size(),
+                      (unsigned long long)dyld_tramp);
+                 dyld_tramp = 0;  // consumed
++#ifndef __OHOS__
+                 if (candidates && whole_text && !same_file(g_dyld_text.of, st)) {
+                   isa_compat::rewrite_image(vmaddr, filesize);
+                   __builtin___clear_cache(reinterpret_cast<char*>(vmaddr), reinterpret_cast<char*>(vmaddr + filesize));
+                   keep_dyld_text(st, host, base + fileoff, vmaddr, mapped, sites);
+                 }
++#endif
                }
              }
            }
+@@ -2010,7 +2034,18 @@ static int map_macho(const char* guest_path, uint32_t filetype, Image* out) {
+                                                reinterpret_cast<const uint8_t*>(vmaddr));
+             if (g_cc_self_test && !restore_corecrypto()) { close(fd); return 5; }  // EIO
+           }
+-          if (!kept) mprotect(r, mapped, prot);
++          if (!kept) {
 +#ifdef __OHOS__
-+          if (prot & PROT_EXEC) {
-+            if (honguo::publish_code(r, mapped, prot)) {
-+              const int error = errno;
-+              close(fd);
-+              return darwin::err(error);
-+            }
-+          } else
++            if (prot & PROT_EXEC) {
++              if (honguo::publish_code(r, mapped, prot)) {
++                const int error = errno;
++                close(fd);
++                return darwin::err(error);
++              }
++            } else
 +#endif
-           mprotect(r, mapped, prot);
++              mprotect(r, mapped, prot);
++          }
            if (seq_scan) (void)madvise(r, mapped, MADV_NORMAL);
            if (filetype == 2 && !(initprot & 4) && (initprot & 1) &&
+               prefetched_ro < kMaxPrefetchRo) {

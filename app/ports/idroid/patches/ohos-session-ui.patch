@@ -1,5 +1,5 @@
 diff --git a/kernel/proc.cpp b/kernel/proc.cpp
-index 296c3356f71d28c9c3d6eacb82075433c0da895c..298fe4aec10ffdf7fe047a3823a931cf8c305ae5 100644
+index 313f7c171592fd99bab82545bdee6e2b17927d15..86d477c1d1ceb526e6830396b0d96d4387c7a88c 100644
 --- a/kernel/proc.cpp
 +++ b/kernel/proc.cpp
 @@ -12,6 +12,9 @@
@@ -10,9 +10,9 @@ index 296c3356f71d28c9c3d6eacb82075433c0da895c..298fe4aec10ffdf7fe047a3823a931cf
 +#include "ohos/session_ui.h"
 +#endif
  #include "launch_boost.h"
+ #include "start_boost.h"
  #include "panel_clients.h"
- #include "iokit.h"
-@@ -2252,6 +2255,9 @@ int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy) {
+@@ -2546,6 +2549,9 @@ int shed_tier(const char* path, long pct, const ShedLevels& levels, bool busy) {
  int oom_score_adj(const char* path, bool suspended) {
    if (!path || !*path || is_protected_daemon(path)) return 0;
    const std::string_view gp(path);

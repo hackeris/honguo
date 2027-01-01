@@ -1,8 +1,8 @@
 diff --git a/kernel/bsd_net.cpp b/kernel/bsd_net.cpp
-index 452dd9ff2cddf53c57a48cc0b6527bfaf09c50f2..5aa2a0b6b24a190ea3c86aa6f803fab39af5f978 100644
+index 7f9a1bb3a493ad63ef08244ceb2e0ef528d96aca..233eeecc5bf0338dbc86922f34e1d6a03a738e63 100644
 --- a/kernel/bsd_net.cpp
 +++ b/kernel/bsd_net.cpp
-@@ -48,6 +48,7 @@
+@@ -50,6 +50,7 @@
  #include "identity.h"
  #ifdef __OHOS__
  #include "ohos/panel_peer.h"
@@ -10,8 +10,8 @@ index 452dd9ff2cddf53c57a48cc0b6527bfaf09c50f2..5aa2a0b6b24a190ea3c86aa6f803fab3
  #endif
  #include "kevent.h"
  #include "log.h"
-@@ -5475,7 +5476,7 @@ Sys necp_action(const uint64_t* a) {
- }
+@@ -5793,7 +5794,7 @@ bool dns_recv_exact(int fd, void* dst_buf, size_t want, int64_t deadline, bool*
+
  // Minimal RFC 1035 IPv4 A-record fallback for an unreachable Android resolver socket
  // or a plain Linux host without that socket and without static glibc NSS.
 -void resolve4_linux_dns(const char* name, size_t name_len, uint8_t* out, size_t cap, size_t* len) {
@@ -19,7 +19,7 @@ index 452dd9ff2cddf53c57a48cc0b6527bfaf09c50f2..5aa2a0b6b24a190ea3c86aa6f803fab3
    // A fully qualified name can have a final dot after its 253 characters.
    if (name_len && name[name_len - 1] == '.') --name_len;
    if (cap < 4 || name_len == 0 || name_len > 253) return;
-@@ -6065,6 +6066,17 @@ Sys resolve4(const uint64_t* a) {
+@@ -6403,6 +6404,17 @@ Sys resolve4(const uint64_t* a) {
 
    uint8_t stage[256] = {};
    const size_t stage_cap = std::min<size_t>(cap, sizeof stage);
@@ -37,7 +37,7 @@ index 452dd9ff2cddf53c57a48cc0b6527bfaf09c50f2..5aa2a0b6b24a190ea3c86aa6f803fab3
    int fd = socket(AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
    if (fd < 0) return Sys::fail(d::err(errno));
    timeval tv{5, 0};
-@@ -6088,6 +6100,7 @@ Sys resolve4(const uint64_t* a) {
+@@ -6426,6 +6438,7 @@ Sys resolve4(const uint64_t* a) {
        resolve4_linux_dns(name, a[5], stage, stage_cap, &out_len);
      }
    }

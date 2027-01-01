@@ -1,8 +1,8 @@
 diff --git a/kernel/iokit.cpp b/kernel/iokit.cpp
-index bd59fe6cf99b37f8af77c6d64ebfae128e72493e..a72524f0ea1159536438a2b8d94093fe5869f403 100644
+index 0a4fed55cb6db1500bc90947afa4fc5b9de48646..067522ee3f1bc99108e8b4c2831f74d0cb7052a4 100644
 --- a/kernel/iokit.cpp
 +++ b/kernel/iokit.cpp
-@@ -164,6 +164,9 @@ struct Value {
+@@ -172,6 +172,9 @@ struct Value {
  struct DictEntry {
    std::string first;
    Value second;

@@ -1,8 +1,8 @@
 diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
-index 34f2ff05cf1ecb300464e81a6b02c2d15eb1c8c5..6eda7da34040fdddd9d9564fac94067455ec2dac 100644
+index bbb465baaff1bf7883c09481c4323d0454d842e2..410e44bbbdd43eff3be1960629219a4da51256cb 100644
 --- a/gpu/host/gpu-host.cpp
 +++ b/gpu/host/gpu-host.cpp
-@@ -1141,8 +1141,9 @@ class Host {
+@@ -1160,8 +1160,9 @@ class Host {
                          Count(load64(c + kProducer)), Count(load64(c + kConsumer)), load32(c + kArmed),
                          Count(load64(c + kCompletedSeqno)));
      };
@@ -14,7 +14,7 @@ index 34f2ff05cf1ecb300464e81a6b02c2d15eb1c8c5..6eda7da34040fdddd9d9564fac940674
      std::vector<std::string> lines;
      {
        std::unique_lock<std::mutex> hold(lock_, std::try_to_lock);
-@@ -1631,9 +1632,11 @@ class Host {
+@@ -1657,9 +1658,11 @@ class Host {
          produced_ - prod <= RGFX_CONTROL_RING_DATA_SIZE) return;
      reported_ring0_ = true;
      using Count = unsigned long long;

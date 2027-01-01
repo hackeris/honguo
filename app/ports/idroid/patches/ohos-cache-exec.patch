@@ -1,8 +1,8 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index f12e365ea0a76b7c964362b5755e36e9c7e3fcb2..0c428122a668c34dd941e6c703d487defe793b3e 100644
+index 84ee299d63473478871783ec9fded36f9fd13575..dce70fd7011295de38a947fa6f5001581dbbda5c 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
-@@ -5611,7 +5611,13 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+@@ -6323,7 +6323,13 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
      case B_kqueue_workloop_ctl: return kevent::workloop_ctl(a);
      case B_bsdthread_create: return threads::bsdthread_create(c, a);
      case B_bsdthread_terminate: return threads::bsdthread_terminate(c, a);
@@ -18,10 +18,10 @@ index f12e365ea0a76b7c964362b5755e36e9c7e3fcb2..0c428122a668c34dd941e6c703d487de
      case B_bsdthread_ctl: {
        // (cmd, arg1, arg2, arg3): parallelism queries and SET_SELF QoS updates; QOS_OVERRIDE_*
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 34d6342bd88d1badfb8dfba12dad8e9dc61c1078..eea490374a1b4be0823249bcd8df121115b5f2d2 100644
+index edd0baca5760ac91f115f3db8f9d33ffaf8247ce..836ac2f2cd92023ba661904a12f6d67e3ac8e895 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -10,7 +10,8 @@
+@@ -11,7 +11,8 @@
  #include "ohos/cache_image.h"
  #include "ohos/cache_read.h"
  #include "ohos/footprint.h"
@@ -31,7 +31,7 @@ index 34d6342bd88d1badfb8dfba12dad8e9dc61c1078..eea490374a1b4be0823249bcd8df1211
  #include "mac_allocator.h"
  #include "fileport.h"
  #endif
-@@ -1540,12 +1541,50 @@ bool is_pacga_branch(uint64_t site, uint32_t insn) {
+@@ -1717,9 +1718,43 @@ bool is_pacga_branch(uint64_t site, uint32_t insn) {
    return code && pacga::is_stub_branch(site, insn, g_pacga_regions, g_npacga_regions);
  }
 
@@ -67,26 +67,30 @@ index 34d6342bd88d1badfb8dfba12dad8e9dc61c1078..eea490374a1b4be0823249bcd8df1211
 +#endif
 +
  void reset_and_map_shared_cache(const char* guest_dir) {
+   g_cc_check_end = 0;
+   g_cc_checked.store(false, std::memory_order_relaxed);
 +#ifdef __OHOS__
 +  honguo::cache_text::startup.arm(honguo::cache_text::history ? ::gettid() : 0);
 +#endif
    // One thread now: a lock another thread held at fork is no one's.
    g_pacga_lock.clear();
    if (g_cache_ready && g_cache_metal == needs_metal() && g_cache_cpu_apps == needs_cpu_apps() &&
-       !vm::ro_cache_dirty() && strcmp(guest_dir, g_cache_dir) == 0) {
-     vm::reset_keeping(g_ro_ranges, g_nro_ranges);
+@@ -1739,6 +1774,10 @@ void reset_and_map_shared_cache(const char* guest_dir) {
+     }
+     std::sort(kept, kept + nkept, [](const vm::Range& a, const vm::Range& b) { return a.lo < b.lo; });
+     vm::reset_keeping(kept, nkept);
 +#ifdef __OHOS__
 +    if (honguo::cache_text::history && getppid() != honguo::cache_text::leader)
 +      refresh_cache_text(false);
 +#endif
      g_nknown = 0;
      register_file(g_cache.dev, g_cache.ino, cache_guest_path());
-     for (int f = 0; f < g_nwr_files; ++f) {
+     int remapped = 0;
 diff --git a/kernel/loader.h b/kernel/loader.h
-index e92ae9c9d636e1da162720d7a34f1e925997b4c3..452430f1970a2fc4e7befb193d598df9de017fc4 100644
+index 89abb9f474bac16596e84e6ca0fbebe804157a26..29d45641226995b30f521dcab2b530999c46375a 100644
 --- a/kernel/loader.h
 +++ b/kernel/loader.h
-@@ -43,6 +43,9 @@ void map_shared_cache(const char* guest_dir);
+@@ -45,6 +45,9 @@ void map_shared_cache(const char* guest_dir);
  // remaps the writable subcache data segments; otherwise performs a full vm::reset +
  // map_shared_cache.
  void reset_and_map_shared_cache(const char* guest_dir);
@@ -97,10 +101,10 @@ index e92ae9c9d636e1da162720d7a34f1e925997b4c3..452430f1970a2fc4e7befb193d598df9
  // ikernel then emulates): rewrites it to a branch into a stub that computes the same code
  // without a signal (kernel/pacga.h). Called from the SIGILL handler; does nothing where no
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index 3538072f3e3c2017d5b75e6521302748d74c6587..b022d8778a418b76b0e828c2a02b1242f07dc5e6 100644
+index 4f8028a17509b9de2c42f86c23315c74ad26426c..be42313916d1e6cd0df81653a4464315d2436172 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
-@@ -1446,6 +1446,19 @@ void threads_retired_reset() {
+@@ -1448,6 +1448,19 @@ void threads_retired_reset() {
    if (g_tls_th && !live_has(g_tls_th)) live_add(g_tls_th);
  }
 
@@ -121,7 +125,7 @@ index 3538072f3e3c2017d5b75e6521302748d74c6587..b022d8778a418b76b0e828c2a02b1242
 
  uint32_t live_threads(LiveThread* out, uint32_t max) {
 diff --git a/kernel/signals.h b/kernel/signals.h
-index 9c4a7702faf1526b7d5255fc78d7a05194d22740..9a4ddba4c68faefd0b7a5e1dc137e315b6163f24 100644
+index 99860166cd88506d7d6b3734d1591489e4c7417b..f8ba10afb2cc822f3e75bb96263912f94bd54ba0 100644
 --- a/kernel/signals.h
 +++ b/kernel/signals.h
 @@ -125,6 +125,10 @@ static_assert(sizeof(ThreadHost) <= ThreadHost::kAltStackOffset);

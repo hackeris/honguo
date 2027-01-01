@@ -1,8 +1,8 @@
 diff --git a/kernel/ipc.cpp b/kernel/ipc.cpp
-index 22c7e130c3cce20cba35088bdea85b39adc80615..1095461987ecb14fd487b8a42cebacecc31273b9 100644
+index 5cd2cbe98efa21a264fc7530cede90f6bbc9f32f..f71b238993fb46817639a627cfba2cf337a0d321 100644
 --- a/kernel/ipc.cpp
 +++ b/kernel/ipc.cpp
-@@ -5089,6 +5089,7 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+@@ -5300,6 +5300,7 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
                  if (sample.start) {
                    const int task = g->ports[dest_id].recv_task;
                    if (task >= 0 && g->tasks[task].used) sample.destination = g->tasks[task].pid;
@@ -10,7 +10,7 @@ index 22c7e130c3cce20cba35088bdea85b39adc80615..1095461987ecb14fd487b8a42cebacec
                  }
  #endif
                  enqueue(dest_id, m);
-@@ -5160,8 +5161,13 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
+@@ -5371,8 +5372,13 @@ uint64_t mach_msg(trap::Ctx& c, const MsgArgs& a) {
  #ifdef HONGUO_DEBUG_FAULTS
      if (sample.start) {
        sample.receiving();
@@ -25,10 +25,10 @@ index 22c7e130c3cce20cba35088bdea85b39adc80615..1095461987ecb14fd487b8a42cebacec
        return result;
      }
 diff --git a/kernel/ipc.h b/kernel/ipc.h
-index 2717e2c0f1c01a473676f7e33a2205ef0994301a..3f576a7b2951c03588b397a9d38872033f5f66d7 100644
+index 6ec04476ddad5d417817b1e39364ed86a4fe12ae..25aa7e121227808d1e830fdb12ceaa64f5b066b6 100644
 --- a/kernel/ipc.h
 +++ b/kernel/ipc.h
-@@ -270,6 +270,9 @@ struct MsgArgs {
+@@ -279,6 +279,9 @@ struct MsgArgs {
    uint32_t rcv_name;
    uint64_t timeout_ms;
    uint64_t aux;       // vector receive's auxiliary buffer (empty aux header), 0 if none
@@ -39,7 +39,7 @@ index 2717e2c0f1c01a473676f7e33a2205ef0994301a..3f576a7b2951c03588b397a9d3887203
  uint64_t mach_msg(trap::Ctx& c, const MsgArgs& m);
 
 diff --git a/kernel/mach.cpp b/kernel/mach.cpp
-index d9a2e0e26b21eaa35c8f854e424f305959f8ad85..d475ee5d25ade9f868e6fff2e7443f11e07d85ea 100644
+index 00b03e09001214803a10e284276cfba0c2e97684..6d384c1ecc40b323f72fda84f55696cade8505fd 100644
 --- a/kernel/mach.cpp
 +++ b/kernel/mach.cpp
 @@ -108,6 +108,10 @@ uint64_t mach_msg2(Ctx& c, const uint64_t* a) {
@@ -54,10 +54,10 @@ index d9a2e0e26b21eaa35c8f854e424f305959f8ad85..d475ee5d25ade9f868e6fff2e7443f11
          uint64_t r = ipc::mach_msg(c, m);
          if (r) return r;
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index b022d8778a418b76b0e828c2a02b1242f07dc5e6..5d5fbcdea9579989bdfbe59413c40f8dfa5164f3 100644
+index be42313916d1e6cd0df81653a4464315d2436172..0f509c2978550826f1a014250419eecd82898e50 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
-@@ -1540,6 +1540,9 @@ ThreadHost* thread_prepare() {
+@@ -1565,6 +1565,9 @@ ThreadHost* thread_prepare() {
    th->startup_lock = 0;
    th->unstarted = 0;
    th->cancel_flags = pthread_cancel::kInitialFlags;
@@ -67,7 +67,7 @@ index b022d8778a418b76b0e828c2a02b1242f07dc5e6..5d5fbcdea9579989bdfbe59413c40f8d
    g_tls_th = th;
    live_add(th);
    stack_t ss{};
-@@ -2093,6 +2096,9 @@ void dump_guest_threads(siginfo_t* si, ucontext_t* uc) {
+@@ -2124,6 +2127,9 @@ void dump_guest_threads(siginfo_t* si, ucontext_t* uc) {
           (unsigned long long)m.regs[30], (long long)m.regs[16], (unsigned long long)m.regs[0],
           (unsigned long long)m.regs[1], (unsigned long long)m.regs[2]);
      log_guest_frames(m.regs[29]);
@@ -77,7 +77,7 @@ index b022d8778a418b76b0e828c2a02b1242f07dc5e6..5d5fbcdea9579989bdfbe59413c40f8d
    }
    errno = saved;
  }
-@@ -3001,6 +3007,9 @@ void guest_signals_on_fork(ThreadHost* th) {
+@@ -3050,6 +3056,9 @@ void guest_signals_on_fork(ThreadHost* th) {
      th->startup_lock = 0;
      th->unstarted = 0;
      th->cancel_flags = pthread_cancel::kInitialFlags;
@@ -87,7 +87,7 @@ index b022d8778a418b76b0e828c2a02b1242f07dc5e6..5d5fbcdea9579989bdfbe59413c40f8d
    }
  }
 
-@@ -3039,6 +3048,9 @@ void guest_signals_on_exec(ThreadHost* th) {
+@@ -3088,6 +3097,9 @@ void guest_signals_on_exec(ThreadHost* th) {
      th->startup_lock = 0;
      th->unstarted = 0;
      th->cancel_flags = pthread_cancel::kInitialFlags;
@@ -98,7 +98,7 @@ index b022d8778a418b76b0e828c2a02b1242f07dc5e6..5d5fbcdea9579989bdfbe59413c40f8d
  }
 
 diff --git a/kernel/signals.h b/kernel/signals.h
-index 9a4ddba4c68faefd0b7a5e1dc137e315b6163f24..65622537fe1c5d46675d103a0703e215d51ba299 100644
+index f8ba10afb2cc822f3e75bb96263912f94bd54ba0..0a1f7ce22841c60e26109875f68adc549f1a68f8 100644
 --- a/kernel/signals.h
 +++ b/kernel/signals.h
 @@ -6,6 +6,9 @@

@@ -1,8 +1,8 @@
 diff --git a/crates/reims-vgpu-c/src/graphics.rs b/crates/reims-vgpu-c/src/graphics.rs
-index 45abd316aa13730b0b63116509fcaef2eb0d625a..e728857fca27b4227b1d13602b8701b2e7b1c6e9 100644
+index 15364f042ed6ec6811a79238c07a2c40cba72388..544b8265a484c5c667b37847c90de089b68c9a0b 100644
 --- a/crates/reims-vgpu-c/src/graphics.rs
 +++ b/crates/reims-vgpu-c/src/graphics.rs
-@@ -1104,6 +1104,24 @@ pub unsafe extern "C" fn rvg_graphics_device_region(
+@@ -1123,6 +1123,24 @@ pub unsafe extern "C" fn rvg_graphics_device_region(
      })
  }
 

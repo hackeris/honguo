@@ -1,5 +1,5 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index 112614780d457bc87f5533d63d97b6647040295a..eb30f91c202cf7f662e5447088733f5e5c644d51 100644
+index 210ad1526987743be59ba8911e88ed8f78335fd6..5b119af0abb2321fcbfd722f36a5c4b25c29d8b2 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
 @@ -7,10 +7,8 @@
@@ -13,20 +13,20 @@ index 112614780d457bc87f5533d63d97b6647040295a..eb30f91c202cf7f662e5447088733f5e
  #include <linux/futex.h>
  #include <linux/magic.h>
  #include <netinet/in.h>
-@@ -4741,7 +4739,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
-       uint64_t addr = a[0], len = 0;
+@@ -5444,7 +5442,7 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
        if (!vm::mprotect_range(addr, a[1], &len)) return Sys::fail(d::EINVAL_);
        int prot = linux_prot(a[2]);
+       if (vm::cache_data_protect(addr, len, prot)) return Sys::ok();
 -#if defined(__OHOS__) && defined(HONGUO_DEBUG_FAULTS)
 +#ifdef __OHOS__
        if (honguo::cache_data::protect(addr, len, prot)) {
          memobj::on_protect(addr, len, prot);
          memobj::bump_maps_gen();
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index ea5747c39654cc6c68d85ece00a87de4b76d2a04..34d6342bd88d1badfb8dfba12dad8e9dc61c1078 100644
+index 7be687ec99dbe167c236b9b1c636cb758b2c8554..edd0baca5760ac91f115f3db8f9d33ffaf8247ce 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -396,8 +396,8 @@ void map_cache_file(const char* host_path, bool first) {
+@@ -427,8 +427,8 @@ void map_cache_file(const char* host_path, bool first) {
      if (honguo::cache_image::enabled && cm.init_prot == 1 && !(cm.max_prot & 6))
        honguo::cache_read::prepare(fd, r, cm.size, cm.file_off);
      if ((cm.max_prot & 2) && identity::mac()) {
@@ -37,8 +37,8 @@ index ea5747c39654cc6c68d85ece00a87de4b76d2a04..34d6342bd88d1badfb8dfba12dad8e9d
          fatal("cache relocation %s: %s", host_path, strerror(e));
      }
  #endif
-@@ -1344,6 +1344,12 @@ void map_shared_cache(const char* guest_dir) {
-   }
+@@ -1420,6 +1420,12 @@ void map_shared_cache(const char* guest_dir) {
+   map_lse_loops(d);
  #ifdef __OHOS__
    honguo::traceFootprint("relocate");
 +  int pager_error = 0;
@@ -50,7 +50,7 @@ index ea5747c39654cc6c68d85ece00a87de4b76d2a04..34d6342bd88d1badfb8dfba12dad8e9d
    if (honguo::cache_image::enabled && !g_cache_overflow) {
      if (int error = honguo::cache_image::prepare(g_wr_maps, g_nwr_maps, fileport::kPrivate)) {
        ILOG(kLoad, "using per-process cache relocations: %s", strerror(error));
-@@ -1354,8 +1360,8 @@ void map_shared_cache(const char* guest_dir) {
+@@ -1430,8 +1436,8 @@ void map_shared_cache(const char* guest_dir) {
            fatal("cache template mapping: %s", strerror(errno));
        }
        ILOG(kLoad, "sharing %d private Mac cache data mappings", g_nwr_maps);
@@ -62,10 +62,10 @@ index ea5747c39654cc6c68d85ece00a87de4b76d2a04..34d6342bd88d1badfb8dfba12dad8e9d
          int source = open(g_wr_files[f], O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK);
          if (source < 0) continue;
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index 922673d3734b9322525018ee1808e4dd23b2dac2..8924ce2fbef6ed0ccbcdd8165bde84dc7b51fd98 100644
+index f9489714c2ce16bb1dc1c64d33dc9482f4687951..66fca335224736365cda72d1e750bc8231a4bdf5 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
-@@ -59,9 +59,7 @@
+@@ -60,9 +60,7 @@
  #include "vm.h"
  #ifdef __OHOS__
  #include "ohos/cache_text.h"
@@ -75,7 +75,7 @@ index 922673d3734b9322525018ee1808e4dd23b2dac2..8924ce2fbef6ed0ccbcdd8165bde84dc
  #include "ohos/thread_exit.h"
  #endif
 
-@@ -2259,12 +2257,10 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx) {
+@@ -2300,12 +2298,10 @@ extern "C" void idroid_signal_dispatch(int sig, siginfo_t* si, void* ctx, int fr
      const int saved_errno = errno;
      const uint64_t faddr = reinterpret_cast<uint64_t>(si->si_addr);
  #ifdef __OHOS__
@@ -89,7 +89,7 @@ index 922673d3734b9322525018ee1808e4dd23b2dac2..8924ce2fbef6ed0ccbcdd8165bde84dc
        errno = saved_errno;
        return;
 diff --git a/kernel/vm.cpp b/kernel/vm.cpp
-index 415c92551beba74b336f43d6a7604e2c4bbf4f0f..cdb3c4fdecc0af430088378c2594617b390bd0d2 100644
+index d259d98fb11f309bd4d8b91b3bf2fd9447dad129..2fe28d374861c9e395537f1777c04a9a865b8702 100644
 --- a/kernel/vm.cpp
 +++ b/kernel/vm.cpp
 @@ -3,6 +3,7 @@
@@ -100,7 +100,7 @@ index 415c92551beba74b336f43d6a7604e2c4bbf4f0f..cdb3c4fdecc0af430088378c2594617b
  #endif
 
  #include <atomic>
-@@ -303,9 +304,7 @@ void set_ro_cache_ranges(const Range* ranges, int nranges) {
+@@ -373,9 +374,7 @@ bool cache_data_protect(uint64_t addr, uint64_t len, int prot) {
 
  void note_ro_cache_write(uint64_t addr, uint64_t len) {
  #ifdef __OHOS__
@@ -109,9 +109,9 @@ index 415c92551beba74b336f43d6a7604e2c4bbf4f0f..cdb3c4fdecc0af430088378c2594617b
 -#endif
    honguo::cache_text::forget(addr, len);
  #endif
-   if (overlaps_ro_cache(addr, len)) g_ro_dirty.store(true, std::memory_order_relaxed);
-@@ -787,14 +786,12 @@ int protect(uint64_t a, uint64_t size, int prot) {
-   if (!range_in_guest(addr, len)) return 1;
+   note_cache_data_change(addr, len);
+@@ -858,14 +857,12 @@ int protect(uint64_t a, uint64_t size, int prot) {
+   if (cache_data_protect(addr, len, prot)) return 0;
    const bool ro_hit = overlaps_ro_cache(addr, len);
  #ifdef __OHOS__
 -#ifdef HONGUO_DEBUG_FAULTS
@@ -125,7 +125,7 @@ index 415c92551beba74b336f43d6a7604e2c4bbf4f0f..cdb3c4fdecc0af430088378c2594617b
    if (!(prot & PROT_WRITE)) honguo::cache_text::forget(addr, len);
  #endif
    if (prot & PROT_WRITE) note_ro_cache_write(addr, len);
-@@ -1269,17 +1266,13 @@ void before_fork() {
+@@ -1340,17 +1337,13 @@ void before_fork() {
  #ifdef __OHOS__
    honguo::cache_text::lock();
    honguo::cache_text::warm();

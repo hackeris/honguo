@@ -1,18 +1,18 @@
 diff --git a/kernel/fileport.cpp b/kernel/fileport.cpp
-index 0b21b27d16df33b5710c44f4dce484a611a39e06..9896accda9066a2d014d893d4a91caaed24a3b6f 100644
+index 277af273f9b0aa8643fe80fb3ddf700c9312bff6..4e9cd6c9aa809dcaf2cc2d0318c11bea81eae252 100644
 --- a/kernel/fileport.cpp
 +++ b/kernel/fileport.cpp
-@@ -1,6 +1,9 @@
- // SPDX-License-Identifier: GPL-3.0-or-later
+@@ -2,6 +2,9 @@
 
  #include "fileport.h"
+ #include "fileport_io.h"
 +#ifdef __OHOS__
 +#include "ohos/cache_image.h"
 +#endif
 
  #include <fcntl.h>
  #include <poll.h>
-@@ -313,6 +316,9 @@ bool is_endpoint(int fd) {
+@@ -315,6 +318,9 @@ bool is_endpoint(int fd) {
 
  bool is_internal_fd(int fd) {
    if (fd < kPrivate) return false;
@@ -23,10 +23,10 @@ index 0b21b27d16df33b5710c44f4dce484a611a39e06..9896accda9066a2d014d893d4a91caae
    {
      std::lock_guard<std::mutex> lock(local_lock);
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index b11224ae7e627e2ccf789dec1b39bb33a4a5d3fe..43623a614e49c5b3c607703aeb0cef84a1da60c6 100644
+index b75a423d02f9273f629a00a04e15c3e650504877..79b78c9f6b6a843bc8bbc5ada5a3e9784228630f 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -7,6 +7,8 @@
+@@ -8,6 +8,8 @@
  #include "ohos/code_pages.h"
  #include "ohos/cache_rebase.h"
  #include "ohos/cache_text.h"
@@ -35,7 +35,37 @@ index b11224ae7e627e2ccf789dec1b39bb33a4a5d3fe..43623a614e49c5b3c607703aeb0cef84
  #endif
 
  #include <dirent.h>
-@@ -1254,6 +1256,7 @@ const char* shared_cache_dir() {
+@@ -162,7 +164,20 @@ bool range_in_wr_cache(uint64_t addr, uint64_t len) {
+   return false;
+ }
+
++bool cache_data_can_discard() {
++#ifdef __OHOS__
++  // The bytes in the original Mac cache are unrelocated. Discarding COW
++  // pages would expose those bytes instead of the initialized image.
++  if (identity::mac()) return false;
++#endif
++  return true;
++}
++
+ void publish_wr_cache() {
++  if (!cache_data_can_discard()) {
++    vm::set_cache_data(nullptr, 0);
++    return;
++  }
+   static vm::Range ranges[kMaxWrMaps];
+   for (int i = 0; i < g_nwr_maps; ++i)
+     ranges[i] = {g_wr_maps[i].addr, g_wr_maps[i].addr + vm::round_up(g_wr_maps[i].size)};
+@@ -395,7 +410,7 @@ void map_cache_file(const char* host_path, bool first) {
+       if (r != MAP_FAILED && honguo::publish_code(r, cm.size, to_host_prot(cm.init_prot))) r = MAP_FAILED;
+     } else
+ #endif
+-    r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, to_host_prot(keeps_writable ? cm.init_prot | 2 : cm.init_prot),
++    r = mmap(reinterpret_cast<void*>(cm.addr), cm.size, to_host_prot(keeps_writable && cache_data_can_discard() ? cm.init_prot | 2 : cm.init_prot),
+              MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(cm.file_off));
+     if (r == MAP_FAILED) fatal("map %s @%#llx: %s", host_path, (unsigned long long)cm.addr, strerror(errno));
+ #ifdef __OHOS__
+@@ -1314,6 +1329,7 @@ const char* shared_cache_dir() {
  void map_shared_cache(const char* guest_dir) {
  #ifdef __OHOS__
    honguo::cache_text::reset();
@@ -43,10 +73,10 @@ index b11224ae7e627e2ccf789dec1b39bb33a4a5d3fe..43623a614e49c5b3c607703aeb0cef84
  #endif
    g_nknown = 0;
    g_cache = SharedCache{};
-@@ -1281,6 +1284,20 @@ void map_shared_cache(const char* guest_dir) {
-     if (plen < 0 || static_cast<size_t>(plen) >= sizeof p) fatal("cache path %s/%s too long", host, e->d_name);
+@@ -1344,6 +1360,20 @@ void map_shared_cache(const char* guest_dir) {
      map_cache_file(p, false);
    }
+   map_lse_loops(d);
 +#ifdef __OHOS__
 +  if (honguo::cache_image::enabled && !g_cache_overflow) {
 +    if (int error = honguo::cache_image::prepare(g_wr_maps, g_nwr_maps, fileport::kPrivate)) {
@@ -64,10 +94,11 @@ index b11224ae7e627e2ccf789dec1b39bb33a4a5d3fe..43623a614e49c5b3c607703aeb0cef84
    g_cache_metal = needs_metal();
    if (g_cache_metal) {
      // An iPad's QuartzCore is the phone's, at the phone's addresses (restore_metal_compositor
-@@ -1410,6 +1427,14 @@ void reset_and_map_shared_cache(const char* guest_dir) {
-       for (int m = 0; m < g_nwr_maps; ++m) {
-         if (g_wr_maps[m].file_idx != f) continue;
+@@ -1593,7 +1623,15 @@ void reset_and_map_shared_cache(const char* guest_dir) {
+         if (fd < 0) fatal("open %s: %s", g_wr_files[f], strerror(errno));
+         ++remapped;
          const WrMap& wm = g_wr_maps[m];
+-        void* r = mmap(reinterpret_cast<void*>(wm.addr), wm.size, to_host_prot(wm.init_prot | 2),
 +#ifdef __OHOS__
 +        if (honguo::cache_image::ready()) {
 +          if (honguo::cache_image::restore(wm.addr, wm.size, to_host_prot(wm.init_prot)) == MAP_FAILED)
@@ -76,14 +107,15 @@ index b11224ae7e627e2ccf789dec1b39bb33a4a5d3fe..43623a614e49c5b3c607703aeb0cef84
 +          continue;
 +        }
 +#endif
-         void* r = mmap(reinterpret_cast<void*>(wm.addr), wm.size, to_host_prot(wm.init_prot),
++        void* r = mmap(reinterpret_cast<void*>(wm.addr), wm.size, to_host_prot(wm.init_prot | (cache_data_can_discard() ? 2 : 0)),
                         MAP_PRIVATE | MAP_FIXED, fd, static_cast<off_t>(wm.file_off));
          if (r == MAP_FAILED)
+           fatal("remap %s @%#llx: %s", g_wr_files[f], (unsigned long long)wm.addr, strerror(errno));
 diff --git a/kernel/main.cpp b/kernel/main.cpp
-index e37ef58a9a7393f883a0f024d19773ec7014ed49..3bc950d75ccd2265f7655cce365c2adc15256500 100644
+index b8d069e0ec23ed57c1e6197a749c3c67d0760385..7723b9b2b90edc4f14241afbe5f025131039a1dd 100644
 --- a/kernel/main.cpp
 +++ b/kernel/main.cpp
-@@ -16,6 +16,9 @@
+@@ -19,6 +19,9 @@
  #include <string>
 
  #include "aks.h"
@@ -93,7 +125,7 @@ index e37ef58a9a7393f883a0f024d19773ec7014ed49..3bc950d75ccd2265f7655cce365c2adc
  #include "amfi.h"
  #include "avc.h"
  #include "battery.h"
-@@ -412,6 +415,9 @@ int main(int argc, char** argv) {
+@@ -449,6 +452,9 @@ int main(int argc, char** argv) {
    // A boot: CoreVideo's rows at the alignment IOSurface's are, before cfprefsd starts.
    if (first_pid == 1) gpu::write_corevideo_alignment();
    vm::reserve_all();

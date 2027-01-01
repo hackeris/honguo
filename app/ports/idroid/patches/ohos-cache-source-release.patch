@@ -1,8 +1,8 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 532e2a3e38766daf61dcf15be37cf9bcf6a04525..4d769add87d5e45230406a4ea9a7b01782cacac5 100644
+index e368e5cbb0bdfb181dd258405607b942c6045f57..adabcc70f1c65e0e5ced19607adc88a294497ff2 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -1348,6 +1348,22 @@ void map_shared_cache(const char* guest_dir) {
+@@ -1424,6 +1424,22 @@ void map_shared_cache(const char* guest_dir) {
            fatal("cache template mapping: %s", strerror(errno));
        }
        ILOG(kLoad, "sharing %d private Mac cache data mappings", g_nwr_maps);

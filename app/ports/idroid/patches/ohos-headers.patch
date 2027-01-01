@@ -1,5 +1,5 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index fbdb150fa4290b6915d40f2ad5e0b539e67584f7..e6ffa23c73f88fbbafe49c1c188d676b1336ad3f 100644
+index 85d9915b264ed6eda31fbeaa64b456f1265b9fe9..0b97bfa110971a738e3c098730bd125d35ffeb0c 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
 @@ -4,6 +4,9 @@
@@ -13,7 +13,7 @@ index fbdb150fa4290b6915d40f2ad5e0b539e67584f7..e6ffa23c73f88fbbafe49c1c188d676b
  #include <linux/magic.h>
  #include <netinet/in.h>
 diff --git a/kernel/bsd_net.cpp b/kernel/bsd_net.cpp
-index 1e203296289380961a972cd74e8b1a2c9dd46876..4653708b89d3f8157b46b77f03f110d86ef4ccf1 100644
+index b4da9a33c5a3c3d102d1f025a066d8a39708c31f..0d4d1150971860957ec0f4fbcba8835a9d014017 100644
 --- a/kernel/bsd_net.cpp
 +++ b/kernel/bsd_net.cpp
 @@ -9,6 +9,7 @@
@@ -25,7 +25,7 @@ index 1e203296289380961a972cd74e8b1a2c9dd46876..4653708b89d3f8157b46b77f03f110d8
  #include <linux/filter.h>
  #include <linux/tcp.h>
 diff --git a/kernel/isa_compat.cpp b/kernel/isa_compat.cpp
-index 5d2f543c1a4f9f8dcdca431ec899df716a81b031..d9bf06f419313010273a3b659129cb8d22834967 100644
+index 99c624795bb3dd5410f755f76d54083adfa09340..aa56ad9ae36cc870d1389f952872bc536d73eb5e 100644
 --- a/kernel/isa_compat.cpp
 +++ b/kernel/isa_compat.cpp
 @@ -2,7 +2,9 @@
@@ -39,7 +39,7 @@ index 5d2f543c1a4f9f8dcdca431ec899df716a81b031..d9bf06f419313010273a3b659129cb8d
  #include <sys/random.h>
  #include <sys/uio.h>
 diff --git a/kernel/signals.cpp b/kernel/signals.cpp
-index b3f3244ddd0883c51b32bd7822ee3736831331eb..11d2b767d24edfdebe3b9528a7423bc631862363 100644
+index 32f3c087095fa87d1b9bf6828f42a13c70cc279a..ecbacb39b5083201912de903cff6f63233856c16 100644
 --- a/kernel/signals.cpp
 +++ b/kernel/signals.cpp
 @@ -2,7 +2,10 @@

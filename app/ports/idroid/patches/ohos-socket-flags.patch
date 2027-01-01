@@ -1,5 +1,5 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index 3ac59a7ae7a325900fdfea62469a2a2d1e7877a2..d8ed4f4cc2762c1a8de6ac80af567f7b49fc5de9 100644
+index 744bdae27548138fb8206a662bf1346afe42d224..b2af7e3b081a475c10872dd47653804a5116e5ea 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
 @@ -8,6 +8,7 @@
@@ -10,7 +10,7 @@ index 3ac59a7ae7a325900fdfea62469a2a2d1e7877a2..d8ed4f4cc2762c1a8de6ac80af567f7b
  #include "ohos/cache_pins.h"
  #include "ohos/cache_late.h"
  #include "ohos/cache_data.h"
-@@ -1667,7 +1668,11 @@ template <typename Write, typename SockWrite, typename ShortWrite>
+@@ -1994,7 +1995,11 @@ template <typename Write, typename SockWrite, typename ShortWrite>
  ssize_t nosigpipe_write(int fd, Write op, SockWrite sock_op, ShortWrite short_write) {
    int flags = fcntl(fd, F_GETFL);
    const bool may_block = flags >= 0 && !(flags & O_NONBLOCK);
@@ -22,7 +22,7 @@ index 3ac59a7ae7a325900fdfea62469a2a2d1e7877a2..d8ed4f4cc2762c1a8de6ac80af567f7b
      threads::BlockingGuard bg(may_block);
      return op();
    }
-@@ -1768,9 +1773,15 @@ Sys do_fcntl(const uint64_t* a) {
+@@ -2180,9 +2185,15 @@ Sys do_fcntl(const uint64_t* a) {
        int flags = fcntl(fd, F_GETFL);
        if (flags < 0) return host(flags);
        if (!nosigpipe_fd(fd)) return Sys::fail(d::EINVAL_);
@@ -36,9 +36,9 @@ index 3ac59a7ae7a325900fdfea62469a2a2d1e7877a2..d8ed4f4cc2762c1a8de6ac80af567f7b
        return host(fcntl(fd, F_SETFL, on ? flags | O_NOATIME : flags & ~O_NOATIME));
 +#endif
      }
-     case 0: return duplicated(fd, fcntl(fd, F_DUPFD, static_cast<int>(arg)));
-     case 67: {
-@@ -3215,16 +3226,31 @@ bool resolve_apfs_volume_uuid(const char* bsd, uint8_t out[16]) {
+     case 58: {  // F_CHECK_OPENEVT: report opens of this file to the Mac's AV hooks, which do not exist
+       struct stat st;  // here. The answer is the mark it had: none.
+@@ -3659,16 +3670,31 @@ bool resolve_apfs_volume_uuid(const char* bsd, uint8_t out[16]) {
  }  // namespace
 
  void init_status_lock() {
@@ -71,10 +71,10 @@ index 3ac59a7ae7a325900fdfea62469a2a2d1e7877a2..d8ed4f4cc2762c1a8de6ac80af567f7b
      return Sys::ok();
    };
 diff --git a/kernel/bsd_net.cpp b/kernel/bsd_net.cpp
-index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837ef2d8a34 100644
+index 233eeecc5bf0338dbc86922f34e1d6a03a738e63..5b1f5b79d3e54ca5d31365bc62ac3fe5b0173024 100644
 --- a/kernel/bsd_net.cpp
 +++ b/kernel/bsd_net.cpp
-@@ -49,6 +49,7 @@
+@@ -51,6 +51,7 @@
  #ifdef __OHOS__
  #include "ohos/panel_peer.h"
  #include "ohos/resolve4.h"
@@ -82,7 +82,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
  #endif
  #include "kevent.h"
  #include "log.h"
-@@ -72,6 +73,9 @@ bool net_route_fd(int fd);
+@@ -76,6 +77,9 @@ bool net_route_fd(int fd);
  bool net_lo_reconnect(int fd);
  bool net_ctl_fd(int fd);
  bool local_dgram(int fd);
@@ -92,7 +92,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
  Sys net_ctl_write(int fd, const void* buf, size_t len);
 
  // NetworkLink writes Inet6Address.getHostAddress(), whose zone can be a
-@@ -1700,7 +1704,12 @@ SocketSendMode prepare_socket_send(int fd, int darwin_host_flags, bool dgram) {
+@@ -1741,7 +1745,12 @@ SocketSendMode prepare_socket_send(int fd, int darwin_host_flags, bool dgram) {
        darwin_host_flags | MSG_NOSIGNAL | ((inert || dgram) ? MSG_DONTWAIT : 0);
    const int fl = inert ? -1 : fcntl(fd, F_GETFL);
    const bool suppress_sigpipe =
@@ -106,7 +106,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
    const bool may_block =
        !(host_flags & MSG_DONTWAIT) && (fl >= 0 ? !(fl & O_NONBLOCK) : threads::fd_may_block(fd));
    const bool unconnected_tcp = !inert && !dgram && check_tcp_unconnected(fd);
-@@ -1723,6 +1732,18 @@ void finish_socket_epipe(const SocketSendMode& send_mode, long r) {
+@@ -1764,6 +1773,18 @@ void finish_socket_epipe(const SocketSendMode& send_mode, long r) {
    errno = EPIPE;
  }
 
@@ -125,7 +125,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
  bool fill_random(uint8_t* dst, size_t n) {
    uint8_t tmp[16];
    if (n > sizeof tmp) return false;
-@@ -1903,7 +1924,13 @@ int lo_convert(int fd, uint32_t port) {
+@@ -1945,7 +1966,13 @@ int lo_convert(int fd, uint32_t port) {
      }
    }
    int status = fcntl(fd, F_GETFL);
@@ -139,7 +139,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
    // Set status before publishing any duplicate. Descriptor flags are per fd.
    if (status < 0 || (carry && fcntl(s, F_SETFL, carry) < 0)) {
      int e = errno;
-@@ -1911,6 +1938,15 @@ int lo_convert(int fd, uint32_t port) {
+@@ -1953,6 +1980,15 @@ int lo_convert(int fd, uint32_t port) {
      close(s);
      return d::err(e);
    }
@@ -155,7 +155,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
    g_lo_peers[bound] = 0;
    g_has_loopback = true;
    aliases.insert(aliases.begin(), fd);
-@@ -3287,6 +3323,9 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
+@@ -3468,6 +3504,9 @@ Sys socket_message(int fd, uint64_t addr, int flags, bool receive) {
        if (int e = control_to_host(fd, h.control, h.control_len, control)) return Sys::fail(e);
      }
      const SocketSendMode send_mode = prepare_socket_send(fd, flags, dgram);
@@ -165,7 +165,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
      size_t size = 0;
      for (int32_t i = 0; i < h.count; ++i) size += iovs[i].iov_len;
      if (h.name && !lo_udp && !dgram) {
-@@ -3661,6 +3700,11 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
+@@ -3850,6 +3889,11 @@ Sys accept_socket(int fd, uint64_t dst, uint64_t len) {
      int cflags = fcntl(conn, F_GETFL);
      if (cflags >= 0) fcntl(conn, F_SETFL, cflags | inherit);
    }
@@ -177,7 +177,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
    return Sys::ok(static_cast<uint64_t>(conn));
  }
 
-@@ -4079,6 +4123,10 @@ Sys socket_nosigpipe(int fd, const uint64_t* a, bool get) {
+@@ -4307,6 +4351,10 @@ Sys socket_nosigpipe(int fd, const uint64_t* a, bool get) {
    if (get) {
      int flags = fcntl(fd, F_GETFL);
      if (flags < 0) return Sys::fail(d::err(errno));
@@ -188,7 +188,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
      return option_result(a, (flags & O_NOATIME) ? 1 : 0);
    }
    if (a[4] < sizeof(int)) return Sys::fail(d::EINVAL_);
-@@ -5701,6 +5749,9 @@ Sys net_dgram_write(int fd, iovec* iov, int count) {
+@@ -6033,6 +6081,9 @@ Sys net_dgram_write(int fd, iovec* iov, int count) {
    msg.msg_iov = iov;
    msg.msg_iovlen = count;
    const SocketSendMode send_mode = prepare_socket_send(fd, 0, true);
@@ -198,7 +198,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
    long r = sendmsg(fd, &msg, send_mode.host_flags);
    if (r < 0 && net_lo_reconnect(fd)) r = sendmsg(fd, &msg, send_mode.host_flags);
    finish_socket_epipe(send_mode, r);
-@@ -6351,6 +6402,9 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
+@@ -6697,6 +6748,9 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
        std::vector<uint8_t> control;
        const SocketSendMode send_mode =
            e ? SocketSendMode{} : prepare_socket_send(fd, message_flags(a[3]), dgram);
@@ -208,7 +208,7 @@ index 5aa2a0b6b24a190ea3c86aa6f803fab39af5f978..2f1f8e4e24350c5c48e32f8bb6acd837
        if (!e && a[4] && !dgram) {
          iovec vec{reinterpret_cast<void*>(a[1]), a[2]};
          ssize_t mdns_r = -1;
-@@ -6457,7 +6511,19 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
+@@ -6803,7 +6857,19 @@ bool net_call(int n, const uint64_t* a, Sys* out) {
        *out = accept_socket(fd, a[1], a[2]);
        return true;
      }

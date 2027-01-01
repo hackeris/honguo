@@ -1,8 +1,8 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 6c0041607e199f39f5b1ab193e2b207db4fd1693..16c509ce78bd86a7bfe89f2fa7cc58937710dcff 100644
+index cff4d077a7e182a9b24e518053ebb9c0bc3f5baf..1510a87ad76b271889e9455056e81de0baf4cad3 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
-@@ -976,7 +976,14 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
+@@ -1046,7 +1046,14 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
        // Share a stub allocation across the images of each executable mapping.
  #ifdef __OHOS__
        if (identity::mac()) {
@@ -17,7 +17,7 @@ index 6c0041607e199f39f5b1ab193e2b207db4fd1693..16c509ce78bd86a7bfe89f2fa7cc5893
          continue;
        }
  #endif
-@@ -1359,7 +1366,6 @@ void map_shared_cache(const char* guest_dir) {
+@@ -1438,7 +1445,6 @@ void map_shared_cache(const char* guest_dir) {
      }
    }
    patch_cpu_reads(cpu_reads);
@@ -25,7 +25,7 @@ index 6c0041607e199f39f5b1ab193e2b207db4fd1693..16c509ce78bd86a7bfe89f2fa7cc5893
  #ifdef __OHOS__
    // Some NCP layouts already occupy the high range requested by xzone.
    // Keep those host mappings untouched. Let libmalloc use its own alternate
-@@ -1376,6 +1382,11 @@ void map_shared_cache(const char* guest_dir) {
+@@ -1455,6 +1461,11 @@ void map_shared_cache(const char* guest_dir) {
      patch_pages_words(words);
      ILOG(kLoad, "using alternate macOS allocator layout below %#llx", (unsigned long long)vm::guest_hi());
    }

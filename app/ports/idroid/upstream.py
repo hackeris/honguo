@@ -49,9 +49,16 @@ def inputs(port):
     return base, patches, digest.hexdigest()
 
 
+def copy_revision(source, dest, revision):
+    # A shallow clone can omit a commit that has only been fetched into
+    # origin/main. Always obtain the requested revision from the local source.
+    git(dest, "fetch", "--quiet", "--no-tags", "--update-shallow", "--", str(source), revision)
+
+
 def checkout(source, dest, base):
     git(source, "cat-file", "-e", base + "^{commit}")
     git(source, "clone", "--quiet", "--no-hardlinks", "--no-checkout", "--", str(source), str(dest))
+    copy_revision(source, dest, base)
     git(dest, "switch", "--quiet", "--detach", base)
 
 
@@ -109,6 +116,8 @@ def rebase(port, source, candidate, dest):
         raise ValueError(f"review clone already exists: {dest}")
     git(source, "merge-base", "--is-ancestor", base, candidate)
     checkout(source, dest, base)
+    if candidate != base:
+        copy_revision(source, dest, candidate)
     # These synthetic commits exist only in the review clone.
     git(dest, "config", "--local", "user.name", "Honguo patch review")
     git(dest, "config", "--local", "user.email", "patch-review@localhost")

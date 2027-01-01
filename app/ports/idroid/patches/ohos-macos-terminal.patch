@@ -1,18 +1,18 @@
 diff --git a/kernel/bsd.cpp b/kernel/bsd.cpp
-index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b034b9528 100644
+index 40ebc0517265701734d79ba27c96e81ff0233d7d..12b7462e411218cf7552e8e914adcffec5cd9b1d 100644
 --- a/kernel/bsd.cpp
 +++ b/kernel/bsd.cpp
-@@ -91,6 +91,9 @@
- #include "proc.h"
+@@ -93,6 +93,9 @@
  #include "trap.h"
  #include "vm.h"
+ #include "waiting_call.h"
 +#ifdef __OHOS__
 +#include "ohos/terminal_darwin.h"
 +#endif
  #include "gen/trap_names.inc"
 
  namespace idroid {
-@@ -145,6 +148,13 @@ Sys host(long r) { return r < 0 ? Sys::fail(d::err(errno)) : Sys::ok(static_cast
+@@ -185,6 +188,13 @@ namespace {
 
  // Guest path of an open directory fd (for *at calls): the host path minus the root.
  bool fd_guest_path(int fd, char* out) {
@@ -26,7 +26,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
    char proc[64], host[path::kMax];
    path::format_proc_self_fd(proc, sizeof proc, fd);
    ssize_t n = readlink(proc, host, sizeof host - 1);
-@@ -1005,6 +1015,9 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
+@@ -1217,6 +1227,9 @@ Sys do_open_impl(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode
    const bool destructive = d::open_modifies(lflags);
    if (sandbox::host_path_denied(host_path, destructive)) return Sys::fail(d::EPERM_);
    if ((lflags & O_DIRECTORY) && sandbox::profile_vault_denied(host_path, -1)) return Sys::fail(d::EPERM_);
@@ -36,7 +36,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
    // Under /Volumes, checked with its folder pinned against an attach placing a volume there
    // (pin_volume_path, VolumePin), and opened through that folder (open_name) with nothing held.
    std::optional<VolumePin> pin;
-@@ -1203,9 +1216,13 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
+@@ -1469,9 +1482,13 @@ Sys do_open(ThreadHost* th, int64_t dirfd, uint64_t p, int dflags, int mode) {
  // owner bits while keeping the narrower guest mode in an xattr). Returns 0 or a Darwin errno.
  int access_guest(const char* host_path, int mode, bool use_effective) {
    struct stat st;
@@ -52,7 +52,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
      int e = d::err(errno);
      if (e != d::EACCES_) return e;
    }
-@@ -1238,6 +1255,10 @@ Sys do_stat(const char* host_path, bool follow, uint64_t out, const struct stat*
+@@ -1521,6 +1538,10 @@ Sys do_stat(const char* host_path, bool follow, uint64_t out, const struct stat*
    if (!vm::range_in_guest(out, sizeof(d::stat64_))) return Sys::fail(d::EFAULT_);
    struct stat st;
    int r;
@@ -63,7 +63,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
    if (pre_st) {
      st = *pre_st;
      r = 0;
-@@ -2111,6 +2132,14 @@ void termios_to_linux(const DarwinTermios& dt, struct termios* lt) {
+@@ -2536,6 +2557,14 @@ void termios_to_linux(const DarwinTermios& dt, struct termios* lt) {
  Sys do_ioctl_termios(int fd, uint32_t req, uint64_t arg) {
    if (!arg || !vm::range_in_guest(arg, sizeof(DarwinTermios))) return Sys::fail(d::EFAULT_);
    struct termios lt{};
@@ -78,7 +78,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
    if (tcgetattr(fd, &lt) != 0) return Sys::fail(d::err(errno));
    if (req == 0x40487413u) {  // TIOCGETA
      DarwinTermios dt;
-@@ -2121,6 +2150,12 @@ Sys do_ioctl_termios(int fd, uint32_t req, uint64_t arg) {
+@@ -2546,6 +2575,12 @@ Sys do_ioctl_termios(int fd, uint32_t req, uint64_t arg) {
    if (!copy_in(&dt, arg, sizeof dt)) return Sys::fail(d::EFAULT_);
    termios_to_linux(dt, &lt);
    int act = req == 0x80487415u ? TCSADRAIN : req == 0x80487416u ? TCSAFLUSH : TCSANOW;
@@ -91,7 +91,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
    return tcsetattr(fd, act, &lt) == 0 ? Sys::ok() : Sys::fail(d::err(errno));
  }
 
-@@ -2230,6 +2265,11 @@ void dev_synth_duplicated(int from, int to) {
+@@ -2655,6 +2690,11 @@ void dev_synth_duplicated(int from, int to) {
  // caller must not move the position or write basep then).
  int64_t dev_synth_entries(uint8_t* out, size_t cap, size_t* index, int* err) {
    std::vector<unsigned> ptns;
@@ -103,7 +103,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
    if (DIR* d = opendir("/dev/pts")) {
      while (dirent* e = readdir(d)) {
        unsigned ptn = 0;
-@@ -2274,7 +2314,11 @@ int64_t dev_synth_entries(uint8_t* out, size_t cap, size_t* index, int* err) {
+@@ -2699,7 +2739,11 @@ int64_t dev_synth_entries(uint8_t* out, size_t cap, size_t* index, int* err) {
      char host[32];
      snprintf(host, sizeof host, "/dev/pts/%u", ptns[i]);
      struct stat st;
@@ -116,7 +116,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
      uint8_t* r = out + used;
      uint64_t seek = static_cast<uint64_t>(kDevSynthBase + static_cast<off_t>(i) + 1);
      uint16_t reclen = static_cast<uint16_t>(rec), nl = static_cast<uint16_t>(namlen);
-@@ -2301,6 +2345,9 @@ int64_t dev_synth_entries(uint8_t* out, size_t cap, size_t* index, int* err) {
+@@ -2726,6 +2770,9 @@ int64_t dev_synth_entries(uint8_t* out, size_t cap, size_t* index, int* err) {
  Sys do_ioctl_ldisc(int fd, uint32_t req, uint64_t arg) {
    if (!arg || !vm::range_in_guest(arg, 4)) return Sys::fail(d::EFAULT_);
    struct termios lt{};
@@ -126,7 +126,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
    if (tcgetattr(fd, &lt) != 0) return Sys::fail(d::err(errno));
    if (req == 0x4004741au) {  // TIOCGETD
      int32_t ldisc = 0;       // TTYDISC
-@@ -3061,6 +3108,9 @@ int spawn_open(const char* name, int flags, unsigned mode) {
+@@ -3505,6 +3552,9 @@ int spawn_open(const char* name, int flags, unsigned mode) {
      errno = EBUSY;
      return -1;
    }
@@ -136,7 +136,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
    const int fd = checked_write_open(name, flags, mode, created);
    if (fd >= 0 && created) event_created(name);
    if (fd >= 0) {
-@@ -4004,6 +4054,11 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+@@ -4684,6 +4734,11 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
        const int fd = static_cast<int>(a[0]);
        threads::BlockingGuard bg(threads::fd_may_block(fd));
        if (const uint64_t watcher = fsevents::watcher(fd)) return read_watcher(watcher, fd, a[1], a[2], copy_out);
@@ -145,10 +145,10 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
 +      ssize_t bytes;
 +      if (pty::readInput(fd, &part, 1, bytes, copy_out)) return transfer(fd, false, host(bytes));
 +#endif
-       auto do_read = [&] {
-         return pthread_cancel::use_cancel_syscall()
-                    ? static_cast<ssize_t>(pthread_cancel::raw_or_cancel(
-@@ -4113,6 +4168,10 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+       const iovec iov{gp<void>(a[1]), a[2]};
+       if (!prepare_datagram(fd, &iov, 1, 0)) return Sys::fail(d::EAGAIN_);
+       prepare_file_read(fd, &iov, 1, nullptr);
+@@ -4805,6 +4860,10 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
        if (int e = copy_guest_iovecs(a[1], cnt, iovs, 1024)) return Sys::fail(e);
        threads::BlockingGuard bg(threads::fd_may_block(fd));
        if (const uint64_t watcher = fsevents::watcher(fd)) return readv_watcher(watcher, fd, iovs, cnt);
@@ -156,10 +156,10 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
 +      ssize_t bytes;
 +      if (pty::readInput(fd, iovs, cnt, bytes, copy_out)) return transfer(fd, false, host(bytes));
 +#endif
+       if (!prepare_datagram(fd, iovs, cnt, 0)) return Sys::fail(d::EAGAIN_);
+       prepare_file_read(fd, iovs, cnt, nullptr);
        auto do_readv = [&] {
-         return pthread_cancel::use_cancel_syscall()
-                    ? static_cast<ssize_t>(pthread_cancel::raw_or_cancel(
-@@ -4350,6 +4409,9 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+@@ -5048,6 +5107,9 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
        int fd = static_cast<int>(a[0]);
        struct stat st;
        if (fstat(fd, &st) != 0) return Sys::fail(d::err(errno));
@@ -169,7 +169,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
        // Resolve the fd's host path once: reused for disk detection, immutable-system
        // xattr skipping, default_owner, and volume_dev (instead of three readlinks).
        char hp_buf[path::kMax];
-@@ -4561,6 +4623,10 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
+@@ -5263,6 +5325,10 @@ Sys bsd(Ctx& c, int n, const uint64_t* a) {
          return do_ioctl_termios(fd, req, a[2]);
        if (req == 0x4004741au || req == 0x8004741bu)  // TIOCGETD, TIOCSETD
          return do_ioctl_ldisc(fd, req, a[2]);
@@ -181,7 +181,7 @@ index a7e3fc37ee3565c00049b30902a8a757f297c905..f089a3bb98bdefe053c31361c76de84b
          struct winsize ws{};
          if (ioctl(fd, 0x5413, &ws) != 0) return Sys::fail(d::err(errno));
 diff --git a/kernel/bsd_fs.cpp b/kernel/bsd_fs.cpp
-index 6451e97c90006ce5ab2f32d03c2d2e4b66edf52b..b4f3dc1a9745a80c5a876283e920b14497ca5227 100644
+index b706b770e1b675ce30b1452cbafd0ecbf05ba379..6bc6d0ad91228bcd6cc4d056883aaed143d80ff7 100644
 --- a/kernel/bsd_fs.cpp
 +++ b/kernel/bsd_fs.cpp
 @@ -4,6 +4,9 @@
@@ -194,12 +194,12 @@ index 6451e97c90006ce5ab2f32d03c2d2e4b66edf52b..b4f3dc1a9745a80c5a876283e920b144
  #include <vector>
  #include <poll.h>
  #include <dirent.h>
-@@ -973,8 +976,14 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
-   const char* name = strrchr(guest_path, '/');
-   name = name && name[1] ? name + 1 : guest_path;
-   int r;
+@@ -1074,8 +1077,14 @@ Sys do_getattrlist(const char* host_path, const char* guest_path, uint64_t alist
+   const uint64_t ino = identity_only ? path::cached_sealed_directory_inode(guest_path) : 0;
+   // A descriptor (including a document ID pin) takes precedence over the path walk.
+   int r = 0;
 -  if (fd >= 0) r = fstat(fd, &st);
--  else r = nofollow ? lstat(host_path, &st) : stat(host_path, &st);
+-  else if (lookup && lookup->have_st) st = lookup->st;
 +  if (fd >= 0) {
 +    r = fstat(fd, &st);
 +#ifdef __OHOS__
@@ -207,23 +207,23 @@ index 6451e97c90006ce5ab2f32d03c2d2e4b66edf52b..b4f3dc1a9745a80c5a876283e920b144
 +  } else if (honguo::terminal::statPath(host_path, st)) {
 +    r = 0;
 +#endif
-+  } else r = nofollow ? lstat(host_path, &st) : stat(host_path, &st);
-   if (r != 0) return Sys::fail(d::err(errno));
-   if (dir_only && !S_ISDIR(st.st_mode)) return Sys::fail(d::ENOTDIR_);
-   bool need_owner = (common & (0x8000u | 0x10000u)) != 0;
++  } else if (lookup && lookup->have_st) st = lookup->st;
+   else if (ino) {
+     st = {};
+     st.st_mode = S_IFDIR;
 diff --git a/kernel/fileport.cpp b/kernel/fileport.cpp
-index 17a14661b1fe0aa77b349ce9860e0d5b26e4de40..4d113d36f6f7bb4826269754e3f28badceae168b 100644
+index 9ba36dcda35003f25533c3d65cc8ff77559bcb58..68d1ab13197317a9d6259d7c568b1d789f005402 100644
 --- a/kernel/fileport.cpp
 +++ b/kernel/fileport.cpp
-@@ -3,6 +3,7 @@
- #include "fileport.h"
+@@ -4,6 +4,7 @@
+ #include "fileport_io.h"
  #ifdef __OHOS__
  #include "ohos/cache_image.h"
 +#include "ohos/terminal.h"
  #endif
 
  #include <fcntl.h>
-@@ -308,6 +309,9 @@ bool raise_open_files(rlimit& was, rlimit& now) {
+@@ -310,6 +311,9 @@ bool raise_open_files(rlimit& was, rlimit& now) {
  // reserve descriptors actually allocated, not the entire high range.
  bool is_endpoint(int fd) {
    if (fd < kPrivate) return false;
@@ -233,7 +233,7 @@ index 17a14661b1fe0aa77b349ce9860e0d5b26e4de40..4d113d36f6f7bb4826269754e3f28bad
    if (fd == client || fd == server || fd == added) return true;
    for (unsigned i = 0; i < nshared; ++i)
      if (fd == shared[i].send || fd == shared[i].receive) return true;
-@@ -380,9 +384,15 @@ void init(bool try_pidfd) {
+@@ -381,9 +385,15 @@ void init(bool try_pidfd) {
  void before_fork() {
    local_lock.lock();
    if (server >= 0) server_lock.lock();
@@ -249,7 +249,7 @@ index 17a14661b1fe0aa77b349ce9860e0d5b26e4de40..4d113d36f6f7bb4826269754e3f28bad
    if (server >= 0) {
      if (child) {
        close(server);
-@@ -479,6 +489,9 @@ int copy(uint64_t key, bool* duplicated, int exec_slot) {
+@@ -483,6 +493,9 @@ int copy(uint64_t key, bool* duplicated, int exec_slot) {
    if (duplicated) *duplicated = false;
    std::lock_guard<std::mutex> lock(local_lock);
    auto finish = [](int fd) {
@@ -260,10 +260,10 @@ index 17a14661b1fe0aa77b349ce9860e0d5b26e4de40..4d113d36f6f7bb4826269754e3f28bad
      return fd;
    };
 diff --git a/kernel/main.cpp b/kernel/main.cpp
-index 0ee6724f061652d2a987383158f5720e34c19475..7f807d63efbfe22310b65545b33e2b2398dc0dcb 100644
+index b82b3856b6518389e07c91699467826eb2244116..277ff6bdba8e2e75204c6678dc81e8d10c96e39e 100644
 --- a/kernel/main.cpp
 +++ b/kernel/main.cpp
-@@ -31,6 +31,9 @@
+@@ -35,6 +35,9 @@
  #include "device_id.h"
  #include "diskimage.h"
  #include "fileport.h"
@@ -273,7 +273,7 @@ index 0ee6724f061652d2a987383158f5720e34c19475..7f807d63efbfe22310b65545b33e2b23
  #include "fsevents.h"
  #include "sensors.h"
  #include "gpu.h"
-@@ -404,6 +407,12 @@ int main(int argc, char** argv) {
+@@ -440,6 +443,12 @@ int main(int argc, char** argv) {
    sysv_shm::init();
    proc::load_tweak_daemons();
    fileport::init();
@@ -284,10 +284,10 @@ index 0ee6724f061652d2a987383158f5720e34c19475..7f807d63efbfe22310b65545b33e2b23
 +    logf("terminal: relay unavailable");
 +#endif
    fsevents::init();
+   calendar::watch();  // after fileport::init, whose descriptors have fixed places
    if (darwin::g_macos_ssv) tcp_endpoints::init();
-   memobj::init();
 diff --git a/kernel/proc.cpp b/kernel/proc.cpp
-index 055a45f3edca21aecf72f76acac486b21cdd2d3e..44f0c27bf1c345d45b34f0ef4c3139fb2fddb077 100644
+index 3877adc11b791be430018f380148688421ff3e55..1afd4512d62188d91a1969dadaa682278d25b0f9 100644
 --- a/kernel/proc.cpp
 +++ b/kernel/proc.cpp
 @@ -14,6 +14,7 @@
@@ -298,7 +298,7 @@ index 055a45f3edca21aecf72f76acac486b21cdd2d3e..44f0c27bf1c345d45b34f0ef4c3139fb
  #ifdef HONGUO_DEBUG_FAULTS
  #include "ohos/launch_clock.h"
  #include "ohos/footprint.h"
-@@ -1166,6 +1167,16 @@ static void write_oom_score_adj(pid_t host, int score) {
+@@ -1310,6 +1311,16 @@ static void write_oom_score_adj(pid_t host, int score) {
    close(fd);
  }
 
@@ -315,7 +315,7 @@ index 055a45f3edca21aecf72f76acac486b21cdd2d3e..44f0c27bf1c345d45b34f0ef4c3139fb
  void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_cap, int argc,
                         const char* const* argv, bool own_responsibility) {
    ExecImage img = {};
-@@ -1207,8 +1218,15 @@ void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_
+@@ -1351,8 +1362,15 @@ void record_exec_image(const char* gpath, char* canonical_out, size_t canonical_
        ++me.argc;
      }
      // Here, for pid_suspend may already hold this process, and sets this under the same lock.
@@ -332,7 +332,7 @@ index 055a45f3edca21aecf72f76acac486b21cdd2d3e..44f0c27bf1c345d45b34f0ef4c3139fb
    if (canonical_out && canonical_cap) snprintf(canonical_out, canonical_cap, "%s", stored);
  }
 
-@@ -5503,7 +5521,7 @@ void signal_self(int dsig) {
+@@ -5945,7 +5963,7 @@ void signal_self(int dsig) {
  }
 
  // kill(pid, signum, posix)
@@ -341,15 +341,15 @@ index 055a45f3edca21aecf72f76acac486b21cdd2d3e..44f0c27bf1c345d45b34f0ef4c3139fb
    int32_t gpid = static_cast<int32_t>(a[0]);
    int dsig = static_cast<int>(a[1]);
    // Signal numbers are 0..31. Anything else is refused before the target is looked at, so a
-@@ -5529,6 +5547,7 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
+@@ -5971,6 +5989,7 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
          // An unpublished fork/spawn reservation is not a member yet. An exited process is
          // one until it is reaped, but is not signalled.
-         if (!p.used || p.pgid != target_gpgid || (!p.exited && p.host_pid <= 0)) continue;
+         if (!p.used || p.pgid != target_gpgid) continue;
 +        if (tty_session && tty_session != p.sid) continue;
-         exists = true;
-         // XNU leaves pid 1 out of a group signal, even its own, and checks each member against
-         // the sending process's credentials, not an identity the calling thread assumed.
-@@ -5611,6 +5630,29 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
+         if (!p.exited && p.host_pid <= 0) {
+           p.cont_owed |= sig == SIGCONT && may_signal_locked(p, self().cred, dsig);
+           continue;
+@@ -6057,6 +6076,29 @@ trap::Sys kill(trap::Ctx& c, const uint64_t* a) {
    return trap::Sys::ok();
  }
 
@@ -379,7 +379,7 @@ index 055a45f3edca21aecf72f76acac486b21cdd2d3e..44f0c27bf1c345d45b34f0ef4c3139fb
  bool exec_of(int32_t pid, char* path, size_t path_cap, uint32_t* argc, char* out, size_t cap,
               size_t* len) {
    shm::Hold h(g->lock);
-@@ -6214,13 +6256,13 @@ trap::Sys pid_suspend_resume(int32_t pid, bool suspend) {
+@@ -6698,13 +6740,13 @@ trap::Sys pid_suspend_resume(int32_t pid, bool suspend) {
                                   .count();
        p->held_since_ns = now_ns > 0 ? now_ns : 1;
        __atomic_store_n(&p->hold.held, 1, __ATOMIC_RELEASE);
@@ -398,10 +398,10 @@ index 055a45f3edca21aecf72f76acac486b21cdd2d3e..44f0c27bf1c345d45b34f0ef4c3139fb
        __atomic_store_n(&p->hold.held, 0, __ATOMIC_RELEASE);
        shm::wake_all(&p->hold.seq);
 diff --git a/kernel/proc.h b/kernel/proc.h
-index 9d24899dde8359d3ccc7dfb9465d2fe6fde00699..8b45c6459ad0d092524652fea9d84309a9d73a96 100644
+index 659e5c5317435b520f2c90e460142a51d525a631..d2687e89a9a18947a472b82d9cf39bfd906e9412 100644
 --- a/kernel/proc.h
 +++ b/kernel/proc.h
-@@ -34,6 +34,10 @@ void* shared_slot(const char* name, size_t size);
+@@ -37,6 +37,10 @@ void* shared_slot(const char* name, size_t size);
  // numbered kMaxPtys and above, and one not granted, are the caller's own.
  inline constexpr unsigned kMaxPtys = 1024;
  void set_pty_owner(unsigned n, uint32_t uid);

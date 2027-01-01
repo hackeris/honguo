@@ -1,5 +1,5 @@
 diff --git a/guest/panel/mac-input.c b/guest/panel/mac-input.c
-index 7a95358fb338102259e282ee67381ea6175c4e02..bee335a6c8b1fb0bbc5e92049b732737e2eeb3fe 100644
+index 158d96cbcec2ff0f206d29e913dc87024ca8139d..985e8becc7dbb3df6692372a791a2070dbddb146 100644
 --- a/guest/panel/mac-input.c
 +++ b/guest/panel/mac-input.c
 @@ -1,6 +1,10 @@
@@ -13,15 +13,15 @@ index 7a95358fb338102259e282ee67381ea6175c4e02..bee335a6c8b1fb0bbc5e92049b732737
  #include <ApplicationServices/ApplicationServices.h>
  #include <Carbon/Carbon.h>
  #include <CoreFoundation/CoreFoundation.h>
-@@ -13,6 +17,7 @@
- #include <sys/time.h>
+@@ -12,6 +16,7 @@
+ #include <sys/stat.h>
  #include <sys/un.h>
  #include <unistd.h>
 +#endif
 
- static CFFileDescriptorRef client;
- enum { kPendingLimit = 3 };  // One each for input source, clipboard and menu queries.
-@@ -33,7 +38,7 @@ static bool selected(TISInputSourceRef source) {
+ #include "mac_input_io.h"
+
+@@ -34,7 +39,7 @@ static bool selected(TISInputSourceRef source) {
 
  // Keep the run loop available for TIS notifications and other clients.
  static bool later(double delay, CFRunLoopTimerCallBack callback) {
@@ -30,7 +30,7 @@ index 7a95358fb338102259e282ee67381ea6175c4e02..bee335a6c8b1fb0bbc5e92049b732737
    if (!transition) return false;
    CFRunLoopAddTimer(CFRunLoopGetMain(), transition, kCFRunLoopDefaultMode);
    return true;
-@@ -126,7 +131,7 @@ static void changed(CFNotificationCenterRef center, void *observer, CFStringRef
+@@ -127,7 +132,7 @@ static void changed(CFNotificationCenterRef center, void *observer, CFStringRef
  }
 
  static CFFileDescriptorRef watch(int fd, CFFileDescriptorCallBack callback) {
@@ -39,7 +39,7 @@ index 7a95358fb338102259e282ee67381ea6175c4e02..bee335a6c8b1fb0bbc5e92049b732737
    if (!ref) {
      close(fd);
      return NULL;
-@@ -278,7 +283,7 @@ int main(void) {
+@@ -275,7 +280,7 @@ int main(void) {
    if (bind(fd, (struct sockaddr *)&addr, sizeof(addr)) ||
        listen(fd, kPendingLimit) || !watch(fd, connected))
      return 1;
@@ -48,3 +48,26 @@ index 7a95358fb338102259e282ee67381ea6175c4e02..bee335a6c8b1fb0bbc5e92049b732737
                                    kTISNotifySelectedKeyboardInputSourceChanged, NULL,
                                    CFNotificationSuspensionBehaviorDeliverImmediately);
    CFRunLoopRun();
+diff --git a/guest/panel/mac_input_io.h b/guest/panel/mac_input_io.h
+index e2f6d253035465b9711848d1fe4135148561cc33..b6f5071ebdcf20b5ce65f3692e2fc137a8b8b66f 100644
+--- a/guest/panel/mac_input_io.h
++++ b/guest/panel/mac_input_io.h
+@@ -1,6 +1,7 @@
+ // SPDX-License-Identifier: GPL-3.0-or-later
+ #pragma once
+
++#ifndef HONGUO_MAC_INPUT
+ #include <errno.h>
+ #include <fcntl.h>
+ #include <limits.h>
+@@ -12,6 +13,10 @@
+ #include <sys/time.h>
+ #include <time.h>
+ #include <unistd.h>
++#else
++#include "mac_input_abi.h"
++#include <limits.h>
++#endif
+
+ static inline int64_t mac_input_monotonic_us(void) {
+   struct timespec now;
