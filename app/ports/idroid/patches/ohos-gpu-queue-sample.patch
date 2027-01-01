@@ -1,5 +1,5 @@
 diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
-index f9a28c222510ca24fc6ca6166daa460be3e0eb52..faccd24d48b4fb6e689515e14f7e637ffec9f463 100644
+index 90937f50b3bcaab640b0f91e115d2026d19a29de..4b04476baba895f58be7987e3cad6d75b3340ad7 100644
 --- a/gpu/host/gpu-host.cpp
 +++ b/gpu/host/gpu-host.cpp
 @@ -108,6 +108,9 @@
@@ -55,7 +55,7 @@ index f9a28c222510ca24fc6ca6166daa460be3e0eb52..faccd24d48b4fb6e689515e14f7e637f
    // SIGUSR1: where every client's rings stand, for a guest that waits and is not answered.
    void dump() {
      uint64_t raised = 0;
-@@ -5900,7 +5939,7 @@ class Host {
+@@ -5910,7 +5949,7 @@ class Host {
  #ifdef __OHOS__
  // The IPC native child only uses the system Vulkan loader. Its owner
  // provides a private socket and controls the service lifetime by fd.
@@ -64,7 +64,7 @@ index f9a28c222510ca24fc6ca6166daa460be3e0eb52..faccd24d48b4fb6e689515e14f7e637f
    constexpr uint64_t surface_ram_mib = 1024;
    g_frame_hint = false;
  #else
-@@ -6183,13 +6222,20 @@ int main(int argc, char** argv) {
+@@ -6193,13 +6232,20 @@ int main(int argc, char** argv) {
  #endif
    say("listening on %s", path);
    // A missing eventfd leaves the original startup and QueueCreate scans in place.

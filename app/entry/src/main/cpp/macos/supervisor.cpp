@@ -318,6 +318,9 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
 #endif
         if (int error = desktopMemory(monitor, report, &log, true)) return error;
     }
+#ifdef HONGUO_TEST_ROOT
+    if (request.mode == Mode::Fixture) log.diagnostics.beginTrace(std::string(dir) + "/honguo-fixture.log");
+#endif
     cache_text::Session textCache(request.mode == Mode::Desktop, detailed);
     const pid_t owner = getpid();
     const pid_t pid = fork();

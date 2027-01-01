@@ -11,7 +11,7 @@ index e25cea9b641587a572279c54162f708e55a8160b..75264599211dc56d9f4db13782bdaebb
      include("${HONGUO_HOST_INCLUDE}/ohos/links.cmake")
      honguo_guest_links(ikernel)
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 8b1524454dc04d6ffb69f367da2fc0c522250cfb..cff4d077a7e182a9b24e518053ebb9c0bc3f5baf 100644
+index 8b1524454dc04d6ffb69f367da2fc0c522250cfb..137c66603648a6fe5e5a26e2a230c84006a35f92 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
 @@ -9,6 +9,7 @@
@@ -22,7 +22,7 @@ index 8b1524454dc04d6ffb69f367da2fc0c522250cfb..cff4d077a7e182a9b24e518053ebb9c0
  #include "fileport.h"
  #endif
 
-@@ -1438,6 +1439,23 @@ void map_shared_cache(const char* guest_dir) {
+@@ -1438,6 +1439,25 @@ void map_shared_cache(const char* guest_dir) {
    }
    patch_cpu_reads(cpu_reads);
    patch_tsd_reads(dirfd(d), tsd_text);
@@ -30,7 +30,9 @@ index 8b1524454dc04d6ffb69f367da2fc0c522250cfb..cff4d077a7e182a9b24e518053ebb9c0
 +  // Some NCP layouts already occupy the high range requested by xzone.
 +  // Keep those host mappings untouched. Let libmalloc use its own alternate
 +  // layout, as in fwprep's macCodePatches, only in the private executable view.
-+  if (identity::mac() && vm::guest_hi() < vm::kGuestHiMax) {
++  // A cache with no executable mappings (the built-in fixture) has no
++  // libmalloc to relocate.
++  if (identity::mac() && g_nexec_maps > 0 && vm::guest_hi() < vm::kGuestHiMax) {
 +    using namespace honguo::allocator;
 +    static_assert(sizeof uuid == sizeof g_cache.uuid && !(site & 3));
 +    if (memcmp(g_cache.uuid, uuid, sizeof uuid) ||

@@ -1,5 +1,5 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index e368e5cbb0bdfb181dd258405607b942c6045f57..adabcc70f1c65e0e5ced19607adc88a294497ff2 100644
+index 0449610c4dbe2751c700987284297d93b5d64777..8c9088951d6941722db3094f16c219fb00945837 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
 @@ -1424,6 +1424,22 @@ void map_shared_cache(const char* guest_dir) {

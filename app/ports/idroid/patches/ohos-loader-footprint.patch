@@ -1,5 +1,5 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 1510a87ad76b271889e9455056e81de0baf4cad3..b8f9dbfe27a484ea9afc2d9686e767e54c2433ed 100644
+index 5b7d951cf9952ce1635e1f7cab2091d2343d5560..7cc528870db7c5897dd68f9e73bee19cda8f2392 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
 @@ -9,6 +9,7 @@
@@ -44,7 +44,7 @@ index 1510a87ad76b271889e9455056e81de0baf4cad3..b8f9dbfe27a484ea9afc2d9686e767e5
    make_dynamic_region(guest_dir);
    {
      char soft_stamp[path::kMax];
-@@ -1465,6 +1472,7 @@ void map_shared_cache(const char* guest_dir) {
+@@ -1467,6 +1474,7 @@ void map_shared_cache(const char* guest_dir) {
    patch_tsd_reads(dirfd(d), tsd_text);
  #ifdef __OHOS__
    honguo::cache_text::finishThreadReads();
@@ -52,7 +52,7 @@ index 1510a87ad76b271889e9455056e81de0baf4cad3..b8f9dbfe27a484ea9afc2d9686e767e5
    ILOG(kLoad, "deferred %zu indexed TSD reads", honguo::cache_text::readCount);
  #endif
    closedir(d);
-@@ -1493,6 +1501,9 @@ void map_shared_cache(const char* guest_dir) {
+@@ -1495,6 +1503,9 @@ void map_shared_cache(const char* guest_dir) {
        publish_wr_cache();
        g_cache_ready = true;
        build_cache_index();

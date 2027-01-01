@@ -1,5 +1,5 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index ae6d2c6b9e59fd8305a7735a7099c637d472058c..7be687ec99dbe167c236b9b1c636cb758b2c8554 100644
+index c7dbd251fdc62f566d5853ac4a6fdc6af26577df..56ab9e72373cd496b0209bcdb0c1cf13d4f2fa8a 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
 @@ -9,6 +9,7 @@

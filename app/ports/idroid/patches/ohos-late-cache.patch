@@ -77,7 +77,7 @@ index e0ebcf1ffa1ef88dfdbb4c12fce6eaa002598202..761d6590d8c85dce2e8e6dd4c4e314dd
    if (fd == client || fd == server || fd == added) return true;
    for (unsigned i = 0; i < nshared; ++i)
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index a03c339cda6b07b3c5db31fc419f0b15560ff92c..bc94da48981b993dacd1ed0a059423a7d15439c9 100644
+index fc7a07064618091b73f2aa0beff9ff115fe53e17..c16fc570cf19127410bbeb026e1f953b4c3804af 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
 @@ -12,6 +12,8 @@
@@ -127,7 +127,7 @@ index a03c339cda6b07b3c5db31fc419f0b15560ff92c..bc94da48981b993dacd1ed0a059423a7
    honguo::cache_text::reset();
    honguo::cache_image::reset();
    honguo::traceFootprint("entry");
-@@ -1722,26 +1730,29 @@ bool is_pacga_branch(uint64_t site, uint32_t insn) {
+@@ -1724,26 +1732,29 @@ bool is_pacga_branch(uint64_t site, uint32_t insn) {
  }
 
  #ifdef __OHOS__
@@ -161,7 +161,7 @@ index a03c339cda6b07b3c5db31fc419f0b15560ff92c..bc94da48981b993dacd1ed0a059423a7
        fatal("refreshing immutable linkedit pages: %s", strerror(e));
    }
  #ifdef HONGUO_DEBUG_FAULTS
-@@ -1755,7 +1766,29 @@ static void refresh_cache_text(bool at_startup) {
+@@ -1757,7 +1768,29 @@ static void refresh_cache_text(bool at_startup) {
  void after_cache_initialization() {
    if (!honguo::cache_text::startup.claim(::gettid()) || !g_cache_ready || !lone_guest_thread()) return;
    honguo::cache_text::Guard guard;
@@ -192,7 +192,7 @@ index a03c339cda6b07b3c5db31fc419f0b15560ff92c..bc94da48981b993dacd1ed0a059423a7
  }
  #endif
 
-@@ -1763,6 +1796,7 @@ void reset_and_map_shared_cache(const char* guest_dir) {
+@@ -1765,6 +1798,7 @@ void reset_and_map_shared_cache(const char* guest_dir) {
    g_cc_check_end = 0;
    g_cc_checked.store(false, std::memory_order_relaxed);
  #ifdef __OHOS__

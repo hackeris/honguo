@@ -309,6 +309,15 @@ HarmonyOS 的输出位于 `entry/src/main/cpp/macos/audio_link.cpp`，使用 OHA
 `tests/audio_stream.cpp` 覆盖协议、音频队列、中断和空闲策略，无法验证真机渲染器。
 真机验收需在两个配置下分别用终端播放低电平测试样本，核对退出状态、非零帧和设备播放位置。
 
+### 来宾时间变化通知
+
+鸿蒙内核中，使用 `TFD_TIMER_CANCEL_ON_SET` 监视系统时间会让来宾进程退出时卡在内核。
+绝对定时器到期时间缩短到一天后仍可复现。鸿蒙运行时按秒比较实时时钟、启动时钟及
+单调时钟，发现系统时间变化或从休眠恢复后，继续通过上游 Mach 通知上报。
+10 毫秒以下的偏移视作采样误差，`HOST_NOTIFY_CALENDAR_SET` 沿用上游 100 毫秒阈值。
+升级时对照 `kernel/calendar.cpp` 和 `kernel/ipc.cpp`，在 Pad 上重复运行 `ikernel-cli`，
+核对实际退出码及宿主进程回收。
+
 ### 来宾网络与套接字
 
 `ohos-resolve4.patch` 把 `net.idroid.resolve4` 的宿主查询交给鸿蒙 `getaddrinfo`。

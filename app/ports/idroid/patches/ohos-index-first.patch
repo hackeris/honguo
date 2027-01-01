@@ -1,5 +1,5 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index b8f9dbfe27a484ea9afc2d9686e767e54c2433ed..ae66d9e985cc060727c55bf4c33b6f1e6eb04d24 100644
+index 7cc528870db7c5897dd68f9e73bee19cda8f2392..9b6001ef72b57c382bb152ee83315c7628aba947 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
 @@ -1040,10 +1040,11 @@ void patch_tsd_sites(TSDSites& patches, vm::Range mapping = {}) {
@@ -72,7 +72,7 @@ index b8f9dbfe27a484ea9afc2d9686e767e54c2433ed..ae66d9e985cc060727c55bf4c33b6f1e
  #ifdef __OHOS__
    honguo::traceFootprint("headers");
  #endif
-@@ -1469,7 +1492,7 @@ void map_shared_cache(const char* guest_dir) {
+@@ -1471,7 +1494,7 @@ void map_shared_cache(const char* guest_dir) {
      ILOG(kLoad, "using alternate macOS allocator layout below %#llx", (unsigned long long)vm::guest_hi());
    }
  #endif

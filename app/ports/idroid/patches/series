@@ -64,3 +64,4 @@ ohos-resolve4.patch
 ohos-socket-flags.patch
 ohos-shm-ownership.patch
 ohos-shm-head-recovery.patch
+ohos-calendar.patch

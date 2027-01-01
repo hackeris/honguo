@@ -23,7 +23,7 @@ index 210ad1526987743be59ba8911e88ed8f78335fd6..5b119af0abb2321fcbfd722f36a5c4b2
          memobj::on_protect(addr, len, prot);
          memobj::bump_maps_gen();
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index 7be687ec99dbe167c236b9b1c636cb758b2c8554..edd0baca5760ac91f115f3db8f9d33ffaf8247ce 100644
+index 56ab9e72373cd496b0209bcdb0c1cf13d4f2fa8a..a9a009075b1cee6751e9ab259379189f5b41f107 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
 @@ -427,8 +427,8 @@ void map_cache_file(const char* host_path, bool first) {

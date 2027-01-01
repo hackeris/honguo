@@ -1,0 +1,94 @@
+diff --git a/kernel/calendar.cpp b/kernel/calendar.cpp
+index bc0083d61a7be7439e049e944d3fcefc3e8428cd..3c240486ce1b6cffe9b4022366db59f5c0d5e4c6 100644
+--- a/kernel/calendar.cpp
++++ b/kernel/calendar.cpp
+@@ -30,6 +30,49 @@ int64_t now_ns(clockid_t clock) {
+   return ts.tv_sec * 1'000'000'000ll + ts.tv_nsec;
+ }
+
++void notify_change(int64_t step) {
++  ipc::host_notify(kChange);
++  if (step > -kStepNs && step < kStepNs) return;
++  logf("ikernel: the host's clock was set (%+lld ms)", static_cast<long long>(step / 1'000'000));
++  ipc::host_notify(kSet);
++}
++
++#ifdef __OHOS__
++// A CANCEL_ON_SET timerfd leaves the OHOS process in kernel teardown on
++// exit. Use the same clock offsets without a timerfd. Foreground clock
++// changes and resume can be delayed up to one sample; ignore offsets
++// below 10 ms here to avoid treating sampling jitter as a clock change.
++struct Offsets {
++  int64_t calendar;
++  int64_t suspend;
++};
++
++Offsets clock_offsets() {
++  return {boot_time(now_ns), boot_time([](clockid_t clock) {
++    return now_ns(clock == CLOCK_REALTIME ? CLOCK_MONOTONIC : clock);
++  })};
++}
++
++void* watch_main(void*) {
++  constexpr int64_t kMinChangeNs = 10'000'000;
++  auto previous = clock_offsets();
++  while (true) {
++    timespec delay{1, 0};
++    while (nanosleep(&delay, &delay) < 0) {
++      if (errno != EINTR) return nullptr;
++    }
++    const auto now = clock_offsets();
++    const int64_t step = now.calendar - previous.calendar;
++    const int64_t suspend = now.suspend - previous.suspend;
++    if (step >= kMinChangeNs || step <= -kMinChangeNs) {
++      notify_change(step);
++    } else if (suspend >= kMinChangeNs || suspend <= -kMinChangeNs) {
++      ipc::host_notify(kChange);
++    }
++    previous = now;
++  }
++}
++#else
+ void* watch_main(void* arg) {
+   const int fd = static_cast<int>(reinterpret_cast<intptr_t>(arg));
+   int64_t was = boot_time(now_ns);
+@@ -41,10 +84,7 @@ void* watch_main(void* arg) {
+     const int64_t is = boot_time(now_ns);
+     const int64_t step = is - was;
+     was = is;
+-    ipc::host_notify(kChange);
+-    if (step > -kStepNs && step < kStepNs) continue;
+-    logf("ikernel: the host's clock was set (%+lld ms)", static_cast<long long>(step / 1'000'000));
+-    ipc::host_notify(kSet);
++    notify_change(step);
+   }
+   logf("ikernel: no longer watching the host's clock (errno %d)", errno);
+   Hold hold(trap::g_open_lock);
+@@ -53,9 +93,19 @@ void* watch_main(void* arg) {
+   return nullptr;
+ }
+
++#endif
++
+ }  // namespace
+
+ void watch() {
++#ifdef __OHOS__
++  pthread_t thread;
++  const int err = create_host_thread(&thread, nullptr, watch_main, nullptr);
++  if (err) {
++    logf("ikernel: cannot watch the host's clock (errno %d)", err);
++    return;
++  }
++#else
+   Hold hold(trap::g_open_lock);
+   // A timer that is never due. Setting the clock ends the read with ECANCELED.
+   int fd = timerfd_create(CLOCK_REALTIME, TFD_CLOEXEC);
+@@ -76,6 +126,7 @@ void watch() {
+     return;
+   }
+   trap::g_clock_fd = fd;
++#endif
+   pthread_detach(thread);
+ }
+

@@ -1,5 +1,5 @@
 diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
-index faccd24d48b4fb6e689515e14f7e637ffec9f463..bbb465baaff1bf7883c09481c4323d0454d842e2 100644
+index 4b04476baba895f58be7987e3cad6d75b3340ad7..650c7fe703593c9345c3f8d51dd5b812e2f04335 100644
 --- a/gpu/host/gpu-host.cpp
 +++ b/gpu/host/gpu-host.cpp
 @@ -1642,8 +1642,33 @@ class Host {

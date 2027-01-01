@@ -1,5 +1,5 @@
 diff --git a/kernel/loader.cpp b/kernel/loader.cpp
-index cff4d077a7e182a9b24e518053ebb9c0bc3f5baf..1510a87ad76b271889e9455056e81de0baf4cad3 100644
+index 137c66603648a6fe5e5a26e2a230c84006a35f92..5b7d951cf9952ce1635e1f7cab2091d2343d5560 100644
 --- a/kernel/loader.cpp
 +++ b/kernel/loader.cpp
 @@ -1046,7 +1046,14 @@ void patch_tsd_reads(int dir, const std::vector<vm::Range>& legacy) {
@@ -25,7 +25,7 @@ index cff4d077a7e182a9b24e518053ebb9c0bc3f5baf..1510a87ad76b271889e9455056e81de0
  #ifdef __OHOS__
    // Some NCP layouts already occupy the high range requested by xzone.
    // Keep those host mappings untouched. Let libmalloc use its own alternate
-@@ -1455,6 +1461,11 @@ void map_shared_cache(const char* guest_dir) {
+@@ -1457,6 +1463,11 @@ void map_shared_cache(const char* guest_dir) {
      patch_pages_words(words);
      ILOG(kLoad, "using alternate macOS allocator layout below %#llx", (unsigned long long)vm::guest_hi());
    }
