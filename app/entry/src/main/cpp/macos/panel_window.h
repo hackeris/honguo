@@ -27,6 +27,12 @@ public:
         stamps = {};
     }
 
+    void discardBuffers()
+    {
+        if (window) (void)OH_NativeWindow_CleanCache(window);
+        release();
+    }
+
     int present(uint64_t id, const Decoder &decoder)
     {
         const Bitmap &frame = decoder.frame;

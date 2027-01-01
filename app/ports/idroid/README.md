@@ -50,6 +50,8 @@ node app/ports/idroid/tests/check-desktop.cjs
 首次连接、改尺寸以及变化跨越超过半屏时也传整帧。接收端用完整记录更新本地画面，
 按原生缓冲区上一次写入的版本补齐变化行和光标。更新 iDroid 时复核 `IDCU` 保留字、
 `Picture` 像素格式、`IDFB` 头和行距，分别运行 `panel.cpp` 和 `panel_scan.cpp`。
+Ability 进入后台或窗口隐藏时，接收端按 iDroid 的 `MainActivity.onStop` 语义关闭面板连接，
+并在接收线程清理 NativeWindow 缓存。回到前台时重新连接，接收整帧并更新输入连接代数。
 
 macOS 27.2.1 的 Finder 已会合并 `/Applications` 与 `/System/Applications`。在 Pad
 的截图中，同名系统应用和带箭头的兼容链接同时出现。鸿蒙在读取 BSD 标志时用

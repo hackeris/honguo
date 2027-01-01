@@ -31,6 +31,7 @@ std::atomic<uint32_t> panelSize{0};
 uint32_t connection = 0;
 std::atomic<uint32_t> firstVariedFrame{0};
 std::atomic<bool> running{false};
+std::atomic<bool> visible{false};
 std::mutex channel;
 int socketFd = -1;
 HeldInput held;
@@ -104,7 +105,7 @@ void receive(int fd, const PanelWake &wake)
     uint32_t checked = 0;
     FrameTiming timing;
 #endif
-    while (running.load()) {
+    while (running.load() && visible.load()) {
         const unsigned now = revision.load();
         if (seen != now) {
             seen = now;
@@ -135,7 +136,7 @@ void receive(int fd, const PanelWake &wake)
         }
         const bool retry = id && decoder.dirty && decoder.frames;
         const auto event = wake.wait(fd, retry ? 16 : -1);
-        if (!running.load() || event == PanelWake::Event::Closed) break;
+        if (!running.load() || !visible.load() || event == PanelWake::Event::Closed) break;
         if (event != PanelWake::Event::Input) continue;
 #ifdef HONGUO_TEST_ROOT
         const auto before = FrameTiming::Clock::now();
@@ -146,10 +147,11 @@ void receive(int fd, const PanelWake &wake)
         timing.received(before, decoder.frames - frames);
 #endif
         if (rc) {
-            if (rc != -EPIPE) lastError.store(rc);
+            if (rc != -EPIPE && visible.load()) lastError.store(rc);
             break;
         }
     }
+    window.discardBuffers();
 }
 
 void listenPanel(std::string path, const PanelWake &wake)
@@ -158,10 +160,19 @@ void listenPanel(std::string path, const PanelWake &wake)
     pthread_setname_np(pthread_self(), "mac-panel");
 #endif
     while (running.load()) {
+        if (!visible.load()) {
+            wake.wait(-1);
+            continue;
+        }
         int fd = connectPanel(path);
         if (fd >= 0) {
             {
                 std::lock_guard guard(channel);
+                // Visibility can change during the socket handshake.
+                if (!running.load() || !visible.load()) {
+                    close(fd);
+                    continue;
+                }
                 socketFd = fd;
                 held = {};
                 lastSample = 0;
@@ -247,6 +258,13 @@ napi_value foreground(napi_env env, napi_callback_info info)
     if (napi_get_cb_info(env, info, &count, &value, nullptr, nullptr) != napi_ok || count != 1 ||
         napi_get_value_bool(env, value, &shown) != napi_ok) return result(env, -EINVAL);
     worker.sound.foreground(shown);
+    std::lock_guard guard(channel);
+    if (visible.exchange(shown) == shown) return result(env, 0);
+    // iDroid retires its panel link on backgrounding. Closing our link
+    // releases held input, signals guest panel visibility, and makes
+    // the next connection deliver a complete picture on return.
+    if (!shown && socketFd >= 0) shutdown(socketFd, SHUT_RDWR);
+    if (worker.wake) worker.wake->notify();
     return result(env, 0);
 }
 
