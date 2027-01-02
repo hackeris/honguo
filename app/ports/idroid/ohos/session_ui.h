@@ -79,6 +79,15 @@ constexpr bool sessionUi(std::string_view executable)
         // The system UI host can be needed by multiple active apps.
         // Keep it with the desktop while active, not when suspended.
         "/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/UIKitSystem",
+        // System Settings renders these panes in separate UI extensions.
+        // Reclaiming one during startup leaves an empty pane in the main app.
+        "/System/Library/ExtensionKit/Extensions/GeneralSettings.appex/Contents/MacOS/GeneralSettings",
+        "/System/Library/ExtensionKit/Extensions/Appearance.appex/Contents/MacOS/Appearance",
+        "/System/Library/ExtensionKit/Extensions/DisplaysExt.appex/Contents/MacOS/DisplaysExt",
+        // ImageIO waits for this decoder while Settings draws its previews.
+        // A dead decoder leaves the previous pane attached while XPC retries.
+        "/System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/"
+        "VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService",
         "/usr/libexec/secd",
         "/System/Library/CoreServices/talagentd",
         "/System/Library/CoreServices/sharedfilelistd",

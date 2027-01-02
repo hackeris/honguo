@@ -39,6 +39,16 @@ static_assert(honguo::sessionUi("/System/Library/CoreServices/CoreServicesUIAgen
 static_assert(!honguo::sessionUi("/Applications/CoreServicesUIAgent.app/Contents/MacOS/CoreServicesUIAgent"));
 static_assert(honguo::sessionUi("/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/UIKitSystem"));
 static_assert(!honguo::sessionUi("/System/Library/CoreServices/UIKitSystem.app/Contents/MacOS/Helper"));
+static_assert(honguo::sessionUi("/System/Library/ExtensionKit/Extensions/"
+                                 "GeneralSettings.appex/Contents/MacOS/GeneralSettings"));
+static_assert(honguo::sessionUi("/System/Library/ExtensionKit/Extensions/Appearance.appex/Contents/MacOS/Appearance"));
+static_assert(honguo::sessionUi("/System/Library/ExtensionKit/Extensions/DisplaysExt.appex/Contents/MacOS/DisplaysExt"));
+static_assert(!honguo::sessionUi("/Applications/GeneralSettings.appex/Contents/MacOS/GeneralSettings"));
+static_assert(!honguo::sessionUi("/System/Library/ExtensionKit/Extensions/"
+                                  "AppearanceIntentsExtension.appex/Contents/MacOS/AppearanceIntentsExtension"));
+static_assert(honguo::sessionUi("/System/Library/Frameworks/VideoToolbox.framework/Versions/A/XPCServices/"
+                                 "VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService"));
+static_assert(!honguo::sessionUi("/Applications/VTDecoderXPCService.xpc/Contents/MacOS/VTDecoderXPCService"));
 static_assert(honguo::sessionUi("/usr/libexec/storagekitd"));
 static_assert(honguo::sessionUi("/System/Library/Frameworks/CoreAudio.framework/Versions/A/XPCServices/"
                                 "com.apple.audio.Core-Audio-Driver-Service.helper.xpc/Contents/MacOS/"
