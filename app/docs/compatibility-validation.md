@@ -80,6 +80,10 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
    和 `presented` 分别统计收到的帧与成功提交到 NativeWindow 的次数。`receiveUs` 和
    `presentUs` 分别累计读取解码和提交耗时，`maxFrameGapUs` 记录相邻收帧的最长间隔。
    用同样的交互比较采样窗口，静止画面的帧间隔可能自然变长。
+   软件面板还会为光标变化重复提交现有画面，比较来宾内容更新时应读取 `decoded`。
+   GPU 直出时，读取 `honguo-gpu.log` 中的 `ohos-present`，并用
+   `hidumper -s RenderService -a 'macos-gpu-displaySurface fps'` 核对合成器的帧时间。
+   在同一分辨率下进行等时长的往返拖窗，同时记录新内容帧数和相邻帧间隔。
 
 ## iDroid 宿主与自有 Mach-O
 

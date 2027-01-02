@@ -1,0 +1,33 @@
+diff --git a/kernel/signals.cpp b/kernel/signals.cpp
+index 3421e46..0debb7b 100644
+--- a/kernel/signals.cpp
++++ b/kernel/signals.cpp
+@@ -2546,8 +2546,28 @@ void install_signal_handlers() {
+   sa.sa_sigaction = reinterpret_cast<void (*)(int, siginfo_t*, void*)>(idroid_signal_entry);
+   sa.sa_flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
+   sigemptyset(&sa.sa_mask);
++#if defined(__OHOS__)
++  // Synchronous guest faults take this handler directly on OHOS. The libc
++  // chain logs each routine guest trap before dispatching the handler.
++  struct kernel_sigaction {
++    void (*handler)(int);
++    unsigned long flags;
++    void (*restorer)(void);
++    uint64_t mask;
++  };
++  for (int s : {SIGSYS, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE}) {
++    kernel_sigaction ksa{};
++    ksa.handler = reinterpret_cast<void (*)(int)>(idroid_signal_entry);
++    ksa.flags = SA_SIGINFO | SA_ONSTACK | SA_NODEFER;
++    ksa.restorer = nullptr;
++    ksa.mask = 0;
++    if (syscall(SYS_rt_sigaction, s, &ksa, nullptr, sizeof(uint64_t)) != 0)
++      fatal("rt_sigaction %d", s);
++  }
++#else
+   for (int s : {SIGSYS, SIGSEGV, SIGBUS, SIGILL, SIGTRAP, SIGFPE})
+     if (sigaction(s, &sa, nullptr) != 0) fatal("sigaction %d", s);
++#endif
+   // thread_suspend, thread_terminate and exec, and a close of a socket a thread waits on (bsd.cpp
+   // EndedCalls), send these again every 1 or 2 ms until the thread stops or has left its call, and real-time signals queue: a thread that waits for memory in a page fault, or gets
+   // no CPU, finds them all at once. Without SA_NODEFER they run one after another; nested,

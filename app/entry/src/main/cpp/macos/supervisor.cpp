@@ -141,7 +141,9 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
 #ifdef HONGUO_TEST_ROOT
         if (request.traceGuest[0]) {
             if (request.traceGuest[sizeof request.traceGuest - 1]) return EINVAL;
-            const char *kinds = request.timeIpcOnly ? "frames,waits" : "load,frames,enter,trap";
+            const bool cpu = request.timeIpcOnly && access((system + "/cpu_profile").c_str(), F_OK) == 0;
+            const char *kinds = cpu ? "frames,cpu" :
+                (request.timeIpcOnly ? "frames,waits" : "load,frames,enter,trap");
             args.insert(args.end(), {"--log", kinds, "--only", request.traceGuest});
         } else {
             // kLoad traces individual IPC rights and enables resident page
@@ -152,7 +154,22 @@ int arguments(const Request &request, const char *dir, Scratch &scratch, std::ve
         args.insert(args.end(), {"--panel-socket", system + "/panel.sock", "--audio-socket",
             system + "/audio.sock", "--panel", std::to_string(request.width) + "x" +
             std::to_string(request.height) + "@" + std::to_string(request.ppi),
-            "--touch-rotate", "0", "/sbin/launchd"});
+            "--touch-rotate", "0"});
+        if (access((system + "/home_cores").c_str(), F_OK) == 0) {
+            args.push_back("--home-cores");
+        }
+        if (FILE *spin = fopen((system + "/rcv_spin_us").c_str(), "r")) {
+            char buf[32] = {};
+            if (fgets(buf, sizeof buf, spin)) {
+                char *end = nullptr;
+                long us = strtol(buf, &end, 10);
+                if (end != buf && us >= 0 && us <= 10000) {
+                    args.insert(args.end(), {"--rcv-spin", std::to_string(us)});
+                }
+            }
+            fclose(spin);
+        }
+        args.push_back("/sbin/launchd");
 #if defined(HONGUO_TEST_ROOT) && defined(HONGUO_VGPU)
     } else if (request.mode == Mode::Metal) {
         if (int error = prepareMetalProbe(root, scratch)) return error;
@@ -246,7 +263,8 @@ void publish(int fd, const Report &report)
     send(fd, &report, sizeof report, MSG_NOSIGNAL | MSG_DONTWAIT);
 }
 
-int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool trace)
+int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool trace,
+                  int *nextSampleMs = nullptr)
 {
     pressure::Memory mem;
     const int error = pressure::sample(mem);
@@ -257,6 +275,16 @@ int desktopMemory(pressure::Monitor &monitor, Report &report, Channel *log, bool
     const char *reason = monitor.reason(mem);
     const bool stop = reason != nullptr;
     if (stop) snprintf(report.phase, sizeof report.phase, "%s", reason);
+    if (nextSampleMs) {
+        constexpr uint64_t mib = 1024;
+        const auto &lim = monitor.limits;
+        const auto growth = mem.tables > monitor.initialTables ? mem.tables - monitor.initialTables : 0;
+        const bool availOk = !lim.minAvailableMiB || mem.available >= lim.minAvailableMiB * mib * 2;
+        const bool freeOk = !lim.minFreeMiB || mem.free >= lim.minFreeMiB * mib * 2;
+        const bool tablesOk = !lim.maxPageTablesMiB || mem.tables < (lim.maxPageTablesMiB * mib * 4) / 5;
+        const bool growthOk = !lim.maxPageTableGrowthMiB || growth < (lim.maxPageTableGrowthMiB * mib * 4) / 5;
+        *nextSampleMs = (!stop && availOk && freeOk && tablesOk && growthOk) ? 200 : 50;
+    }
 #ifdef HONGUO_TEST_ROOT
     if (log && (trace || stop)) {
         char line[320];
@@ -396,9 +424,10 @@ int run(int fd, const Request &request, const char *dir, Entry entry, Report &re
         }
         if (!error && request.mode == Mode::Desktop && Clock::now() >= nextSample) {
             const auto now = Clock::now();
-            error = desktopMemory(monitor, report, &log, now >= nextTrace);
+            int sampleMs = 50;
+            error = desktopMemory(monitor, report, &log, now >= nextTrace, &sampleMs);
             if (now >= nextTrace) nextTrace = now + std::chrono::seconds(1);
-            nextSample = now + std::chrono::milliseconds(50);
+            nextSample = now + std::chrono::milliseconds(sampleMs);
         }
 #ifdef HONGUO_TEST_ROOT
         if (request.mode == Mode::Desktop && Clock::now() >= nextReport) {

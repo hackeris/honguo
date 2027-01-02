@@ -1,0 +1,35 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index e96a447..75abebd 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -1798,6 +1798,8 @@ void after_guest_launch() {
+     honguo::cache_text::Guard guard;
+     if (!g_cache_ready || vm::ro_cache_dirty()) return;
+     refresh_cache_text(true, true);
++    const int data_fd = honguo::cache_image::descriptor.load();
++    if (data_fd >= 0) honguo::cache_data::refreshReadOnly(data_fd);
+   }
+ #ifdef HONGUO_DEBUG_FAULTS
+   ILOG(kFrames, "host-refresh host=%d startup=2 us=%llu", ::getpid(), honguo::monotonicUs() - then);
+@@ -1833,6 +1835,21 @@ void reset_and_map_shared_cache(const char* guest_dir) {
+     std::sort(kept, kept + nkept, [](const vm::Range& a, const vm::Range& b) { return a.lo < b.lo; });
+     vm::reset_keeping(kept, nkept);
+ #ifdef __OHOS__
++    // The packed code pages inherited from launchd are already translated.
++    // Discard only private live pages after confirming their original backing.
++    if (honguo::cache_text::history && getpid() != honguo::cache_text::leader) {
++      for (int i = 0; i < g_nexec_maps; ++i) {
++        const auto& src = g_exec_sources[i];
++        const auto r = g_exec_maps[i];
++        if (src.pinned < 0) continue;
++        struct stat st;
++        if (fstat(src.pinned, &st) || st.st_dev != src.device || st.st_ino != src.inode ||
++            st.st_size < 0 || static_cast<uint64_t>(st.st_size) < src.file_off + (r.hi - r.lo))
++          continue;
++        honguo::cache_text::reset_live_for_exec(src.pinned, r.lo, r.hi - r.lo, src.file_off,
++                                                honguo::cache_image::enabled);
++      }
++    }
+     if (honguo::cache_text::history && getppid() != honguo::cache_text::leader)
+       refresh_cache_text(false);
+ #endif

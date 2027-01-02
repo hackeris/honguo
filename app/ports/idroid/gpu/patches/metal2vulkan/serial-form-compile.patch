@@ -1,0 +1,16 @@
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index 318c931..14fdd1d 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -4632,7 +4632,10 @@ impl RenderCompiled {
+             let make = || self.formed(|| self.make_twinned(class, raster, !inputs));
+             self.ahead(cells, (class, raster), make)
+         };
+-        let spawn_helper = self.core.caches.creating() == 0 || self.meeting_held();
++        // HONGGUO-PORT: the Mali driver's shader compiler crashes when two threads create
++        // pipelines at once, so make both forms on this thread unless asked otherwise.
++        let spawn_helper = std::env::var_os("M2V_FORM_HELPER").is_some()
++            && (self.core.caches.creating() == 0 || self.meeting_held());
+         let (made, other) = if spawn_helper {
+             std::thread::scope(|scope| {
+                 let helper = std::thread::Builder::new()

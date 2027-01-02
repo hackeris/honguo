@@ -1,0 +1,38 @@
+diff --git a/kernel/loader.cpp b/kernel/loader.cpp
+index c16fc57..e96a447 100644
+--- a/kernel/loader.cpp
++++ b/kernel/loader.cpp
+@@ -430,10 +430,21 @@ void map_cache_file(const char* host_path, bool first) {
+ #ifdef __OHOS__
+     if (honguo::cache_image::enabled && cm.init_prot == 1 && !(cm.max_prot & 6))
+       honguo::cache_read::prepare(fd, r, cm.size, cm.file_off);
+-    if (honguo::cache_image::enabled && cm.init_prot == 1 && cm.max_prot == 1 &&
+-        honguo::cache_text::eligible(cm.addr, cm.size) &&
+-        honguo::cache_read::linkEdit.remember(host_path, cache_st, cm.addr, cm.size, cm.file_off))
+-      honguo::cache_read::linkEdit.pinned = honguo::cache_pins::files.keep(fd, fileport::kPrivate);
++    if (honguo::cache_image::enabled && cm.init_prot == 1 && cm.max_prot == 1) {
++      if (honguo::cache_text::eligible(cm.addr, cm.size) &&
++          honguo::cache_read::linkEdit.remember(host_path, cache_st, cm.addr, cm.size, cm.file_off)) {
++        honguo::cache_read::linkEdit.pinned = honguo::cache_pins::files.keep(fd, fileport::kPrivate);
++      } else if (honguo::cache_text::eligible(cm.addr, cm.size) &&
++                 honguo::cache_read::roSlices.hasRoom() &&
++                 honguo::cache_read::roSlices.aligned(cm.addr, cm.size, cm.file_off)) {
++        // Every other read-only subcache slice (__DATA_CONST and metadata):
++        // keep its verified source pinned so host refresh can map the same
++        // bytes back and drop the PTEs dyld faulted in while parsing it.
++        const int pinned = honguo::cache_pins::files.keep(fd, fileport::kPrivate);
++        if (pinned >= 0)
++          honguo::cache_read::roSlices.remember(cache_st, cm.addr, cm.size, cm.file_off, pinned);
++      }
++    }
+     if ((cm.max_prot & 2) && identity::mac()) {
+       if (int e = honguo::cache_image::stage(fd, r, cm.size, cm.file_off, to_host_prot(cm.init_prot),
+                                              g_cache.base, g_cache.size))
+@@ -1398,6 +1409,7 @@ void map_shared_cache(const char* guest_dir) {
+ #ifdef __OHOS__
+   honguo::cache_pins::files.reset();
+   honguo::cache_text::reset();
++  honguo::cache_read::roSlices.reset();
+   honguo::cache_image::reset();
+   honguo::traceFootprint("entry");
+ #endif

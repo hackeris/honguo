@@ -43,7 +43,7 @@ struct Seen {
 inline Seen *seen = nullptr;
 inline Region regions[256]{};
 inline int count = 0;
-enum Status : uint8_t { Off, Cold, Live };
+enum Status : uint8_t { Off, Cold, Live, Dirty };
 inline Status state[limit]{};
 inline cache::Gate gate;
 inline void lock() { gate.lock(); }
@@ -159,10 +159,16 @@ inline bool protect(uintptr_t base, size_t length, int prot)
     auto *p = state + r->start;
     if (memchr(p, Off, end)) return false;
     if (prot == r->current) return true;
+    // For originally read-only regions (__DATA_CONST / __TPRO_CONST), keep
+    // clean Live pages PROT_READ even when current becomes RW so only actual
+    // writes fault and transition to Dirty. Only Dirty pages need mprotect on
+    // RO<->RW toggles. Writable regions (__DATA) mprotect Live and Dirty alike.
+    const bool trackClean = r->protection == PROT_READ;
     for (size_t j = 0; j < end;) {
-        if (p[j] != Live) { ++j; continue; }
+        const bool match = trackClean ? (p[j] == Dirty) : (p[j] == Live || p[j] == Dirty);
+        if (!match) { ++j; continue; }
         const size_t first = j++;
-        while (j < end && p[j] == Live) ++j;
+        while (j < end && (trackClean ? (p[j] == Dirty) : (p[j] == Live || p[j] == Dirty))) ++j;
         if (mprotect(reinterpret_cast<void *>(base + first * page), (j - first) * page, prot)) return false;
     }
     r->current = prot;
@@ -187,13 +193,23 @@ inline void forget(uintptr_t base, size_t length)
         const auto hi = end >= r.base + r.length ? r.length / page : (end - r.base + page - 1) / page;
         Guard guard;
         for (size_t j = lo; j < hi;) {
-            if (state[r.start + j] != Cold) { ++j; continue; }
+            if (state[r.start + j] != Cold &&
+                !(r.protection == PROT_READ && (r.current & PROT_WRITE) && state[r.start + j] == Live)) {
+                ++j;
+                continue;
+            }
+            const bool needPager = state[r.start + j] == Cold;
             const size_t first = j++;
-            while (j < hi && state[r.start + j] == Cold) ++j;
+            while (j < hi && (needPager ? state[r.start + j] == Cold
+                                        : (r.protection == PROT_READ && (r.current & PROT_WRITE) &&
+                                           state[r.start + j] == Live)))
+                ++j;
             // Never expose an unfilled template hole, even on a failed
             // remap. A malformed fixup is fatal to the requesting task.
-            for (size_t k = first / group; k <= (j - 1) / group; ++k)
-                if (!cache_pager::request(r.block + k)) _exit(126);
+            if (needPager) {
+                for (size_t k = first / group; k <= (j - 1) / group; ++k)
+                    if (!cache_pager::request(r.block + k)) _exit(126);
+            }
             if (mprotect(reinterpret_cast<void *>(r.base + first * page), (j - first) * page, r.current))
                 _exit(126);
         }
@@ -205,20 +221,73 @@ inline void forget(uintptr_t base, size_t length)
     }
 }
 
+// Collapse clean read-only __DATA_CONST / __AUTH_CONST regions back into
+// PROT_NONE VMAs backed by the shared memfd template so leaf page tables from
+// startup reads are released. Pages marked Dirty (actually written while RW)
+// and Off pages are preserved; whole clean regions or >= 2 MiB clean runs
+// around Dirty/Off pages are remapped to PROT_NONE and reset to Cold.
+inline size_t refreshReadOnly(int memfd)
+{
+    constexpr size_t minRun = (2u << 20) / page;
+    if (!count || memfd < 0) return 0;
+    Guard guard;
+    size_t collapsed = 0;
+    for (int i = 0; i < count; ++i) {
+        const auto &r = regions[i];
+        if (r.current != PROT_READ) continue;
+        const size_t pages = r.length / page;
+        auto *p = state + r.start;
+        for (size_t j = 0; j < pages;) {
+            if (p[j] == Off || p[j] == Dirty) { ++j; continue; }
+            const size_t lo = j++;
+            bool hasLive = p[lo] == Live;
+            while (j < pages && p[j] != Off && p[j] != Dirty) {
+                if (p[j] == Live) hasLive = true;
+                ++j;
+            }
+            const size_t run = j - lo;
+            if (!hasLive) continue;
+            if (run < pages && run < minRun) continue;
+            const uintptr_t addr = r.base + lo * page;
+            if (mmap(reinterpret_cast<void *>(addr), run * page, PROT_NONE,
+                     MAP_PRIVATE | MAP_FIXED, memfd, static_cast<off_t>(addr)) == MAP_FAILED)
+                continue;
+            memset(p + lo, Cold, run);
+            ++collapsed;
+        }
+    }
+    if (collapsed) ++generation;
+    return collapsed;
+}
+
 inline bool fault(int code, uintptr_t pc, uintptr_t address, uint32_t esr)
 {
     if (code != SEGV_ACCERR || !count || pc == address) return false;
-    const auto *r = find(address);
+    auto *r = find(address);
     if (!r || (esr && (esr >> 26) != 0x24)) return false;
     const auto offset = (address - r->base) / page;
 #ifdef HONGUO_DEBUG_FAULTS
     cache_profile::Sample timing;
 #endif
     Guard guard;
-    if ((esr & (1u << 6)) && !(r->current & PROT_WRITE)) return false;
+    const bool write = (esr & (1u << 6)) != 0;
+    if (write && !(r->current & PROT_WRITE)) return false;
     auto &s = state[r->start + offset];
     if (s == Off) return false;
-    if (s == Live) {
+    if (s == Live && r->protection == PROT_READ && (r->current & PROT_WRITE) && (write || !esr)) {
+        // First actual write to a clean PROT_READ page while the region is
+        // temporarily writable: upgrade just this page to RW and mark Dirty.
+        if (mprotect(reinterpret_cast<void *>(r->base + offset * page), page, r->current))
+            return false;
+        s = Dirty;
+        if (seen) seen->faults.fetch_add(1, std::memory_order_relaxed);
+#ifdef HONGUO_DEBUG_FAULTS
+        timing.finish(cache_profile::launch.data);
+#endif
+        ++generation;
+        return true;
+    }
+    if (s == Live || s == Dirty) {
         // A simultaneous fault may have been resolved by another thread.
         // Retry it once, including on kernels which supply no ESR. Never
         // loop on a real fault in an already populated mapping.
@@ -233,9 +302,12 @@ inline bool fault(int code, uintptr_t pc, uintptr_t address, uint32_t esr)
     size_t lo = offset, hi = offset + 1;
     while (lo % group && state[r->start + lo - 1] == Cold) --lo;
     while (hi % group && hi < r->length / page && state[r->start + hi] == Cold) ++hi;
-    if (mprotect(reinterpret_cast<void *>(r->base + lo * page), (hi - lo) * page, r->current)) return false;
+    const bool deferWrite = r->protection == PROT_READ && (r->current & PROT_WRITE) && esr && !write;
+    const int mapProt = deferWrite ? PROT_READ : r->current;
+    const Status nextStatus = (mapProt & PROT_WRITE) ? Dirty : Live;
+    if (mprotect(reinterpret_cast<void *>(r->base + lo * page), (hi - lo) * page, mapProt)) return false;
     for (size_t j = lo; j < hi; ++j) {
-        state[r->start + j] = Live;
+        state[r->start + j] = nextStatus;
         account(*r, r->start + j, false);
     }
     if (seen) seen->faults.fetch_add(1, std::memory_order_relaxed);

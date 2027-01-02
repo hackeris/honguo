@@ -66,3 +66,11 @@ ohos-shm-ownership.patch
 ohos-shm-head-recovery.patch
 ohos-calendar.patch
 ohos-panel-pacing.patch
+ohos-gpu-window.patch
+ohos-cpu-profile.patch
+ohos-iokit-console-users.patch
+ohos-cryptex-mntfrom.patch
+ohos-cache-ro-refresh.patch
+ohos-cache-exec-live-reset.patch
+ohos-bypass-sigchain.patch
+ohos-service-retry.patch

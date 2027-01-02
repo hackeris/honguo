@@ -129,8 +129,32 @@ static void checkReuse()
     }
 }
 
+static void checkGeometry()
+{
+    const uint32_t full[] = {tag("IDFB"), 2, 1, 1, 0xff000000, 0xffffffff};
+    const uint32_t size[] = {tag("IHG1"), 2560, 1682, 2};
+    const uint32_t rows[] = {kRows, 0, 1, 3};
+    const uint32_t invalid[] = {kGeometry, 0, 1, 4};
+    auto feed = [](Decoder &d, const auto &packet) {
+        return d.feed(reinterpret_cast<const uint8_t *>(packet), sizeof packet);
+    };
+    Decoder legacy;
+    assert(!feed(legacy, size));
+    Decoder d;
+    assert(feed(d, full));
+    d.allowGeometry = true;
+    assert(feed(d, size) && d.geometry == ((2560u << 16) | 1682u));
+    assert(d.frames == 1 && d.frame.pixels.capacity() == 0);
+    assert(feed(d, full) && !d.geometry && d.frames == 2);
+    assert(feed(d, size) && !feed(d, rows));
+    Decoder bad;
+    bad.allowGeometry = true;
+    assert(!feed(bad, invalid));
+}
+
 int main()
 {
+    checkGeometry();
     checkWake();
     checkReceive();
     checkReuse();

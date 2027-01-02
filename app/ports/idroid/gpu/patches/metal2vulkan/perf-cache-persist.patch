@@ -1,0 +1,87 @@
+diff --git a/crates/metal2vulkan-runtime/src/cache.rs b/crates/metal2vulkan-runtime/src/cache.rs
+index e0ea2d2..507183a 100644
+--- a/crates/metal2vulkan-runtime/src/cache.rs
++++ b/crates/metal2vulkan-runtime/src/cache.rs
+@@ -2462,6 +2462,11 @@ pub(crate) fn creation(core: &Core, key: Option<Key>) -> Creation<'_> {
+     caches.creating.fetch_add(1, SeqCst);
+     let shared = caches.share(&core.counters);
+     let mut pipelines = lock(&caches.pipelines);
++    #[cfg(target_env = "ohos")]
++    while !pipelines.made || pipelines.seeding {
++        pipelines = (caches.made.wait(pipelines)).unwrap_or_else(PoisonError::into_inner);
++    }
++    #[cfg(not(target_env = "ohos"))]
+     while !pipelines.made {
+         pipelines = (caches.made.wait(pipelines)).unwrap_or_else(PoisonError::into_inner);
+     }
+@@ -3185,14 +3190,24 @@ impl Caches {
+         pipelines.seeding = self.dir.is_some() && header.is_some();
+         drop(pipelines);
+         self.made.notify_all();
+-        if let Some(store) = &self.store {
+-            store.list();
+-        }
+         if let (Some(dir), Some(header)) = (&self.dir, header) {
++            struct ClearSeeding<'a>(&'a Caches);
++            impl Drop for ClearSeeding<'_> {
++                fn drop(&mut self) {
++                    let mut pipelines = lock(&self.0.pipelines);
++                    if pipelines.seeding {
++                        pipelines.seeding = false;
++                        drop(pipelines);
++                        self.0.made.notify_all();
++                    }
++                }
++            }
++            let _clear_seeding = ClearSeeding(self);
+             // SAFETY: the caller's contract, and the header is the driver's.
+             unsafe { self.take_up(core, dir, &header) };
+         }
+         if let Some(store) = &self.store {
++            store.list();
+             store.begin_ahead();
+         }
+         #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
+@@ -3277,7 +3292,14 @@ impl Caches {
+             }
+         }
+         // Where no part was taken up again, the empty cache stays the open one.
+-        lock(&self.pipelines).seeding = false;
++        {
++            let mut pipelines = lock(&self.pipelines);
++            if pipelines.seeding {
++                pipelines.seeding = false;
++                drop(pipelines);
++                self.made.notify_all();
++            }
++        }
+         for part in last {
+             if core.cache_thread.stopping() {
+                 break;
+@@ -3317,6 +3339,8 @@ impl Caches {
+         pipelines.idle_used = false;
+         keys.into_iter().for_each(|key| pipelines.list(key));
+         pipelines.seeding = false;
++        drop(pipelines);
++        self.made.notify_all();
+     }
+
+     /// When the cache thread is to look at the cache ([`Caches::look`]), at `now` in nanoseconds of
+@@ -3510,13 +3534,15 @@ impl Caches {
+         let ordinary = match pipelines.persistence {
+             Persistence::Unpersisted => true,
+             Persistence::Cold => {
+-                delta >= MIN_WRITE_DELTA
++                (delta >= MIN_WRITE_DELTA
+                     && u128::from(delta) * 4
+-                        >= u128::from(written) * u128::from(COLD_WRITE_GROWTH_QUARTERS)
++                        >= u128::from(written) * u128::from(COLD_WRITE_GROWTH_QUARTERS))
++                    || delta >= (16 << 10)
+             }
+             Persistence::Seeded => {
+                 u128::from(delta) * 4
+                     >= u128::from(written) * u128::from(SEEDED_WRITE_GROWTH_QUARTERS)
++                    || delta >= (16 << 10)
+             }
+         };
+         if ordinary {

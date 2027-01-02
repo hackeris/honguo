@@ -82,7 +82,7 @@ private:
         rc = OH_NativeWindow_NativeWindowHandleOpt(window, SET_BUFFER_GEOMETRY, int(width), int(height));
         if (!rc) rc = OH_NativeWindow_NativeWindowHandleOpt(window, SET_FORMAT, NATIVEBUFFER_PIXEL_FMT_RGBA_8888);
         if (!rc) rc = OH_NativeWindow_NativeWindowHandleOpt(window, SET_USAGE,
-            uint64_t(NATIVEBUFFER_USAGE_CPU_WRITE | NATIVEBUFFER_USAGE_MEM_DMA));
+            uint64_t(NATIVEBUFFER_USAGE_CPU_WRITE | NATIVEBUFFER_USAGE_MEM_DMA | NATIVEBUFFER_USAGE_MEM_MMZ_CACHE));
         if (!rc) rc = OH_NativeWindow_NativeWindowSetScalingModeV2(window, OH_SCALING_MODE_SCALE_TO_WINDOW_V2);
         if (!rc) rc = OH_NativeWindow_NativeWindowHandleOpt(window, SET_TIMEOUT, 16);
         return rc;

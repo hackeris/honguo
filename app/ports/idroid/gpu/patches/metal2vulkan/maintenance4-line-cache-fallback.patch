@@ -1,0 +1,411 @@
+diff --git a/crates/metal2vulkan-runtime/src/device.rs b/crates/metal2vulkan-runtime/src/device.rs
+index a416956..bbaf96c 100644
+--- a/crates/metal2vulkan-runtime/src/device.rs
++++ b/crates/metal2vulkan-runtime/src/device.rs
+@@ -1067,8 +1067,12 @@ impl Device {
+             )
+         };
+         #[cfg(unix)]
+-        let mut imports =
+-            imports.with_sparse(&device, properties.limits.sparse_address_space_size, sparse);
++        let mut imports = imports.with_sparse(
++            &device,
++            properties.limits.sparse_address_space_size,
++            sparse,
++            capabilities.features.vulkan13.maintenance4 == vk::TRUE,
++        );
+         #[cfg(not(unix))]
+         let mut imports = imports;
+         let fault = (capabilities
+@@ -1131,7 +1135,13 @@ impl Device {
+         let sampler_cap = limits.max_sampler_allocation_count.saturating_sub(2);
+         let max_block_len = vulkan11
+             .max_memory_allocation_size
+-            .min(vulkan13.max_buffer_size);
++            .min(match vulkan13.max_buffer_size {
++                // A device without `maintenance4` (Vulkan 1.2) reports no `maxBufferSize`:
++                // `VkPhysicalDeviceVulkan13Properties` is not its structure, so its fields read
++                // 0. The allocation size is the bound the device does state.
++                0 => vulkan11.max_memory_allocation_size,
++                max_buffer_size => max_buffer_size,
++            });
+         let texels = crate::texture::TexelLimits {
+             alignments: [
+                 (
+@@ -1200,7 +1210,14 @@ impl Device {
+
+         let work = Work::new();
+         // SAFETY: the device was created with the floor's features.
+-        let alignment = unsafe { floor::buffer_requirements(&device) }.alignment;
++        let alignment = unsafe {
++            floor::buffer_requirements(&device, capabilities.features.vulkan13.maintenance4 == vk::TRUE)
++        }
++        .map_err(|result| Error::Vulkan {
++            call: "vkCreateBuffer",
++            result,
++        })?
++        .alignment;
+         let pool = Pool::new(
+             options.block_mappings,
+             counters.clone(),
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index b1082ad..aeb1cb4 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -2607,27 +2607,46 @@ pub(crate) unsafe fn memory_types(
+     capabilities: &Capabilities,
+ ) -> Result<MemoryTypes, BelowFloor> {
+     // SAFETY: the caller's contract.
+-    let usable = unsafe { buffer_requirements(device) }.memory_type_bits;
++    let maintenance4 = capabilities.features.vulkan13.maintenance4 == vk::TRUE;
++    let usable = unsafe { buffer_requirements(device, maintenance4) }
++        .unwrap_or_default()
++        .memory_type_bits;
+     choose(&capabilities.memory, usable).map_err(|missing| BelowFloor { missing })
+ }
+
+ /// What Vulkan asks of the memory of a buffer of [`BUFFER_USAGE`] on `device`, its memory types and
+-/// alignment the same for every such buffer, asked of one of a granule.
++/// alignment the same for every such buffer, asked of one of a granule. `maintenance4` is the
++/// feature that lets the device answer for a create info alone; without it a buffer of that info
++/// is made for the query and destroyed again.
++///
++/// Err: only the fallback's buffer make.
+ ///
+ /// # Safety
+ ///
+ /// `device` was created with the floor's features.
+-pub(crate) unsafe fn buffer_requirements(device: &ash::Device) -> vk::MemoryRequirements {
++pub(crate) unsafe fn buffer_requirements(
++    device: &ash::Device,
++    maintenance4: bool,
++) -> Result<vk::MemoryRequirements, vk::Result> {
+     let buffer = vk::BufferCreateInfo::default()
+         .size(crate::memory::GRANULE)
+         .usage(BUFFER_USAGE)
+         .sharing_mode(vk::SharingMode::EXCLUSIVE);
+-    let question = vk::DeviceBufferMemoryRequirements::default().create_info(&buffer);
+-    let mut answer = vk::MemoryRequirements2::default();
+-    // SAFETY: the caller's contract; `BUFFER_USAGE`'s device addresses need
+-    // `bufferDeviceAddress`, which the floor requires.
+-    unsafe { device.get_device_buffer_memory_requirements(&question, &mut answer) };
+-    answer.memory_requirements
++    if maintenance4 {
++        let question = vk::DeviceBufferMemoryRequirements::default().create_info(&buffer);
++        let mut answer = vk::MemoryRequirements2::default();
++        // SAFETY: the caller's contract; `BUFFER_USAGE`'s device addresses need
++        // `bufferDeviceAddress`, which the floor requires.
++        unsafe { device.get_device_buffer_memory_requirements(&question, &mut answer) };
++        return Ok(answer.memory_requirements);
++    }
++    // SAFETY: the caller's contract.
++    let made = unsafe { device.create_buffer(&buffer, None) }?;
++    // SAFETY: the buffer is live.
++    let needs = unsafe { device.get_buffer_memory_requirements(made) };
++    // SAFETY: nothing uses the buffer.
++    unsafe { device.destroy_buffer(made, None) };
++    Ok(needs)
+ }
+
+ /// The memory type whose memory the driver compresses under no buffer and no image, for Private
+diff --git a/crates/metal2vulkan-runtime/src/import.rs b/crates/metal2vulkan-runtime/src/import.rs
+index 641b27e..46e284e 100644
+--- a/crates/metal2vulkan-runtime/src/import.rs
++++ b/crates/metal2vulkan-runtime/src/import.rs
+@@ -253,9 +253,10 @@ impl Imports {
+         device: &ash::Device,
+         space: u64,
+         binds: Option<bool>,
++        maintenance4: bool,
+     ) -> Imports {
+         let made = |replays: bool| {
+-            let of = |replays| Sparse::new(device, self.coherent, space, replays);
++            let of = |replays| Sparse::new(device, self.coherent, space, replays, maintenance4);
+             (replays.then(|| of(true)).flatten()).or_else(|| of(false))
+         };
+         let sparse = (binds.filter(|_| self.dma_buf.is_some())).and_then(made);
+@@ -397,6 +398,8 @@ pub(crate) struct Sparse {
+     pub(crate) replays: bool,
+     /// The device's `sparseAddressSpaceSize`.
+     space: u64,
++    /// Whether the device answers `vkGetDeviceBufferMemoryRequirements` (`maintenance4`).
++    maintenance4: bool,
+     /// The bytes the live sparse buffers' memory requirements name, against `space`
+     /// (`VUID-vkCreateBuffer-flags-00911`).
+     live: AtomicU64,
+@@ -450,17 +453,26 @@ impl Sparse {
+     /// a sparse buffer's memory (`VUID-VkSparseMemoryBind-resourceOffset-09491`), rounded up to
+     /// the host's page. `None` elsewhere. Its buffers are made for capture and replay where
+     /// `replays` holds.
+-    fn new(device: &ash::Device, coherent: u32, space: u64, replays: bool) -> Option<Sparse> {
++    fn new(
++        device: &ash::Device,
++        coherent: u32,
++        space: u64,
++        replays: bool,
++        maintenance4: bool,
++    ) -> Option<Sparse> {
+         // SAFETY: `sysconf` reads a constant of the host.
+         let page = u64::try_from(unsafe { libc::sysconf(libc::_SC_PAGESIZE) }).ok()?;
+         let handle = ImportHandle::DmaBufs.vk();
+-        let of = |flags| memory::external_requirements(device, memory::GRANULE, handle, flags);
++        let of = |flags| {
++            memory::external_requirements(device, memory::GRANULE, handle, flags, maintenance4)
++        };
+         let plain = of(vk::BufferCreateFlags::empty());
+         let sparse = of(sparse_flags(replays));
+         Some(Sparse {
+             granule: granule(&plain, &sparse, coherent, page)?,
+             replays,
+             space,
++            maintenance4,
+             live: AtomicU64::new(0),
+             timeline: OnceLock::new(),
+             last: AtomicU64::new(0),
+@@ -517,7 +529,13 @@ impl Sparse {
+     /// the sparse address space they name taken for it. Err: [`Limit::SparseAddressSpace`].
+     fn reserve(&self, device: &ash::Device, len: u64) -> Result<Reserved<'_>, Limit> {
+         let handle = ImportHandle::DmaBufs.vk();
+-        let needs = memory::external_requirements(device, len, handle, sparse_flags(self.replays));
++        let needs = memory::external_requirements(
++            device,
++            len,
++            handle,
++            sparse_flags(self.replays),
++            self.maintenance4,
++        );
+         let len = needs.size;
+         (self.live)
+             .try_update(Relaxed, Relaxed, |live| {
+diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
+index c199c98..a62bba4 100644
+--- a/crates/metal2vulkan-runtime/src/memory.rs
++++ b/crates/metal2vulkan-runtime/src/memory.rs
+@@ -5677,26 +5677,47 @@ pub(crate) fn import_requirements(
+     len: u64,
+     handle: vk::ExternalMemoryHandleTypeFlags,
+ ) -> vk::MemoryRequirements {
+-    external_requirements(&core.device, len, handle, vk::BufferCreateFlags::empty())
++    external_requirements(
++        &core.device,
++        len,
++        handle,
++        vk::BufferCreateFlags::empty(),
++        core.capabilities.features.vulkan13.maintenance4 == vk::TRUE,
++    )
+ }
+
+ /// The memory requirements of a buffer of `len` bytes for `handle`, made with `flags`.
++/// `maintenance4` is the feature that lets the device answer for a create info alone; without it
++/// a buffer of that info is made for the query and destroyed again, and a make that fails
++/// answers empty requirements (the import's own make then reports its error).
+ pub(crate) fn external_requirements(
+     device: &ash::Device,
+     len: u64,
+     handle: vk::ExternalMemoryHandleTypeFlags,
+     flags: vk::BufferCreateFlags,
++    maintenance4: bool,
+ ) -> vk::MemoryRequirements {
+     let mut external = vk::ExternalMemoryBufferCreateInfo::default().handle_types(handle);
+     let buffer = external_buffer(len, &mut external).flags(flags);
+-    let of = vk::DeviceBufferMemoryRequirements::default().create_info(&buffer);
+-    let mut needs = vk::MemoryRequirements2::default();
+-    // SAFETY: the device is live, and the create info valid: `len` is at most its
+-    // `maxBufferSize`, its buffers import `handle` ([`crate::import`]), and a sparse one is asked
+-    // only of a device made with `sparseBinding`, and one for capture and replay with that feature
+-    // too ([`crate::import::binds_dma_bufs`], for the same flags).
+-    unsafe { device.get_device_buffer_memory_requirements(&of, &mut needs) };
+-    needs.memory_requirements
++    if maintenance4 {
++        let of = vk::DeviceBufferMemoryRequirements::default().create_info(&buffer);
++        let mut needs = vk::MemoryRequirements2::default();
++        // SAFETY: the device is live, and the create info valid: `len` is at most its
++        // `maxBufferSize`, its buffers import `handle` ([`crate::import`]), and a sparse one is
++        // asked only of a device made with `sparseBinding`, and one for capture and replay with
++        // that feature too ([`crate::import::binds_dma_bufs`], for the same flags).
++        unsafe { device.get_device_buffer_memory_requirements(&of, &mut needs) };
++        return needs.memory_requirements;
++    }
++    // Without `maintenance4`: make the buffer of that info, ask it, and destroy it again.
++    let Ok(made) = (unsafe { device.create_buffer(&buffer, None) }) else {
++        return vk::MemoryRequirements::default();
++    };
++    // SAFETY: the buffer is live.
++    let needs = unsafe { device.get_buffer_memory_requirements(made) };
++    // SAFETY: nothing uses the buffer.
++    unsafe { device.destroy_buffer(made, None) };
++    needs
+ }
+
+ /// Makes an import's block of `block_len` bytes: a buffer of `len` bytes, which is that or more,
+diff --git a/crates/metal2vulkan-runtime/src/own_buffer.rs b/crates/metal2vulkan-runtime/src/own_buffer.rs
+index 60acc50..1130874 100644
+--- a/crates/metal2vulkan-runtime/src/own_buffer.rs
++++ b/crates/metal2vulkan-runtime/src/own_buffer.rs
+@@ -164,12 +164,25 @@ impl OwnBuffer {
+         };
+         // The buffer is made once its memory is: nothing is held where the allocation fails, or
+         // the consumer's unmap panics.
+-        let of = vk::DeviceBufferMemoryRequirements::default().create_info(&info);
+-        let mut needs = vk::MemoryRequirements2::default();
+-        // SAFETY: the device is live, and the create info valid: a preprocess region is made only
+-        // where the device's generated commands are enabled.
+-        unsafe { device.get_device_buffer_memory_requirements(&of, &mut needs) };
+-        let requirements = needs.memory_requirements;
++        let needs = if core.capabilities.features.vulkan13.maintenance4 == vk::TRUE {
++            let of = vk::DeviceBufferMemoryRequirements::default().create_info(&info);
++            let mut needs = vk::MemoryRequirements2::default();
++            // SAFETY: the device is live, and the create info valid: a preprocess region is made
++            // only where the device's generated commands are enabled.
++            unsafe { device.get_device_buffer_memory_requirements(&of, &mut needs) };
++            needs.memory_requirements
++        } else {
++            // Without `maintenance4` the device answers for no create info alone: make the
++            // buffer, ask it, and destroy it again.
++            let buffer = unsafe { device.create_buffer(&info, None) }
++                .map_err(Error::vulkan("vkCreateBuffer"))?;
++            // SAFETY: the buffer is live.
++            let needs = unsafe { device.get_buffer_memory_requirements(buffer) };
++            // SAFETY: nothing uses the buffer.
++            unsafe { device.destroy_buffer(buffer, None) };
++            needs
++        };
++        let requirements = needs;
+         let memory_type = match kind {
+             OwnKind::RingBlock | OwnKind::IndexTable(_) => core.memory_types.ring,
+             OwnKind::ZeroSource => zero_source_type(
+diff --git a/crates/metal2vulkan-runtime/src/pipeline.rs b/crates/metal2vulkan-runtime/src/pipeline.rs
+index 939d09a..80fadd7 100644
+--- a/crates/metal2vulkan-runtime/src/pipeline.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline.rs
+@@ -4131,7 +4131,12 @@ impl Kernel {
+                     true => [&other, &stage],
+                 });
+                 crate::stage::made(core, heavy, of, pair, words, |cache, module, feedback| {
+-                    let flags = vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED;
++                    // The flag is Vulkan 1.3's `pipelineCreationCacheControl`: a device without
++                    // it compiles where its cache has no answer, which this create then does.
++                    let flags = match core.capabilities.features.vulkan13.pipeline_creation_cache_control {
++                        vk::TRUE => vk::PipelineCreateFlags::FAIL_ON_PIPELINE_COMPILE_REQUIRED,
++                        _ => vk::PipelineCreateFlags::empty(),
++                    };
+                     create(module, cache, flags, feedback)
+                 })
+             }
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index f5e0859..318c931 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -5093,7 +5093,11 @@ impl RenderCompiled {
+         let drawn = self.drawn(topology);
+         let edges = raster.polygon == Polygon::Edges;
+         let draws_lines = edges || drawn == vk::PrimitiveTopology::LINE_LIST;
+-        if draws_lines && !lines_by_device_rule(fixed) {
++        // Without `bresenhamLines` (`VK_EXT_line_rasterization`, which a device below Vulkan 1.3
++        // need not list) the mode's structure is not the device's to chain: the state draws its
++        // lines by the device's default rule, as `lines_by_device_rule`'s states do.
++        let bresenham = core.capabilities.features.line_rasterization.bresenham_lines == vk::TRUE;
++        if draws_lines && !lines_by_device_rule(fixed) && bresenham {
+             rasterization = rasterization.push_next(&mut line);
+         }
+         let mut provoking = vk::PipelineRasterizationProvokingVertexStateCreateInfoEXT::default()
+diff --git a/crates/metal2vulkan-runtime/src/tests/command.rs b/crates/metal2vulkan-runtime/src/tests/command.rs
+index 627bf80..eef01ba 100644
+--- a/crates/metal2vulkan-runtime/src/tests/command.rs
++++ b/crates/metal2vulkan-runtime/src/tests/command.rs
+@@ -689,7 +689,11 @@ pub(crate) mod on_device {
+             let device = Device::new(physical, DeviceOptions::default())
+                 .unwrap_or_else(|error| panic!("{name}: {error}"));
+             // SAFETY: the device is live, made with the floor's features.
+-            let usable = unsafe { buffer_requirements(device.raw().device) }.memory_type_bits;
++            let maintenance4 =
++                device.core().capabilities.features.vulkan13.maintenance4 == vk::TRUE;
++            let usable = unsafe { buffer_requirements(device.raw().device, maintenance4) }
++                .expect("a buffer of the floor's usage")
++                .memory_type_bits;
+             drop(device);
+             // SAFETY: `physical` is one of the instance's.
+             let mut memory =
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 529bd97..7a689aa 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -3036,13 +3036,13 @@ impl Device {
+         let (shape, plan, _) = self.prepare(descriptor)?;
+         plane_read(descriptor, &plan)?;
+         let core = self.core();
+-        let (own, dedicated) = image_requirements(core, descriptor, &shape, &plan);
++        let (own, dedicated) = image_requirements(core, descriptor, &shape, &plan)?;
+         // A texture with a second plane lies in the heap with it, after its own image
+         // ([`plane_offset`]).
+         let Some(second) = plan.second_of(descriptor) else {
+             return Ok((own, dedicated));
+         };
+-        let (plane, apart) = image_requirements(core, descriptor, &shape, &second);
++        let (plane, apart) = image_requirements(core, descriptor, &shape, &second)?;
+         let both = vk::MemoryRequirements {
+             size: plane_offset(&own, &plane) + plane.size,
+             alignment: own.alignment.max(plane.alignment),
+@@ -4054,8 +4054,8 @@ impl Device {
+             Some(second) => {
+                 let bind = match &source {
+                     Source::Heap(block, heap, offset) => {
+-                        let (own, _) = image_requirements(core, &d, &shape, &plan);
+-                        let (planed, _) = image_requirements(core, &d, &shape, &second);
++                        let (own, _) = image_requirements(core, &d, &shape, &plan)?;
++                        let (planed, _) = image_requirements(core, &d, &shape, &second)?;
+                         let at = plane_offset(&own, &planed);
+                         planed_end = Some(at.saturating_add(planed.size));
+                         Bind::Heap {
+@@ -8452,19 +8452,40 @@ fn image_requirements(
+     d: &TextureDescriptor,
+     shape: &Shape,
+     plan: &Plan,
+-) -> (vk::MemoryRequirements, bool) {
++) -> Result<(vk::MemoryRequirements, bool), Error> {
+     let mut list = plan.format_list();
+     let info = image_info(d, shape, plan, &mut list);
+-    let mut dedicated = vk::MemoryDedicatedRequirements::default();
+-    let mut needs = vk::MemoryRequirements2::default().push_next(&mut dedicated);
+-    let query = vk::DeviceImageMemoryRequirements::default().create_info(&info);
+-    // SAFETY: the device is live, and `plan` was checked against its image format query.
+-    unsafe { (core.device).get_device_image_memory_requirements(&query, &mut needs) };
+-    let requirements = needs.memory_requirements;
+-    (
+-        requirements,
+-        dedicated.requires_dedicated_allocation != vk::FALSE,
+-    )
++    let maintenance4 = core.capabilities.features.vulkan13.maintenance4 == vk::TRUE;
++    let (requirements, dedicated) = if maintenance4 {
++        let mut dedicated = vk::MemoryDedicatedRequirements::default();
++        let mut needs = vk::MemoryRequirements2::default().push_next(&mut dedicated);
++        let query = vk::DeviceImageMemoryRequirements::default().create_info(&info);
++        // SAFETY: the device is live, and `plan` was checked against its image format query.
++        unsafe { (core.device).get_device_image_memory_requirements(&query, &mut needs) };
++        (
++            needs.memory_requirements,
++            dedicated.requires_dedicated_allocation != vk::FALSE,
++        )
++    } else {
++        // Without `maintenance4` the device answers for no create info alone: make the image,
++        // ask it its memory requirements (with the dedicated requirement chained), and destroy
++        // it again.
++        // SAFETY: the device is live, and `plan` was checked against its image format query.
++        let image = unsafe { core.device.create_image(&info, None) }
++            .map_err(Error::vulkan("vkCreateImage"))?;
++        let mut dedicated = vk::MemoryDedicatedRequirements::default();
++        let mut needs = vk::MemoryRequirements2::default().push_next(&mut dedicated);
++        let query = vk::ImageMemoryRequirementsInfo2::default().image(image);
++        // SAFETY: the image is live.
++        unsafe { core.device.get_image_memory_requirements2(&query, &mut needs) };
++        // SAFETY: nothing uses the image.
++        unsafe { core.device.destroy_image(image, None) };
++        (
++            needs.memory_requirements,
++            dedicated.requires_dedicated_allocation != vk::FALSE,
++        )
++    };
++    Ok((requirements, dedicated))
+ }
+
+ /// Where a heap texture's second plane ([`Image`]'s `plane`) lies past the texture's own first

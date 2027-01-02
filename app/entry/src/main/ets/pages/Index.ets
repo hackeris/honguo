@@ -74,6 +74,7 @@ struct Index {
       s.connected === this.state.connected && (s.frames > 0) === (this.state.frames > 0) &&
       s.panelWidth === this.state.panelWidth && s.panelHeight === this.state.panelHeight &&
       s.panelConnection === this.state.panelConnection &&
+      s.directCandidate === this.state.directCandidate && s.directPresenting === this.state.directPresenting &&
       s.displayError === this.state.displayError &&
       s.bytes === this.state.bytes && s.files === this.state.files && s.phase === this.state.phase) return;
     this.error = '';
@@ -381,7 +382,8 @@ struct Index {
   private Content() {
     Column() {
       if (this.state.mode === MacOperation.Desktop && isActive(this.state)) {
-        MacPanel({ connected: this.state.connected, showing: this.state.frames > 0,
+        MacPanel({ connected: this.state.connected, showing: this.state.frames > 0 || this.state.directPresenting,
+          directCandidate: this.state.directCandidate, directPresenting: this.state.directPresenting,
           recovering: this.state.phase === 'gpu-restarting',
           connection: this.state.panelConnection, panelWidth: this.state.panelWidth,
           panelHeight: this.state.panelHeight, displayError: this.state.displayError,

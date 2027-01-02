@@ -168,6 +168,29 @@ inline bool materialize(size_t index, size_t count = 1, bool compact = false)
     return true;
 }
 
+// Called by the loader at exec, while still single-threaded. De-anonymize
+// only translated pages: each contiguous Live run goes back to the
+// verified, read-only source file. Packed, Cold and Absent pages are never
+// touched, and neither are pack or packSources.
+inline void reset_live_for_exec(int pinned, uintptr_t start, size_t len, uint64_t file_off, bool random)
+{
+    if (pinned < 0 || !eligible(start, len) || file_off % page) return;
+    const auto first = (start - base) / page;
+    const auto end = first + len / page;
+    for (auto i = first; i < end;) {
+        if (pages[i] != Live) { ++i; continue; }
+        const auto lo = i++;
+        while (i < end && pages[i] == Live) ++i;
+        void *at = reinterpret_cast<void *>(base + lo * page);
+        const size_t bytes = (i - lo) * page;
+        if (mmap(at, bytes, PROT_READ, MAP_PRIVATE | MAP_FIXED, pinned,
+                 static_cast<off_t>(file_off + (lo - first) * page)) == MAP_FAILED)
+            continue;
+        if (random) (void)madvise(at, bytes, MADV_RANDOM);
+        memset(pages + lo, Cold, i - lo);
+    }
+}
+
 // Called with the VM lock and cache gate held in launchd. Publish adjacent
 // hot pages in a single mapping to avoid inheriting a VMA per page. Never
 // cross an unrequested, live or revoked page.
@@ -193,7 +216,7 @@ inline void warm()
     const unsigned prior = history->warmed.load(order);
     if (prior >= maxPages) return;
     unsigned budget = maxPages - prior;
-    if (budget > 96) budget = 96;
+    if (budget > 64) budget = 64;
     history->requested.drain([&](size_t slot, uint64_t &pending) {
         while (pending && budget) {
             const unsigned first = __builtin_ctzll(pending);

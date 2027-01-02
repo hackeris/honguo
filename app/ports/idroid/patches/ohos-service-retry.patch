@@ -1,0 +1,96 @@
+diff --git a/tools/fwprep/macos.go b/tools/fwprep/macos.go
+index 696713f..63d6a40 100644
+--- a/tools/fwprep/macos.go
++++ b/tools/fwprep/macos.go
+@@ -1006,7 +1006,33 @@ func macJobProgram(job map[string]any) string {
+ }
+
+ // A host may extend this stamp when it extends the offline job selection.
+-var macLaunchdPruneVersion = "mac-22\n"
++var macLaunchdPruneVersion = "mac-22+ohos-retry1\n"
++
++// Keep the service registered and the first launch immediate. launchd uses
++// this floor only while restarting a job that kept exiting under memory pressure.
++func limitMacJobRetries(label string, job map[string]any) {
++	switch label {
++	case "com.apple.locationd", "com.apple.chronod", "com.apple.calaccessd", "com.apple.replicatord":
++	default:
++		return
++	}
++	const floor = 30
++	if value, ok := job["ThrottleInterval"]; ok {
++		switch n := value.(type) {
++		case uint64:
++			if n >= floor {
++				return
++			}
++		case int64:
++			if n >= floor {
++				return
++			}
++		default:
++			return
++		}
++	}
++	job["ThrottleInterval"] = uint64(floor)
++}
+
+ func hasMacAppCryptex(root string) bool {
+ 	_, err := os.Stat(filepath.Join(root, "System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app/Contents/Info.plist"))
+@@ -1716,6 +1742,7 @@ func pruneMacLaunchd(root string) error {
+ 				}
+ 				env["CA_DISABLE_SCL_CURSOR"] = "1"
+ 			}
++			limitMacJobRetries(label, job)
+ 			if isAgent {
+ 				if macCoreAgents[label] || macCoreAgents[baseLabel] {
+ 					continue
+@@ -1880,6 +1907,7 @@ func pruneMacLaunchDir(root, relDir string, core map[string]bool, reabsorbDisabl
+ 		if prog := macJobProgram(job); prog != "" && !macProgramExists(root, prog) {
+ 			continue
+ 		}
++		limitMacJobRetries(label, job)
+ 		dstPath := filepath.Join(dir, e.Name())
+ 		// Never suppress XProtect security scan definitions in the Library/Apple overlay.
+ 		if core[label] || core[baseLabel] ||
+@@ -1941,9 +1969,9 @@ const (
+ 	macDeveloperGroupVersion = "1\n"
+ 	macSetuidStamp           = "System/Library/Caches/idroid/setuid-modes.version"
+ 	macSetuidVersion         = "1\n"
+-	macDockAppsStamp     = "System/Library/Caches/idroid/dock-apps.version"
+-	macDockSafariStamp   = "System/Library/Caches/idroid/dock-safari.version"
+-	macSafariAppURL      = "file:///System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app"
++	macDockAppsStamp         = "System/Library/Caches/idroid/dock-apps.version"
++	macDockSafariStamp       = "System/Library/Caches/idroid/dock-safari.version"
++	macSafariAppURL          = "file:///System/Volumes/Preboot/Cryptexes/App/System/Applications/Safari.app"
+ )
+
+ func plistInt(v any) (int, bool) {
+@@ -3305,17 +3333,17 @@ func ensureMacDisplayOverride(root string) error {
+ // app can cleanly reinstall or uninstall).
+ func sealMacSystemFiles(root string) error {
+ 	skipDirs := map[string]bool{
+-		filepath.Join(root, "System/Volumes/Data"):                                         true,
+-		filepath.Join(root, "System/Library/Caches"):                                       true,
+-		filepath.Join(root, "System/Library/Assets"):                                       true,
+-		filepath.Join(root, "System/Library/PreinstalledAssets"):                           true,
+-		filepath.Join(root, "System/Library/AssetsV2"):                                     true,
+-		filepath.Join(root, "System/Library/PreinstalledAssetsV2"):                         true,
++		filepath.Join(root, "System/Volumes/Data"):                                           true,
++		filepath.Join(root, "System/Library/Caches"):                                         true,
++		filepath.Join(root, "System/Library/Assets"):                                         true,
++		filepath.Join(root, "System/Library/PreinstalledAssets"):                             true,
++		filepath.Join(root, "System/Library/AssetsV2"):                                       true,
++		filepath.Join(root, "System/Library/PreinstalledAssetsV2"):                           true,
+ 		filepath.Join(root, "System/Library/CoreServices/CoreTypes.bundle/Contents/Library"): true,
+-		filepath.Join(root, "System/Library/Speech"):                                       true,
+-		filepath.Join(root, "usr/local"):                                                   true,
+-		filepath.Join(root, "usr/libexec/cups"):                                            true,
+-		filepath.Join(root, "usr/share/snmp"):                                              true,
++		filepath.Join(root, "System/Library/Speech"):                                         true,
++		filepath.Join(root, "usr/local"):                                                     true,
++		filepath.Join(root, "usr/libexec/cups"):                                              true,
++		filepath.Join(root, "usr/share/snmp"):                                                true,
+ 	}
+ 	for _, top := range []string{"System", "usr", "bin", "sbin"} {
+ 		base := filepath.Join(root, top)

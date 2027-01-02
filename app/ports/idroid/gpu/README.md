@@ -35,12 +35,30 @@ Git 仓库。Cargo 使用上游锁文件，可在依赖齐备后设置 `CARGO_NE
 - 应用使用 IPC 原生子进程加载系统 Vulkan。iDroid 的 gpu-host 维持 Wire 3 服务，
   通过进程内的 reims-vgpu 库调用 metal2vulkan。macOS 的 Metal 框架从
   `RgfxAccelerator` 找到工作流提供的 `reims-graphics.bundle`。
+  运行时按上游要求协商 Vulkan 1.3。当前 Pad 的 Vulkan 1.2 应用版本会限制
+  核心时间戳和动态视口入口的加载。
 - 在 OHOS 上，已登记的 BAR 2 映射直接提供独立的文件描述符。限定单一文件、
   零起始偏移和完整长度，保留上游的控制环写入及第二个映射的读取验证。
   关闭副本不会释放设备自身持有的映射。此流程无需利用 `/proc` 或 `fstat` 猜测所有权。
 - 图形主机沿用上游的 Vulkan 表面复用与双平面布局探测。查不到可用布局时，
-  按协议保守复制。无 Android 显示中继时，鸿蒙从 IOSurface 走面板和 NativeWindow。
-  从 GPU 显示退回软件面板时，发送端使行差分基线失效，下一次交付整帧。
+  按协议保守复制。调试版可在应用私有 `files` 下放置空文件 `direct_present`，
+  下次进入桌面时启用鸿蒙 Vulkan 直接呈现试验。用文件中的 `0` 切回软件面板。
+  应用把独立的 XComponent 窗口通过
+  IPC Parcel 交给 GPU 子进程，渲染线程在替换窗口前释放旧交换链。直接呈现使用
+  FIFO，交换链接收 ArkUI 逻辑方向的画面，再由鸿蒙合成窗口。沿用 iDroid 的 GPU
+  完成回执来释放源 IOSurface。当前回执未包含实际亮屏时间。
+  无可用呈现窗口或交换链失败时，画面经原有面板交付，发送端使行差分基线失效。
+  面板连接仍承载输入和应用可用状态。窗口重建、前后台恢复和光标须在真机一起检查。
+  [实现参考](https://github.com/Miku06/honguo/tree/feat/ohos-gpu-passthrough-opt)
+- OHOS 把开始多线程复制的最小数据量从 512 KiB 提高到 4 MiB，以降低分发小传输时
+  的线程唤醒开销。较大的 IOSurface 复制仍可跨线程拆分。合并上游时检查
+  `CopiedPages::copy` 的分块策略与阈值。
+- 驱动支持并通过 GPU 写入、CPU 读取异构探针时，OHOS 通过
+  `VK_OHOS_external_memory` 导入 `OH_NativeBuffer`作为 Shared Pool 的后备存储。
+  非一致内存按访问方向做缓存维护，分配和回收计入宿主预算。线性图像别名也经过
+  独立探针。合并上游时核对分配记账、GPU 队列所有权、映射寿命和探针失败后的复制路径。
+  调试版可在应用私有 `files` 中将 `gpu_copy_only` 写为 `1`，下次启动时使用复制路径，
+  用于同一设备上的对照测量。写为 `0` 后恢复驱动能力探测。
 - `ohos-private-pool.patch` 在 OHOS 上用 16 MiB 单元分配私有显存，采用上游
   `PoolSizing::low_ram()` 的分池、闲置预留和回收策略。大对象仍按实际需求申请。
   图形主机对未呈现的表面保留 56 MiB 闲置预算，同时采用上游新的复用时限。
@@ -50,7 +68,8 @@ Git 仓库。Cargo 使用上游锁文件，可在依赖齐备后设置 `CARGO_NE
   在 Pad 上用 Metal 读回、桌面复用比例和 `rt-staging-spares-held-most-kib`
   验证。标准桌面测试中，该指标的峰值由 65536 降至 32768 KiB。
 - Vulkan 功能位来自查询。工作组和分层输出沿用上游的小工作组配置。
-  缺少 `shaderInt64` 时，专门化后的着色器经过 [spirv.rs](spirv.rs)。
+  OHOS 专门化后的着色器经过 [spirv.rs](spirv.rs) 修正控制流结构。缺少
+  `shaderInt64` 时，同一入口还会转换物理地址运算。
   根据 [Khronos 对物理缓冲区地址的定义](https://github.khronos.org/SPIRV-Registry/extensions/KHR/SPV_KHR_physical_storage_buffer.html)，
   物理指针可与两个 32 位字的向量用 `OpBitcast` 互转。低字在前，
   保留 8 字节宽度和原有数组步长。当前覆盖标量地址、加减乘、移位、比较和位操作。

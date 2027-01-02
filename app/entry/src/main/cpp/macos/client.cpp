@@ -13,6 +13,7 @@
 #include <optional>
 #include <string>
 #include <sys/socket.h>
+#include <sys/stat.h>
 #include <unistd.h>
 #ifdef HONGUO_TEST_ROOT
 #include <hilog/log.h>
@@ -38,6 +39,9 @@ bool pendingGpu = false;
 int graphics = -1;
 int32_t graphicsPid = -1;
 gpu::Control panelStateSent = gpu::Control::None;
+bool directCandidate = false;
+bool directPresenting = false;
+uint64_t directSurface = 0;
 std::string desktopDir;
 gpu::DisplayRecovery graphicsRecovery;
 struct GraphicsLoss {
@@ -69,6 +73,11 @@ void disconnect(int error)
     graphicsLoss.reset();
     if (control >= 0) close(control);
     if (graphics >= 0) close(graphics);
+#ifdef HONGUO_VGPU
+    if (directCandidate) stopGraphicsWindow();
+#endif
+    directCandidate = directPresenting = false;
+    panel::setCursorOverlay(false);
     graphics = -1;
     graphicsPid = -1;
     panelStateSent = gpu::Control::None;
@@ -90,6 +99,9 @@ bool requestStop()
 
 void syncGraphicsVisibility()
 {
+#ifdef HONGUO_VGPU
+    if (directCandidate) setGraphicsWindow(panel::isVisible() ? directSurface : 0);
+#endif
     if (graphics < 0 || activeMode != Mode::Desktop) return;
     const auto state = panel::isVisible() ? gpu::Control::PanelVisible : gpu::Control::PanelHidden;
     // Retry on the next status update if the socket was backlogged.
@@ -106,7 +118,11 @@ void update(bool checkGraphics = true)
         if (size < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
             if (checkGraphics && graphics >= 0 && latest.stage != Stage::Stopping && !graphicsLoss) {
                 const auto end = gpu::readCompletion(graphics, next);
-                if (end != gpu::Completion::Pending) {
+                if (end == gpu::Completion::Reported && next.pid == graphicsPid &&
+                    next.stage == Stage::Running && !next.phase[sizeof next.phase - 1] &&
+                    (!strcmp(next.phase, "gpu-frame") || !strcmp(next.phase, "gpu-fallback"))) {
+                    directPresenting = !strcmp(next.phase, "gpu-frame");
+                } else if (end != gpu::Completion::Pending) {
                     const bool reported = end == gpu::Completion::Reported && next.pid == graphicsPid &&
                         (next.stage == Stage::Failed || next.stage == Stage::Exited);
                     snprintf(latest.phase, sizeof latest.phase, "%s", reported ? "gpu-return" : "gpu-exit");
@@ -203,6 +219,24 @@ int launch(std::string dir, Request request, int image, bool prepared)
     if (pendingGpu || request.mode == Mode::Graphics) {
         if (pendingGpu) pendingDir = dir;
         GraphicsRequest config{request.mode, {}};
+#if defined(HONGUO_VGPU) && defined(HONGUO_TEST_ROOT)
+        struct stat marker{};
+        directCandidate = request.mode == Mode::Desktop &&
+            stat((dir + "/direct_present").c_str(), &marker) == 0 && S_ISREG(marker.st_mode);
+        if (directCandidate) {
+            if (FILE *selection = fopen((dir + "/direct_present").c_str(), "r")) {
+                directCandidate = fgetc(selection) != '0';
+                fclose(selection);
+            } else {
+                directCandidate = false;
+            }
+        }
+        panel::setCursorOverlay(directCandidate);
+        if (directCandidate) {
+            config.directWidth = static_cast<uint16_t>(request.width);
+            config.directHeight = static_cast<uint16_t>(request.height);
+        }
+#endif
         if (dir.size() >= sizeof config.dir) {
             close(sockets[1]);
             return ENAMETOOLONG;
@@ -214,7 +248,7 @@ int launch(std::string dir, Request request, int image, bool prepared)
             return error ? error : EIO;
         }
         deadline = Clock::now() + std::chrono::seconds(30);
-        return startGraphics(sockets[1]);
+        return startGraphics(sockets[1], config.directWidth, config.directHeight);
     }
 #endif
     const bool installing = request.mode == Mode::Install;
@@ -450,6 +484,21 @@ napi_value foreground(napi_env env, napi_callback_info info)
         napi_get_value_bool(env, value, &shown) != napi_ok) return number(env, -EINVAL);
     std::lock_guard guard(lock);
     panel::foreground(shown);
+    if (!shown) directPresenting = false;
+    syncGraphicsVisibility();
+    return number(env, 0);
+}
+
+napi_value gpuSurface(napi_env env, napi_callback_info info)
+{
+    auto id = panel::readSurface(env, info);
+    if (!id) return number(env, -EINVAL);
+    std::lock_guard guard(lock);
+    if (id->attached) directSurface = id->id;
+    else if (directSurface == id->id) {
+        directSurface = 0;
+        directPresenting = false;
+    }
     syncGraphicsVisibility();
     return number(env, 0);
 }
@@ -498,7 +547,12 @@ napi_value status(napi_env env, napi_callback_info)
     napi_get_boolean(env, false, &available);
 #endif
     napi_set_named_property(env, out, "available", available);
-    panel::status(env, out);
+    napi_value direct;
+    napi_get_boolean(env, directCandidate, &direct);
+    napi_set_named_property(env, out, "directCandidate", direct);
+    napi_get_boolean(env, directPresenting && panel::isVisible(), &direct);
+    napi_set_named_property(env, out, "directPresenting", direct);
+    panel::status(env, out, directCandidate ? pendingDesktop.width : 0, directCandidate ? pendingDesktop.height : 0);
     return out;
 }
 
@@ -512,6 +566,8 @@ napi_value init(napi_env env, napi_value exports)
     const napi_property_descriptor props[] = {
         {"foreground", nullptr, foreground, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"surface", nullptr, panel::surface, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"gpuSurface", nullptr, gpuSurface, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"cursor", nullptr, panel::cursor, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"input", nullptr, panel::event, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"menuHeight", nullptr, panel::menuHeight, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"clipboard", nullptr, panel::clipboard, nullptr, nullptr, nullptr, napi_default, nullptr},

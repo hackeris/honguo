@@ -1,0 +1,174 @@
+diff --git a/crates/metal2vulkan-runtime/src/pass.rs b/crates/metal2vulkan-runtime/src/pass.rs
+index c5d21da..b6d5313 100644
+--- a/crates/metal2vulkan-runtime/src/pass.rs
++++ b/crates/metal2vulkan-runtime/src/pass.rs
+@@ -1026,10 +1026,22 @@ impl Target {
+         }
+     }
+
++    /// Whether a color own-input attachment's `home -> GENERAL -> home` transition
++    /// is folded into `VkAttachmentDescription2::initialLayout/finalLayout`.
++    pub(crate) fn folds_home_move(&self) -> bool {
++        self.stand_in.is_none()
++            && self.ycbcr.is_none()
++            && !self.follows
++            && self.attachment.aspects == vk::ImageAspectFlags::COLOR
++            && self.layout == vk::ImageLayout::GENERAL
++            && self.attachment.home != vk::ImageLayout::GENERAL
++            && self.attachment.home != vk::ImageLayout::UNDEFINED
++    }
++
+     /// Whether the pass moves its image out of home and back, by a barrier of its own
+     /// ([`follows`](Self::follows)).
+     pub(crate) fn moves(&self) -> bool {
+-        self.layout != self.attachment.home && !self.follows
++        self.layout != self.attachment.home && !self.follows && !self.folds_home_move()
+     }
+
+     /// Whether its load writes its whole level before anything reads it: `Clear` or `DontCare`
+diff --git a/crates/metal2vulkan-runtime/src/render_pass.rs b/crates/metal2vulkan-runtime/src/render_pass.rs
+index 7d58120..d7a2b3b 100644
+--- a/crates/metal2vulkan-runtime/src/render_pass.rs
++++ b/crates/metal2vulkan-runtime/src/render_pass.rs
+@@ -139,6 +139,8 @@ struct Described {
+     stencil_load: vk::AttachmentLoadOp,
+     stencil_store: vk::AttachmentStoreOp,
+     layout: vk::ImageLayout,
++    initial_layout: vk::ImageLayout,
++    final_layout: vk::ImageLayout,
+ }
+
+ impl Described {
+@@ -159,6 +161,8 @@ impl Described {
+             stencil_load: vk::AttachmentLoadOp::LOAD,
+             stencil_store: vk::AttachmentStoreOp::DONT_CARE,
+             layout,
++            initial_layout: layout,
++            final_layout: layout,
+         }
+     }
+ }
+@@ -215,6 +219,8 @@ impl Shape {
+                 stencil_load: ops.0,
+                 stencil_store: ops.1,
+                 layout: vk::ImageLayout::ATTACHMENT_OPTIMAL,
++                initial_layout: vk::ImageLayout::ATTACHMENT_OPTIMAL,
++                final_layout: vk::ImageLayout::ATTACHMENT_OPTIMAL,
+             });
+             attachments.len() as u32 - 1
+         });
+@@ -355,8 +361,8 @@ impl Shape {
+                     .store_op(a.store)
+                     .stencil_load_op(a.stencil_load)
+                     .stencil_store_op(a.stencil_store)
+-                    .initial_layout(a.layout)
+-                    .final_layout(a.layout)
++                    .initial_layout(a.initial_layout)
++                    .final_layout(a.final_layout)
+             })
+             .collect();
+         let none = vk::ImageAspectFlags::empty();
+@@ -477,21 +483,53 @@ impl Shape {
+                     | vk::AccessFlags::DEPTH_STENCIL_ATTACHMENT_READ
+                     | written,
+             );
+-        let dependencies = [reads, writes, stores_after_draws, draws_after_loads];
+-        let dependency_count = if separate {
+-            4
++        let mut deps = Vec::with_capacity(6);
++        if separate {
++            deps.extend_from_slice(&[reads, writes, stores_after_draws, draws_after_loads]);
+         } else if dependency.is_some() {
+-            2
+-        } else {
+-            0
+-        };
++            deps.extend_from_slice(&[reads, writes]);
++        }
++        let fold_in = self.attachments.iter().any(|a| a.initial_layout != a.layout);
++        let fold_out = self.attachments.iter().any(|a| a.final_layout != a.layout);
++        if fold_in {
++            deps.push(
++                vk::SubpassDependency2::default()
++                    .src_subpass(vk::SUBPASS_EXTERNAL)
++                    .dst_subpass(0)
++                    .src_stage_mask(vk::PipelineStageFlags::ALL_COMMANDS)
++                    .dst_stage_mask(
++                        vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
++                            | vk::PipelineStageFlags::FRAGMENT_SHADER,
++                    )
++                    .src_access_mask(vk::AccessFlags::MEMORY_WRITE)
++                    .dst_access_mask(
++                        vk::AccessFlags::COLOR_ATTACHMENT_READ
++                            | vk::AccessFlags::COLOR_ATTACHMENT_WRITE
++                            | vk::AccessFlags::INPUT_ATTACHMENT_READ,
++                    ),
++            );
++        }
++        if fold_out {
++            deps.push(
++                vk::SubpassDependency2::default()
++                    .src_subpass(if separate { 1 } else { 0 })
++                    .dst_subpass(vk::SUBPASS_EXTERNAL)
++                    .src_stage_mask(
++                        vk::PipelineStageFlags::COLOR_ATTACHMENT_OUTPUT
++                            | vk::PipelineStageFlags::FRAGMENT_SHADER,
++                    )
++                    .dst_stage_mask(vk::PipelineStageFlags::ALL_COMMANDS)
++                    .src_access_mask(vk::AccessFlags::COLOR_ATTACHMENT_WRITE)
++                    .dst_access_mask(vk::AccessFlags::MEMORY_READ | vk::AccessFlags::MEMORY_WRITE),
++            );
++        }
+         let info = vk::RenderPassCreateInfo2::default()
+             .attachments(&attachments)
+             .subpasses(match separate {
+                 true => &subpasses,
+                 false => &subpasses[1..2],
+             })
+-            .dependencies(&dependencies[..dependency_count]);
++            .dependencies(&deps);
+         // SAFETY: the info is valid: each attachment's layout suits each reference to it, a colour
+         // attachment that is an input attachment too in a general or feedback layout, and each dependency
+         // is by region in framebuffer-space stages, on the same or an earlier subpass, or on what
+@@ -1234,11 +1272,18 @@ fn color(t: &Target) -> Laid<'_> {
+             view: &s.view,
+             clear: t.clear,
+         },
+-        None => Laid {
+-            described: Described::color(a.format, a.samples, ops, t.layout),
+-            view: view(a),
+-            clear: t.clear,
+-        },
++        None => {
++            let mut described = Described::color(a.format, a.samples, ops, t.layout);
++            if t.folds_home_move() {
++                described.initial_layout = a.home;
++                described.final_layout = a.home;
++            }
++            Laid {
++                described,
++                view: view(a),
++                clear: t.clear,
++            }
++        }
+     }
+ }
+
+@@ -1316,6 +1361,8 @@ pub(crate) fn begun(core: &Arc<Core>, pass: &Pass, defer: bool) -> Result<Begun,
+                     stencil_load,
+                     stencil_store,
+                     layout: t.layout,
++                    initial_layout: t.layout,
++                    final_layout: t.layout,
+                 },
+                 view: view(a),
+                 clear,
+@@ -1483,6 +1530,8 @@ where
+                 stencil_load: a.load,
+                 stencil_store: a.store,
+                 layout: a.layout,
++                initial_layout: a.layout,
++                final_layout: a.layout,
+             },
+             false => {
+                 colors.push(Some(i as u32));

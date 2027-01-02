@@ -1,0 +1,66 @@
+diff --git a/crates/metal2vulkan-runtime/src/driver_guard.rs b/crates/metal2vulkan-runtime/src/driver_guard.rs
+index 78b722b..cea1fa2 100644
+--- a/crates/metal2vulkan-runtime/src/driver_guard.rs
++++ b/crates/metal2vulkan-runtime/src/driver_guard.rs
+@@ -7,6 +7,8 @@
+ //!
+ //! Elsewhere the call runs as it is.
+
++use ash::vk;
++
+ #[cfg(any(target_os = "android", target_env = "ohos"))]
+ mod imp {
+     use std::cell::UnsafeCell;
+@@ -175,3 +177,20 @@ pub(crate) use imp::guarded;
+ pub(crate) fn guarded<T>(call: impl FnOnce() -> T) -> Result<T, i32> {
+     Ok(call())
+ }
++
++/// A `vkCreate*Pipelines` call under [`guarded`]: its answer, or the driver's fault as the call's
++/// unknown error, the pipeline not made.
++pub(crate) fn guarded_create<T>(
++    call: &'static str,
++    create: impl FnOnce() -> Result<Vec<T>, (Vec<T>, vk::Result)>,
++) -> Result<Vec<T>, (Vec<T>, vk::Result)> {
++    match guarded(create) {
++        Ok(answer) => answer,
++        Err(signal) => {
++            eprintln!(
++                "metal2vulkan: the driver ended {call} with signal {signal}: the pipeline is not made"
++            );
++            Err((Vec::new(), vk::Result::ERROR_UNKNOWN))
++        }
++    }
++}
+diff --git a/crates/metal2vulkan-runtime/src/first_compile.rs b/crates/metal2vulkan-runtime/src/first_compile.rs
+index 050b9b6..80ae87b 100644
+--- a/crates/metal2vulkan-runtime/src/first_compile.rs
++++ b/crates/metal2vulkan-runtime/src/first_compile.rs
+@@ -121,8 +121,10 @@ pub(crate) fn compile(device: &ash::Device, unique: u32) {
+             .layout(layout);
+         // SAFETY: the module and the layout are the device's, and the layout holds what the module
+         // reads.
+-        unsafe { device.create_compute_pipelines(vk::PipelineCache::null(), &[info], None) }
+-            .map_err(|(_, error)| error)
++        crate::driver_guard::guarded_create("vkCreateComputePipelines", || unsafe {
++            device.create_compute_pipelines(vk::PipelineCache::null(), &[info], None)
++        })
++        .map_err(|(_, error)| error)
+     };
+     let made = create().unwrap_or_default();
+     // SAFETY: each is the device's or null, and nothing uses it: no work ran the pipeline.
+diff --git a/crates/metal2vulkan-runtime/src/stage.rs b/crates/metal2vulkan-runtime/src/stage.rs
+index da39311..e2dc93f 100644
+--- a/crates/metal2vulkan-runtime/src/stage.rs
++++ b/crates/metal2vulkan-runtime/src/stage.rs
+@@ -1040,7 +1040,9 @@ unsafe fn compile_through(
+     }
+     let began = host_time();
+     // SAFETY: the module, the layout and the cache are the device's.
+-    let made = unsafe { device.create_compute_pipelines(cache, &[info], None) };
++    let made = crate::driver_guard::guarded_create("vkCreateComputePipelines", || unsafe {
++        device.create_compute_pipelines(cache, &[info], None)
++    });
+     let nanos = host_time().saturating_sub(began);
+     // SAFETY: the module is the device's, and the create that used it has returned.
+     unsafe { device.destroy_shader_module(module, None) };

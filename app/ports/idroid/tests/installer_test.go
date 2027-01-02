@@ -311,9 +311,30 @@ func TestGuestLinks(t *testing.T) {
 	}
 }
 
+func TestHonguoAppsBrowser(t *testing.T) {
+	dir := t.TempDir()
+	version := macLaunchdPruneVersion
+	if err := os.WriteFile(filepath.Join(dir, "test_apps_browser"), nil, 0600); err != nil {
+		t.Fatal(err)
+	}
+	err := withAppsBrowser(dir, func() error {
+		if macDisabledAgents["com.apple.corespotlightd"] || macDisabledAgents["com.apple.corespotlightservice"] ||
+			!macDisabledDaemons["com.apple.metadata.mds"] || macLaunchdPruneVersion == version {
+			t.Fatal("unexpected Apps service rules")
+		}
+		return syscall.EIO
+	})
+	if err != syscall.EIO || !macDisabledAgents["com.apple.corespotlightd"] || macLaunchdPruneVersion != version {
+		t.Fatal("Apps service rules leaked")
+	}
+}
+
 func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 	root := t.TempDir()
-	for _, dir := range []string{"System/Library/xpc", "System/Library/LaunchDaemons", "System/Library/LaunchAgents", "usr/libexec"} {
+	for _, dir := range []string{
+		"System/Library/xpc", "System/Library/LaunchDaemons", "System/Library/LaunchAgents",
+		"System/Volumes/Preboot/Cryptexes/App/System/Library/LaunchAgents", "usr/libexec",
+	} {
 		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
 			t.Fatal(err)
 		}
@@ -324,6 +345,7 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 	jobs := map[string]any{}
 	selected := map[string]bool{}
 	registry := map[string]bool{
+		"com.apple.coreservices.sharedfilelistd": true, "com.apple.Spotlight": true,
 		"com.apple.WindowServer": false, "com.apple.securityd": false, "com.apple.Finder": true,
 		"com.apple.tccd": true, "com.apple.imklaunchagent": true,
 		"com.apple.TextInputMenuAgent": true, "com.apple.replayd": true, "com.apple.dasd": false,
@@ -340,6 +362,27 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 		"com.apple.donotdisturbd": true, "com.apple.replicatord": true, "com.apple.duetexpertd": true,
 		"com.apple.appstored": false, "com.apple.appstoreagent": true, "com.apple.AssetCache.builtin": false,
 		"com.apple.triald.system": false, "com.apple.triald": true,
+	}
+	for _, label := range []string{
+		"com.apple.Safari.History", "com.apple.SafariLaunchAgent",
+		"com.apple.SafariBookmarksSyncAgent",
+	} {
+		path := "/System/Volumes/Preboot/Cryptexes/App/System/Library/LaunchAgents/" + label + ".plist"
+		job := map[string]any{"Label": label, "Program": "/usr/libexec/job", "RunAtLoad": true}
+		b, err := plist.Marshal(job, plist.XMLFormat)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if err = os.WriteFile(filepath.Join(root, path), b, 0444); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for _, label := range []string{
+		"com.apple.replayd", "com.apple.universalaccessd", "com.apple.accountsd",
+		"com.apple.TextInputSwitcher", "com.apple.audio.AudioComponentRegistrar",
+		"com.apple.nearbyd", "com.apple.inputanalyticsd",
+	} {
+		omitted[label] = registry[label]
 	}
 	for label, agent := range omitted {
 		registry[label] = agent
@@ -399,6 +442,15 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 			missing := lean && cut
 			if (err != nil && !os.IsNotExist(err)) || os.IsNotExist(err) != missing || (active[path] == nil) != missing {
 				t.Fatalf("profile lean=%t job=%s cache=%t file err=%v", lean, path, active[path] != nil, err)
+			}
+		}
+		syncCryptexSafariAgents(root, lean)
+		cryptexDir := filepath.Join(root, "System/Volumes/Preboot/Cryptexes/App/System/Library/LaunchAgents")
+		for _, label := range []string{"com.apple.Safari.History", "com.apple.SafariLaunchAgent", "com.apple.SafariBookmarksSyncAgent"} {
+			_, err := os.Stat(filepath.Join(cryptexDir, label+".plist"))
+			wantMissing := lean
+			if (err != nil && !os.IsNotExist(err)) || os.IsNotExist(err) != wantMissing {
+				t.Fatalf("cryptex lean=%t job=%s err=%v", lean, label, err)
 			}
 		}
 	}

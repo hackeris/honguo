@@ -1,0 +1,14 @@
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index 271beb4..99871fe 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -2493,6 +2493,9 @@ pub(crate) fn decide_under(device: &Queried, small: bool) -> Result<Capabilities
+         driver_bugs: device.driver_bugs.clone(),
+         features,
+         extensions: (DEVICE_EXTENSIONS.iter())
++            // Honguo: a required extension the port no longer requires may still be unlisted
++            // (VK_EXT_line_rasterization); capabilities name only what the device offers.
++            .filter(|&&extension| device.lists(extension))
+             .chain((OPTIONAL_EXTENSIONS.iter()).filter(|&&extension| device.lists(extension)))
+             .chain(taken.iter().flat_map(|group| group.0))
+             .copied()

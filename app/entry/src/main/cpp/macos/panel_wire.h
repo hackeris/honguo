@@ -270,10 +270,22 @@ public:
         return bytes + size_t(x1 - x0) * (y1 - y0) * 4;
     }
 
+    bool cursorVisible() const { return power && visible && cw && ch && pw && ph && !cursor.pixels.empty(); }
+    int cursorX() const { return cx; }
+    int cursorY() const { return cy; }
+    uint32_t cursorW() const { return cw; }
+    uint32_t cursorH() const { return ch; }
+    uint32_t cursorPanelW() const { return pw; }
+    uint32_t cursorPanelH() const { return ph; }
+    const Bitmap &cursorBitmap() const { return cursor; }
+    uint64_t cursorImageRevision() const { return cursorImgRev; }
+    uint64_t cursorPosRevision() const { return cursorPosRev; }
+
 private:
     std::array<uint32_t, 4> header{};
     size_t headerBytes = 0, remaining = 0;
     uint64_t revision = 0, fullRevision = 0;
+    uint64_t cursorImgRev = 0, cursorPosRev = 0;
     std::vector<uint64_t> changedAt;
     std::vector<uint8_t> incoming, incomingCursor;
     Bitmap cursor;
@@ -308,6 +320,7 @@ private:
             visible = c >> 31;
             pw = c & 0xffff;
             ph = (c >> 16) & 0x7fff;
+            ++cursorPosRev;
             dirty = true;
         } else {
             // Opted-in colour transforms have payloads. We never request them.
@@ -337,6 +350,8 @@ private:
                 fullRevision = ++revision;
                 changedAt.resize(frame.height);
                 ++frames;
+            } else {
+                ++cursorImgRev;
             }
         }
         headerBytes = 0;

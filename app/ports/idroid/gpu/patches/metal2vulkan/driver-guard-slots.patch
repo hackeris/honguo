@@ -1,0 +1,21 @@
+diff --git a/crates/metal2vulkan-runtime/src/driver_guard.rs b/crates/metal2vulkan-runtime/src/driver_guard.rs
+index cea1fa2..fe57f5f 100644
+--- a/crates/metal2vulkan-runtime/src/driver_guard.rs
++++ b/crates/metal2vulkan-runtime/src/driver_guard.rs
+@@ -31,7 +31,7 @@ mod imp {
+     // SAFETY: a slot's `env` is its one thread's, from its taking the slot to its giving it back.
+     unsafe impl Sync for Slot {}
+
+-    const SLOTS: usize = 16;
++    const SLOTS: usize = 64;
+     static TABLE: [Slot; SLOTS] = [const {
+         Slot {
+             tid: AtomicI32::new(0),
+@@ -148,6 +148,7 @@ mod imp {
+         });
+         // More threads inside the driver than slots: the call as it is.
+         let Some(slot) = taken else {
++            eprintln!("honguo-debug: driver guard has no free slot: the call is not guarded");
+             return Ok(call());
+         };
+         let mut call = Some(call);

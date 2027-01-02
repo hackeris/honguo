@@ -9,7 +9,7 @@ native=${OHOS_SDK_NATIVE:-${DEVECO_SDK_HOME:-/apps/harmony/sdk}/default/openharm
 if [[ "$2" == --test ]]; then
     out="$(dirname "$1")/build/test-fwprep.a"
 else
-    out=$(realpath -m -- "$2")
+    out=$(python3 -c 'import os,sys; print(os.path.abspath(sys.argv[1]))' "$2")
 fi
 mkdir -p "$(dirname "$out")"
 work=$(mktemp -d "$(dirname "$out")/installer-XXXXXXXX")
@@ -51,6 +51,10 @@ print("package main")
 print("const honguoBaseline = " + json.dumps(json.dumps(baseline)))
 PY
 if [[ "$2" == --test ]]; then
+    # Darwin's syscall.Stat_t names the same ctime field Ctimespec.
+    if [[ "$(go env GOOS)" == darwin ]]; then
+        perl -pi -e 's/\bst\.Ctim\./st.Ctimespec./g' "$work/module/honguo_macapps.go"
+    fi
     cp "$port/tests/installer_test.go" "$work/module/honguo_test.go"
     cp "$port/tests/disk_test.go" "$work/module/honguo_disk_test.go"
     cp "$port/tests/appkit/image_test.go" "$work/module/honguo_appkit_test.go"

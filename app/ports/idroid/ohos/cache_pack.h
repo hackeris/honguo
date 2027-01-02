@@ -41,7 +41,6 @@ public:
             const auto &src = sources[i];
             if (address < src.start || length > src.length || address - src.start > src.length - length)
                 continue;
-            if (!sameSource(src.fd, src.device, src.inode, src.offset, src.length)) return false;
             const uint64_t pos = src.offset + (address - src.start);
             size_t done = 0;
             while (done < length) {

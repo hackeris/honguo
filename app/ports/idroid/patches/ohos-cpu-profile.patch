@@ -1,0 +1,164 @@
+diff --git a/kernel/iokit.cpp b/kernel/iokit.cpp
+index 067522e..229ca15 100644
+--- a/kernel/iokit.cpp
++++ b/kernel/iokit.cpp
+@@ -12,6 +12,10 @@
+ #include <ctime>
+ #include <fcntl.h>
+ #include <unistd.h>
++#ifdef HONGUO_DEBUG_FAULTS
++#include <cerrno>
++#include <sched.h>
++#endif
+
+ #include <algorithm>
+ #include <atomic>
+@@ -8219,6 +8223,10 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
+           memcpy(ids, inband.data() + 0x98 + delta, sizeof ids);
+           uint64_t stamps[7];
+           memcpy(stamps, inband.data(), sizeof stamps);
++#ifdef HONGUO_DEBUG_FAULTS
++          const bool profile_swap = log_on(Log::kCpu);
++          if (!profile_swap)
++#endif
+           if (log_on(Log::kFrames)) {
+             const long long now = static_cast<long long>(commpage::absolute_time());
+             char line[200];
+@@ -8243,6 +8251,22 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
+           // on screen instead of submitting another present for it. Keep the existing
+           // surface selection for other masks, including requests without a mask.
+           const bool cursor_only = active_mask == kCursorLayer;
++#ifdef HONGUO_DEBUG_FAULTS
++          // Replace frame-info logging with one clock sample per non-cursor SwapEnd.
++          // Core is the current CPU, not affinity. Thread time excludes blocking.
++          if (profile_swap && !cursor_only) {
++            const int saved = errno;
++            const auto wall = frames_now_ns();
++            timespec cpu{};
++            if (clock_gettime(CLOCK_THREAD_CPUTIME_ID, &cpu) == 0) {
++              const auto ns = uint64_t(cpu.tv_sec) * 1000000000ull + cpu.tv_nsec;
++              logf("cpu-swap pid=%d tid=%d swap=%u core=%d cpu_ns=%llu wall_ns=%llu",
++                   getpid(), gettid(), ids[0], sched_getcpu(), (unsigned long long)ns,
++                   (unsigned long long)wall);
++            }
++            errno = saved;
++          }
++#endif
+           Swap swap;
+           swap.id = ids[0];
+           swap.requested = delta ? 0 : stamps[0];
+diff --git a/kernel/log.cpp b/kernel/log.cpp
+index 08f4c91..73e8ce3 100644
+--- a/kernel/log.cpp
++++ b/kernel/log.cpp
+@@ -29,6 +29,7 @@ void log_program(const char* base) {
+   constexpr uint32_t kDetail = static_cast<uint32_t>(Log::kTrap) | static_cast<uint32_t>(Log::kEnter) |
+                                static_cast<uint32_t>(Log::kVm) | static_cast<uint32_t>(Log::kPath) |
+ #ifdef HONGUO_DEBUG_FAULTS
++                               static_cast<uint32_t>(Log::kCpu) |
+                                static_cast<uint32_t>(Log::kWaits) |
+ #endif
+                                static_cast<uint32_t>(Log::kCaller);
+diff --git a/kernel/log.h b/kernel/log.h
+index 33b870b..5f2e322 100644
+--- a/kernel/log.h
++++ b/kernel/log.h
+@@ -17,6 +17,7 @@ enum class Log : uint32_t {
+   kEnter = 1u << 5,    // every trap at entry (to see calls that block)
+   kCaller = 1u << 6,   // with trap: the guest return address of each call
+ #ifdef HONGUO_DEBUG_FAULTS
++  kCpu = 1u << 9,      // sampled returning traps, no arguments
+   kWaits = 1u << 8,    // completed slow Mach IPC calls, no message bodies
+ #endif
+   kFrames = 1u << 7,   // the display: swaps a second and how long each waited for its picture;
+diff --git a/kernel/main.cpp b/kernel/main.cpp
+index fda9d90..d2ff5db 100644
+--- a/kernel/main.cpp
++++ b/kernel/main.cpp
+@@ -99,6 +99,7 @@ uint32_t parse_log(const char* s) {
+       {"trap", Log::kTrap}, {"missing", Log::kMissing}, {"load", Log::kLoad},
+       {"vm", Log::kVm}, {"path", Log::kPath}, {"enter", Log::kEnter}, {"caller", Log::kCaller},
+ #ifdef HONGUO_DEBUG_FAULTS
++      {"cpu", Log::kCpu},
+       {"waits", Log::kWaits},
+ #endif
+       {"frames", Log::kFrames}};
+diff --git a/kernel/trap.cpp b/kernel/trap.cpp
+index d980bc6..a8e3a07 100644
+--- a/kernel/trap.cpp
++++ b/kernel/trap.cpp
+@@ -3,6 +3,10 @@
+ #include "trap.h"
+
+ #include <atomic>
++#ifdef HONGUO_DEBUG_FAULTS
++#include <cerrno>
++#include <time.h>
++#endif
+ #include <signal.h>
+ #include <unistd.h>
+
+@@ -234,11 +238,62 @@ static void call(ucontext_t* uc) {
+   }
+ }
+
++#ifdef HONGUO_DEBUG_FAULTS
++// Mix the thread and trap sequence to avoid always sampling the same call in a loop.
++static bool sample_cpu() {
++  auto* th = current_thread();
++  if (!th) return false;
++  uint32_t x = th->traps + static_cast<uint32_t>(th->host_tid) * 0x9e3779b9u;
++  x ^= x >> 16;
++  x *= 0x7feb352du;
++  x ^= x >> 15;
++  return (x & 255u) == 0;
++}
++
++static uint64_t clock_ns(clockid_t clock) {
++  timespec now{};
++  if (clock_gettime(clock, &now)) return 0;
++  return uint64_t(now.tv_sec) * 1000000000ull + now.tv_nsec;
++}
++
++[[gnu::noinline]] static void timed_call(ucontext_t* uc) {
++  const int before = errno;
++  const auto* regs = uc->uc_mcontext.regs;
++  const uint64_t num = regs[16];
++  const bool platform = num == 0x80000000ull;
++  const bool machCall = static_cast<int64_t>(num) < 0;
++  const int nr = static_cast<int>(machCall ? 0ull - num : (num ? num : regs[0]));
++  const int tid = current_thread()->host_tid;
++  const auto wall = clock_ns(CLOCK_MONOTONIC);
++  const auto cpu = clock_ns(CLOCK_THREAD_CPUTIME_ID);
++  errno = before;
++  call(uc);
++  const int after = errno;
++  const auto endCpu = clock_ns(CLOCK_THREAD_CPUTIME_ID);
++  const auto end = clock_ns(CLOCK_MONOTONIC);
++  if (wall && cpu && end >= wall && endCpu >= cpu) {
++    const int32_t w16 = static_cast<int32_t>(num);
++    const char* name = w16 == -3 ? "absolute_time" : w16 == -4 ? "continuous_time" :
++        platform ? "platform" : machCall ? mach_name(nr) : bsd_name(nr);
++    logf("cpu-trap pid=%d tid=%d kind=%s name=%s cpu_ns=%llu wall_ns=%llu end_ns=%llu",
++         getpid(), tid, platform || w16 == -3 || w16 == -4 ? "arm" : machCall ? "mach" : "bsd",
++         name, (unsigned long long)(endCpu - cpu), (unsigned long long)(end - wall),
++         (unsigned long long)end);
++  }
++  errno = after;
++}
++#endif
++
+ // Every system call of the guest. A thread of a process that ends, by another one's doing, neither
+ // begins one nor gets back from it.
+ void dispatch(ucontext_t* uc) {
+   proc::stay_if_ending();
+-  call(uc);
++#ifdef HONGUO_DEBUG_FAULTS
++  if (__builtin_expect(log_on(Log::kCpu) && sample_cpu(), 0))
++    timed_call(uc);
++  else
++#endif
++    call(uc);
+   proc::stay_if_ending();
+ }
+

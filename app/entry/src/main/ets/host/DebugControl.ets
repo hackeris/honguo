@@ -218,7 +218,7 @@ export class DebugControl {
             ` darling=${probes.isDarlingBootEnabled()} ikernel=${session.available}` +
             ` installed=${mac.installed(this.filesDir)} session=${session.stage} mode=${session.mode}` +
             ` connected=${session.connected} frames=${session.frames} displayError=${session.displayError}` +
-            ` panel=${session.panelWidth}x${session.panelHeight}`);
+            ` panel=${session.panelWidth}x${session.panelHeight} direct=${session.directPresenting}`);
           break;
         }
         case 'ikernel-host': {
@@ -260,7 +260,7 @@ export class DebugControl {
                 this.log(request, 'progress', 0, 'limits-applied', `pid=${report.pid} ` + describeLimits(report));
                 reportedLimits = true;
               }
-              if ((report.firstVariedFrame > 0 && report.connected && !report.displayError) ||
+              if (((report.firstVariedFrame > 0 || report.directPresenting) && report.connected && !report.displayError) ||
                 Date.now() >= frameDeadline) break;
               if (Date.now() - lastLog >= 10000) {
                 this.log(request, 'progress', 0, report.stage,
@@ -286,11 +286,13 @@ export class DebugControl {
           const diagnostic = request.limits?.traceGuest ? 'private-trace' :
             report.status !== 0 || desktop || mode === MacOperation.Graphics ?
             report.diagnostic.replace(/[\r\n]+/g, ' ') : '';
-          const status = desktop && (!report.connected || !report.firstVariedFrame || report.displayError !== 0) ?
+          const picture = report.firstVariedFrame > 0 || report.directPresenting;
+          const status = desktop && (!report.connected || !picture || report.displayError !== 0) ?
             report.status || report.displayError || -110 : report.status;
           this.log(request, 'result', status, report.stage,
             `pid=${report.pid} exit=${report.exitCode} signal=${report.signal} stdout=${report.output.trim().replace(/[\r\n]+/g, ' / ')}` +
             ` frames=${report.frames} firstVariedFrame=${report.firstVariedFrame} displayError=${report.displayError}` +
+            ` direct=${report.directPresenting}` +
             ` installed=${mac.installed(this.filesDir)} peakRssKiB=${report.peakRssKiB} step=${report.phase} ` +
             (desktop ? describeLimits(report) + ' services=' + (request.limits?.leanServices ? 'lean' : 'standard') + ' ' : '') + `bytes=${report.bytes} files=${report.files} ${diagnostic}`);
           break;

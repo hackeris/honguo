@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 import { DesktopWindow } from '../host/DesktopWindow';
 import { DesktopIme } from '../host/DesktopIme';
+import { image } from '@kit.ImageKit';
 import { systemDateTime } from '@kit.BasicServicesKit';
 import { keyUsage } from '../host/DesktopInput';
 import { DesktopTouch, Input, Phase, restoreTouchMode, Sample, TouchMode } from '../host/DesktopTouch';
@@ -30,6 +31,16 @@ class MacSurface extends XComponentController {
   }
 }
 
+class MacGpuSurface extends XComponentController {
+  onSurfaceCreated(id: string): void {
+    mac.gpuSurface(id, true);
+  }
+
+  onSurfaceDestroyed(id: string): void {
+    mac.gpuSurface(id, false);
+  }
+}
+
 function clamp(v: number): number {
   return Math.max(0, Math.min(1, v));
 }
@@ -41,6 +52,8 @@ export struct MacPanel {
   @Prop panelWidth: number = 0;
   @Prop panelHeight: number = 0;
   @Prop showing: boolean = false;
+  @Prop directCandidate: boolean = false;
+  @Prop @Watch('syncCursor') directPresenting: boolean = false;
   @Prop recovering: boolean = false;
   @Prop displayError: number = 0;
   @Prop @Watch('downloadsChanged') downloadsVisible: boolean = false;
@@ -51,8 +64,19 @@ export struct MacPanel {
   @State private keyboard: boolean = false;
   @State private clipboard: boolean = false;
   @State private composing: boolean = false;
+  @State private cursorVisible: boolean = false;
+  @State private cursorX: number = 0;
+  @State private cursorY: number = 0;
+  @State private cursorW: number = 0;
+  @State private cursorH: number = 0;
+  @State private cursorMap?: image.PixelMap = undefined;
+  private cursorImgRev: number = 0;
+  private cursorPosRev: number = -1;
+  private cursorTimer: number = -1;
+  private cursorActiveUntil: number = 0;
   private ime?: DesktopIme;
   private readonly surface: MacSurface = new MacSurface();
+  private readonly gpuSurface: MacGpuSurface = new MacGpuSurface();
   private readonly pressed: Set<number> = new Set<number>();
   private touchOffset?: number;
   private readonly touchRouter: DesktopTouch = new DesktopTouch(
@@ -64,11 +88,85 @@ export struct MacPanel {
   aboutToAppear(): void {
     this.mode = restoreTouchMode(this.mode);
     DesktopWindow.show(true);
+    this.syncCursor();
   }
 
   aboutToDisappear(): void {
+    this.clearCursor();
     this.release();
     DesktopWindow.show(false);
+  }
+
+  private clearCursor(): void {
+    if (this.cursorTimer >= 0) clearTimeout(this.cursorTimer);
+    this.cursorTimer = -1;
+    this.cursorMap?.release();
+    this.cursorMap = undefined;
+    this.cursorVisible = false;
+    this.cursorImgRev = 0;
+    this.cursorPosRev = -1;
+  }
+
+  private syncCursor(): void {
+    if (this.directPresenting) this.scheduleCursor(0);
+    else this.clearCursor();
+  }
+
+  private scheduleCursor(delayMs: number): void {
+    if (!this.directPresenting) return;
+    if (this.cursorTimer >= 0) clearTimeout(this.cursorTimer);
+    this.cursorTimer = setTimeout(() => {
+      this.cursorTimer = -1;
+      const changed = this.pollCursor();
+      const now = Date.now();
+      if (changed) this.cursorActiveUntil = now + 500;
+      this.scheduleCursor(now < this.cursorActiveUntil ? 16 : 250);
+    }, delayMs);
+  }
+
+  private wakeCursor(): void {
+    this.cursorActiveUntil = Date.now() + 500;
+    if (this.directPresenting) this.scheduleCursor(8);
+  }
+
+  private pollCursor(): boolean {
+    if (!this.connected || !this.showing) {
+      if (this.cursorVisible) this.cursorVisible = false;
+      return false;
+    }
+    const c = mac.cursor(this.cursorImgRev);
+    if (!c.direct || !c.visible || c.pw <= 0 || c.ph <= 0 || c.w <= 0 || c.h <= 0) {
+      if (this.cursorVisible) this.cursorVisible = false;
+      return false;
+    }
+    let changed = false;
+    if (c.pixels && c.imgW > 0 && c.imgH > 0) {
+      try {
+        const next = image.createPixelMapSync(c.pixels, {
+          size: { width: c.imgW, height: c.imgH },
+          pixelFormat: image.PixelMapFormat.RGBA_8888,
+          editable: false
+        });
+        this.cursorMap?.release();
+        this.cursorMap = next;
+        this.cursorImgRev = c.imageRev;
+        changed = true;
+      } catch {
+        // Ignore transient invalid cursor frames
+      }
+    }
+    if (!this.cursorMap) return changed;
+    if (c.posRev !== this.cursorPosRev || !this.cursorVisible) {
+      const pic = this.picture();
+      this.cursorX = c.x * pic.width / c.pw;
+      this.cursorY = c.y * pic.height / c.ph;
+      this.cursorW = Math.max(1, c.w * pic.width / c.pw);
+      this.cursorH = Math.max(1, c.h * pic.height / c.ph);
+      this.cursorPosRev = c.posRev;
+      this.cursorVisible = true;
+      changed = true;
+    }
+    return changed;
   }
 
   private picture(): PanelSize {
@@ -78,6 +176,8 @@ export struct MacPanel {
   private resetInput(): void {
     // A disconnect releases the old HID source in ikernel. Never replay
     // stale button or key events into the next panel connection.
+    this.clearCursor();
+    this.syncCursor();
     this.ime?.cancel();
     this.pressed.clear();
     this.buttons = 0;
@@ -140,6 +240,7 @@ export struct MacPanel {
 
   private mouse(event: MouseEvent): void {
     if (!this.connected) return;
+    this.wakeCursor();
     const time = nowNs();
     this.touchRouter.pointerActivity();
     const bit: number = event.button === MouseButton.Left ? 1 : event.button === MouseButton.Right ? 2 :
@@ -162,6 +263,7 @@ export struct MacPanel {
 
   private touch(event: TouchEvent): void {
     if (event.source === SourceType.Mouse || !this.connected) return;
+    this.wakeCursor();
     if (event.type === TouchType.Cancel) {
       this.touchRouter.cancel(nowNs());
       return;
@@ -219,6 +321,19 @@ export struct MacPanel {
       Stack() {
         XComponent({ id: 'macos-display', type: XComponentType.SURFACE, controller: this.surface })
           .width('100%').height('100%').hitTestBehavior(HitTestMode.None)
+        if (this.directCandidate) {
+          XComponent({ id: 'macos-gpu-display', type: XComponentType.SURFACE, controller: this.gpuSurface })
+            .width('100%').height('100%').hitTestBehavior(HitTestMode.None)
+            .opacity(this.directPresenting ? 1 : 0)
+        }
+        if (this.cursorVisible && this.cursorMap && this.cursorW > 0 && this.cursorH > 0) {
+          Image(this.cursorMap)
+            .width(this.cursorW)
+            .height(this.cursorH)
+            .position({ x: this.cursorX, y: this.cursorY })
+            .objectFit(ImageFit.Fill)
+            .hitTestBehavior(HitTestMode.None)
+        }
         Text('').width('100%').height('100%').id('macos-input')
           .focusable(true).defaultFocus(true)
           .onAppear(() => this.focusPanel())

@@ -1,0 +1,1318 @@
+diff --git a/crates/metal2vulkan-runtime/src/cache.rs b/crates/metal2vulkan-runtime/src/cache.rs
+index 507183a..cc8a0eb 100644
+--- a/crates/metal2vulkan-runtime/src/cache.rs
++++ b/crates/metal2vulkan-runtime/src/cache.rs
+@@ -118,6 +118,9 @@ pub(crate) const DEFAULT_CAP: u64 = 128 << 20;
+ pub(crate) const PIPELINE_CACHE_BOUND: u64 = 256 << 20;
+ /// The bytes of data at which the open part is full: 16 MiB, a sixteenth of
+ /// [`PIPELINE_CACHE_BOUND`], so NVIDIA's largest set measured takes two parts and RADV's one.
++#[cfg(target_env = "ohos")]
++pub(crate) const PART_BYTES: u64 = 8 << 20;
++#[cfg(not(target_env = "ohos"))]
+ pub(crate) const PART_BYTES: u64 = PIPELINE_CACHE_BOUND / 16;
+ /// The pipelines made through the open part at which it is full whatever its data: 16,384, 1 KiB of
+ /// [`PART_BYTES`] each. It bounds the keys held for a driver that keeps nothing in its caches.
+@@ -3480,6 +3483,13 @@ impl Caches {
+             size > pipelines.empty && size >= part_bytes || pipelines.keys.len() >= PART_KEYS;
+         // SAFETY: no data.
+         let fresh = full.then(|| unsafe { make_cache(device, &[]) }).flatten();
++        #[cfg(target_env = "ohos")]
++        if fresh.is_some() || size > written {
++            eprintln!(
++                "m2v-cache-look: id={} size={} written={} keys={} parts={} rollover={}",
++                pipelines.id, size, written, pipelines.keys.len(), pipelines.parts.len(), fresh.is_some()
++            );
++        }
+         let grown = size > written
+             && (late
+                 || written == 0
+diff --git a/crates/metal2vulkan-runtime/src/coherence.rs b/crates/metal2vulkan-runtime/src/coherence.rs
+index a92daa2..c1a40c4 100644
+--- a/crates/metal2vulkan-runtime/src/coherence.rs
++++ b/crates/metal2vulkan-runtime/src/coherence.rs
+@@ -410,7 +410,15 @@ impl Coherence {
+         // its ends at atoms or the allocation's end.
+         let (failed, nanos) = with_mapped(ranges, |mapped| unsafe {
+             let called = host_time();
+-            let failed = core.device.flush_mapped_memory_ranges(mapped).is_err();
++            #[cfg(target_env = "ohos")]
++            for r in ranges {
++                crate::memory::ohos_nb::cache_clean_range(r.memory, r.start, r.end);
++            }
++            // OH_NativeBuffer imports are mapped with `OH_NativeBuffer_Map`, never `vkMapMemory`:
++            // `with_mapped` leaves them out, so make no Vulkan call when nothing remains. Their
++            // host cache maintenance is the `cache_clean_range` above.
++            let failed =
++                !mapped.is_empty() && core.device.flush_mapped_memory_ranges(mapped).is_err();
+             (failed, host_time().saturating_sub(called))
+         });
+         let call = Call::Flush(point);
+@@ -438,10 +446,21 @@ impl Coherence {
+         let [(flushed, flush_nanos), (invalidated, invalidate_nanos)] =
+             with_mapped(ranges, |mapped| unsafe {
+                 let called = host_time();
+-                let flushed = core.device.flush_mapped_memory_ranges(mapped).is_err();
+-                let returned = host_time();
+-                let invalidated = core.device.invalidate_mapped_memory_ranges(mapped).is_err();
+-                let after = host_time();
++                #[cfg(target_env = "ohos")]
++                for r in ranges {
++                    crate::memory::ohos_nb::cache_clean_invalidate_range(r.memory, r.start, r.end);
++                }
++                // As in `flush`: ranges of an OH_NativeBuffer import have no `vkMapMemory`
++                // mapping, so they are not named in a Vulkan flush or invalidate.
++                let (flushed, invalidated, returned, after) = if mapped.is_empty() {
++                    (false, false, called, called)
++                } else {
++                    let flushed = core.device.flush_mapped_memory_ranges(mapped).is_err();
++                    let returned = host_time();
++                    let invalidated =
++                        core.device.invalidate_mapped_memory_ranges(mapped).is_err();
++                    (flushed, invalidated, returned, host_time())
++                };
+                 [
+                     (flushed, returned.saturating_sub(called)),
+                     (invalidated, after.saturating_sub(returned)),
+@@ -466,15 +485,45 @@ impl Coherence {
+ /// `call` with `ranges` as Vulkan names them: from an array on the stack for up to [`ON_STACK`]
+ /// of them, else collected.
+ fn with_mapped<R>(ranges: &[Range], call: impl FnOnce(&[vk::MappedMemoryRange]) -> R) -> R {
+-    if ranges.len() <= ON_STACK {
++    #[cfg(target_env = "ohos")]
++    {
++        // `vkFlushMappedMemoryRanges` and `vkInvalidateMappedMemoryRanges` require memory that is
++        // currently host mapped (`VUID-VkMappedMemoryRange-memory-00684`). An OH_NativeBuffer
++        // import is mapped with `OH_NativeBuffer_Map` and never `vkMapMemory`, so its ranges are
++        // kept out of the Vulkan calls; `flush`/`settle` perform the OH_NativeBuffer cache
++        // maintenance for every range before asking for `mapped`.
+         let mut mapped = [vk::MappedMemoryRange::default(); ON_STACK];
+-        for (slot, range) in mapped.iter_mut().zip(ranges) {
+-            *slot = range.mapped();
++        let mut count = 0;
++        for range in ranges {
++            if crate::memory::ohos_nb::is_native_buffer(range.memory) {
++                continue;
++            }
++            if count == ON_STACK {
++                let collected: Vec<vk::MappedMemoryRange> = ranges
++                    .iter()
++                    .filter(|range| !crate::memory::ohos_nb::is_native_buffer(range.memory))
++                    .map(|range| range.mapped())
++                    .collect();
++                return call(&collected);
++            }
++            mapped[count] = range.mapped();
++            count += 1;
++        }
++        return call(&mapped[..count]);
++    }
++    #[cfg(not(target_env = "ohos"))]
++    {
++        if ranges.len() <= ON_STACK {
++            let mut mapped = [vk::MappedMemoryRange::default(); ON_STACK];
++            for (slot, range) in mapped.iter_mut().zip(ranges) {
++                *slot = range.mapped();
++            }
++            return call(&mapped[..ranges.len()]);
+         }
+-        return call(&mapped[..ranges.len()]);
++        let mapped: Vec<vk::MappedMemoryRange> =
++            ranges.iter().map(|range| range.mapped()).collect();
++        call(&mapped)
+     }
+-    let mapped: Vec<vk::MappedMemoryRange> = ranges.iter().map(|range| range.mapped()).collect();
+-    call(&mapped)
+ }
+
+ /// Which call was made: a flush at its point, or an invalidate, which only a settle makes, after
+diff --git a/crates/metal2vulkan-runtime/src/device.rs b/crates/metal2vulkan-runtime/src/device.rs
+index bbaf96c..98d75cc 100644
+--- a/crates/metal2vulkan-runtime/src/device.rs
++++ b/crates/metal2vulkan-runtime/src/device.rs
+@@ -276,6 +276,8 @@ type FormatFeatures = (vk::FormatFeatureFlags2, vk::FormatFeatureFlags2);
+ /// The device itself: what the runtime's threads, every block and every object a command buffer
+ /// keeps hold.
+ pub(crate) struct Core {
++    #[cfg(target_env = "ohos")]
++    pub(crate) compute_faults: crate::pipeline::ComputeFaults,
+     pub(crate) instance: Instance,
+     pub(crate) physical: vk::PhysicalDevice,
+     pub(crate) device: ash::Device,
+@@ -1255,6 +1280,8 @@ impl Device {
+             );
+         }
+         let core = Arc::new(Core {
++            #[cfg(target_env = "ohos")]
++            compute_faults: Default::default(),
+             instance,
+             physical: raw,
+             device,
+@@ -3178,6 +3205,8 @@ impl Drop for Core {
+         owned.extend(self.zero_source.take());
+         // SAFETY: the device is idle, and nothing made from it is left but these objects.
+         let owned = unsafe {
++            #[cfg(target_env = "ohos")]
++            self.compute_faults.forget_layout(self.layout);
+             self.device.destroy_pipeline_layout(self.layout, None);
+             let smaller = (self.kernel_layouts.into_iter().flatten())
+                 .filter(|&layout| layout != self.layout && Some(layout) != self.planes_layout);
+@@ -3185,6 +3214,8 @@ impl Drop for Core {
+                 .into_iter()
+                 .flatten();
+             for layout in others.chain(smaller) {
++                #[cfg(target_env = "ohos")]
++                self.compute_faults.forget_layout(layout);
+                 self.device.destroy_pipeline_layout(layout, None);
+             }
+             self.arrays.destroy(&self.device, &self.counters);
+diff --git a/crates/metal2vulkan-runtime/src/export.rs b/crates/metal2vulkan-runtime/src/export.rs
+index 44da5d2..4deb7eb 100644
+--- a/crates/metal2vulkan-runtime/src/export.rs
++++ b/crates/metal2vulkan-runtime/src/export.rs
+@@ -110,6 +110,9 @@ pub(crate) enum SharedDmaBuf {
+     /// (including non-coherent Shared memory types maintained by `Coherence`, where address-only
+     /// GPU accesses require declaring the block when `Block::needs_coherence` is true).
+     DmaHeapImport(u32),
++    /// Non-coherent OHOS native buffer, verified by the startup GPU/CPU probe.
++    #[cfg(target_env = "ohos")]
++    NativeBuffer(u32),
+ }
+
+ impl SharedDmaBuf {
+@@ -117,6 +120,8 @@ impl SharedDmaBuf {
+     pub(crate) fn memory_type(self) -> u32 {
+         match self {
+             Self::Export(mt) | Self::DmaHeapImport(mt) => mt,
++            #[cfg(target_env = "ohos")]
++            Self::NativeBuffer(mt) => mt,
+         }
+     }
+ }
+@@ -135,6 +140,10 @@ pub(crate) struct Exports {
+     /// Shared pool over `dma-buf` descriptors (so hosts that disable the pool, e.g. `--no-pool`,
+     /// keep the original non-exported Shared allocation behavior).
+     shared_dmabuf_enabled: AtomicBool,
++    /// Whether a plain (non-external) linear `VkImage` can bind directly to an OH_NativeBuffer
++    /// Shared-pool `VkDeviceMemory` on this device (verified by the startup probe and not
++    /// disabled via `M2V_OHOS_NO_NB_IMAGE_ALIAS`).
++    ohos_nb_plain_image_alias: bool,
+     /// Whether `VK_EXT_queue_family_foreign` is enabled, which a dma-buf's export needs.
+     pub(crate) foreign: bool,
+     /// Whether `VK_EXT_image_drm_format_modifier` is enabled, which a dma-buf's surface in place
+@@ -270,15 +279,25 @@ impl Exports {
+             let _ = non_coherent_atom;
+             found
+         };
+-        #[cfg(not(target_os = "android"))]
++        #[cfg(target_env = "ohos")]
++        let (shared_dmabuf, ohos_nb_plain_image_alias) = match crate::memory::ohos_nb::probe_shared_pool(
++            device, queue, queue_family, shared_memory_type,
++        ) {
++            Some((mt, alias)) => (Some(SharedDmaBuf::NativeBuffer(mt)), alias),
++            None => (None, false),
++        };
++        #[cfg(not(any(target_os = "android", target_env = "ohos")))]
+         let shared_dmabuf: Option<SharedDmaBuf> = {
+             let _ = (queue, queue_family, non_coherent_atom, shared_memory_type);
+             None
+         };
++        #[cfg(not(target_env = "ohos"))]
++        let ohos_nb_plain_image_alias = false;
+         Ok(Exports {
+             offered,
+             shared_dmabuf,
+             shared_dmabuf_enabled: AtomicBool::new(false),
++            ohos_nb_plain_image_alias,
+             foreign: enabled(ash::ext::queue_family_foreign::NAME),
+             modifiers: enabled(ash::ext::image_drm_format_modifier::NAME),
+             #[cfg(unix)]
+@@ -326,6 +345,12 @@ impl Exports {
+     pub(crate) fn shared_dmabuf_memory_type(&self) -> Option<u32> {
+         self.shared_dmabuf_mode().map(SharedDmaBuf::memory_type)
+     }
++
++    /// Whether a plain (non-external) linear `VkImage` can bind directly to an OH_NativeBuffer
++    /// Shared-pool allocation on this device (avoiding the separate-image copy path).
++    pub(crate) fn ohos_nb_plain_image_alias(&self) -> bool {
++        self.ohos_nb_plain_image_alias
++    }
+ }
+
+ /// Startup probe on Android selecting a `HOST_VISIBLE | HOST_COHERENT` memory type allowed by a
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index badae87..b698847 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -105,6 +105,8 @@ pub const OPTIONAL_EXTENSIONS: &[&CStr] = &[
+     MAINTENANCE8,
+     ash::ext::extended_dynamic_state::NAME,
+     ash::ext::sample_locations::NAME,
++    #[cfg(target_env = "ohos")]
++    c"VK_OHOS_external_memory",
+ ];
+
+ /// No Metal counterpart: `VK_KHR_maintenance8`, which ash 0.38 does not bind: one of
+diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
+index a62bba4..08d49c7 100644
+--- a/crates/metal2vulkan-runtime/src/memory.rs
++++ b/crates/metal2vulkan-runtime/src/memory.rs
+@@ -157,7 +157,14 @@ impl PoolSizing {
+     /// defaults elsewhere.
+     pub(crate) fn for_current_host() -> Self {
+         if cfg!(target_env = "ohos") {
+-            return Self::low_ram();
++            return Self {
++                private_unit_len: PRIVATE_ALLOCATION_LEN,
++                private_reserve_units: 1,
++                quiet_nanos: 500_000_000,
++                idle_events: 128,
++                idle_long_bytes: 32 << 20,
++                ..Self::low_ram()
++            };
+         }
+         Self::for_host_ram(android_host_ram_bytes())
+     }
+@@ -1396,6 +1403,8 @@ struct Allocation {
+     /// allocation and closed when the allocation is freed.
+     #[cfg(unix)]
+     dmabuf: Option<Arc<std::os::fd::OwnedFd>>,
++    #[cfg(target_env = "ohos")]
++    ohos_nb: Option<(usize, bool)>,
+     device_local: bool,
+     memory_type: u32,
+     exported_dmabuf: bool,
+@@ -3223,6 +3232,8 @@ impl Pool {
+                 mapping: None,
+                 #[cfg(unix)]
+                 dmabuf: None,
++                #[cfg(target_env = "ohos")]
++                ohos_nb: None,
+                 memory_type: 0,
+                 exported_dmabuf: false,
+                 dmabuf_coherent: false,
+@@ -5459,7 +5470,7 @@ fn make_allocation(
+     if replay.is_some() {
+         info = info.push_next(&mut buffer_at);
+     }
+-    if export_dmabuf {
++    if export_dmabuf && !cfg!(target_env = "ohos") {
+         info = info.push_next(&mut external_buf);
+     }
+     // SAFETY: the device is live, and the create info valid: `len` is at most its
+@@ -5483,9 +5494,66 @@ fn make_allocation(
+         allocate_info = allocate_info.push_next(&mut export_mem);
+     }
+     let bits = requirements.memory_type_bits;
++    #[cfg(target_env = "ohos")]
++    let mut ohos_nb_handle: Option<usize> = None;
++    #[cfg(target_env = "ohos")]
++    let ohos_imported = if class == MemoryClass::Shared
++        && replay.is_none()
++        && (export_dmabuf || len >= (1 << 20))
++    {
++        // OH_NativeBuffer Shared-pool memory is host memory: charge it to `Gauge::HostBytes`
++        // before allocating, as `allocate_spilling` does for a regular Shared allocation, and
++        // give the charge back on every failure path. On success `Took::charged = len` makes
++        // `free_allocation` return it when the allocation is freed. Wrapping the attempt in
++        // `allocate_retried` also makes a failed OH_NativeBuffer allocation trim the idle pool
++        // and retry once, exactly as a failed `vkAllocateMemory` does, so the OHOS pool's bytes
++        // participate in reclamation under pressure.
++        let made = allocate_retried(core, MemoryClass::Shared, || {
++            charge_host(core, len)?;
++            if !core.counters.rise_below(Gauge::Blocks, u64::from(core.max_allocations)) {
++                core.counters.fall_by(Gauge::HostBytes, len);
++                return Err(Error::Limit(Limit::MemoryAllocations {
++                    max: core.max_allocations,
++                }));
++            }
++            match ohos_nb::try_alloc_len(device, bits, len, Some(export_dmabuf_mt.unwrap_or(core.memory_types.shared))) {
++                Some((nb, mem, mt)) => Ok((nb, mem, mt)),
++                None => {
++                    core.counters.fall(Gauge::Blocks);
++                    core.counters.fall_by(Gauge::HostBytes, len);
++                    Err(Error::Vulkan {
++                        call: "OH_NativeBuffer_Alloc",
++                        result: vk::Result::ERROR_OUT_OF_HOST_MEMORY,
++                    })
++                }
++            }
++        });
++        match made {
++            Ok((nb, mem, mt)) => {
++                ohos_nb_handle = Some(nb as usize);
++                Some((mem, mt))
++            }
++            // A dma-buf export can only come from the OH_NativeBuffer: ordinary Vulkan memory
++            // cannot produce the fd. Falling through to `allocate_spilling` would allocate memory
++            // that can never export, wasting the allocation and the caller's work, so return the
++            // error here. Every closure error path has already given back the `Gauge::HostBytes`
++            // charge and the `Gauge::Blocks` count (both when `try_alloc_len` failed, the host
++            // charge when the block limit refused it, nothing when the charge itself was refused).
++            Err(error) if export_dmabuf => {
++                // SAFETY: the buffer is unused and was never bound.
++                unsafe { device.destroy_buffer(buffer, None) };
++                return Err(error);
++            }
++            Err(_) => None,
++        }
++    } else {
++        None
++    };
++    #[cfg(not(target_env = "ohos"))]
++    let ohos_imported: Option<(vk::DeviceMemory, u32)> = None;
+     #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+     let mut imported_dmabuf: Option<std::os::fd::OwnedFd> = None;
+-    let alloc_result = match shared_dmabuf {
++    let mut alloc_external = || match shared_dmabuf {
+         Some(crate::export::SharedDmaBuf::DmaHeapImport(_)) => {
+             #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+             {
+@@ -5517,14 +5585,18 @@ fn make_allocation(
+         // `bufferDeviceAddress` is enabled; a spill takes a type the buffer's requirements allow.
+         _ => unsafe { allocate_spilling(core, class, bits, &allocate_info, len, site) },
+     };
++    let (alloc_result, index) = match ohos_imported {
++        Some((memory, mt)) => (Ok((memory, Took { bytes: len, spilled: false, charged: len })), mt),
++        None => (alloc_external(), index),
++    };
+     let (memory, took) = match alloc_result {
+-            Ok(made) => made,
++        Ok(made) => made,
+             Err(error) => {
+                 // SAFETY: the buffer is unused.
+                 unsafe { device.destroy_buffer(buffer, None) };
+                 return Err(error);
+             }
+-        };
++    };
+     let mut allocation = Allocation {
+         id,
+         store,
+@@ -5537,6 +5609,8 @@ fn make_allocation(
+         mapping: None,
+         #[cfg(unix)]
+         dmabuf: None,
++        #[cfg(target_env = "ohos")]
++        ohos_nb: ohos_nb_handle.map(|handle| (handle, false)),
+         memory_type: index,
+         exported_dmabuf: export_dmabuf,
+         dmabuf_coherent,
+@@ -5614,42 +5688,75 @@ fn make_allocation(
+         return Err(Error::Limit(Limit::AllocationAddress { class, address }));
+     }
+     if class == MemoryClass::Shared {
+-        // SAFETY: the memory type is host-visible, and the memory is not mapped.
+-        let mapped = unsafe {
+-            device.map_memory(
+-                allocation.memory,
+-                0,
+-                vk::WHOLE_SIZE,
+-                vk::MemoryMapFlags::empty(),
+-            )
+-        };
+-        match mapped {
+-            Ok(pointer) => allocation.mapping = NonNull::new(pointer.cast::<u8>()).map(Mapping),
+-            Err(result) => {
+-                free_allocation(core, allocation);
+-                return Err(Error::Vulkan {
+-                    call: "vkMapMemory",
+-                    result,
+-                });
++        #[cfg(target_env = "ohos")]
++        let nb_ptr = allocation
++            .ohos_nb
++            .as_mut()
++            .and_then(|(handle, mapped)| {
++                let ptr = ohos_nb::map_nb(*handle as *mut ohos_nb::OH_NativeBuffer, allocation.memory, allocation.len as usize);
++                *mapped = ptr.is_some();
++                ptr
++            });
++        #[cfg(not(target_env = "ohos"))]
++        let nb_ptr: Option<*mut u8> = None;
++        if let Some(pointer) = nb_ptr {
++            allocation.mapping = NonNull::new(pointer).map(Mapping);
++        } else {
++            // SAFETY: the memory type is host-visible, and the memory is not mapped.
++            let mapped = unsafe {
++                device.map_memory(
++                    allocation.memory,
++                    0,
++                    vk::WHOLE_SIZE,
++                    vk::MemoryMapFlags::empty(),
++                )
++            };
++            match mapped {
++                Ok(pointer) => allocation.mapping = NonNull::new(pointer.cast::<u8>()).map(Mapping),
++                Err(result) => {
++                    free_allocation(core, allocation);
++                    return Err(Error::Vulkan {
++                        call: "vkMapMemory",
++                        result,
++                    });
++                }
+             }
+         }
+         #[cfg(unix)]
+         if export_dmabuf {
+-            #[cfg(all(target_os = "android", target_arch = "aarch64"))]
+-            let already = imported_dmabuf;
+-            #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
+-            let already: Option<std::os::fd::OwnedFd> = None;
+-            if let Some(fd) = already {
+-                allocation.dmabuf = Some(Arc::new(fd));
+-            } else {
+-                match core
+-                    .exports
+-                    .handle(allocation.memory, crate::ExportHandle::DmaBuf)
+-                {
+-                    Ok(fd) => allocation.dmabuf = Some(Arc::new(fd)),
+-                    Err(error) => {
+-                        free_allocation(core, allocation);
+-                        return Err(error);
++            #[cfg(target_env = "ohos")]
++            {
++                if let Some((h, _)) = allocation.ohos_nb {
++                    if let Some(fd) = ohos_nb::extract_dmabuf_fd(h as *mut ohos_nb::OH_NativeBuffer) {
++                        allocation.dmabuf = Some(Arc::new(fd));
++                    }
++                }
++                if allocation.dmabuf.is_none() {
++                    free_allocation(core, allocation);
++                    return Err(Error::Vulkan {
++                        call: "OH_NativeWindow_GetBufferHandleFromNative",
++                        result: vk::Result::ERROR_OUT_OF_HOST_MEMORY,
++                    });
++                }
++            }
++            #[cfg(not(target_env = "ohos"))]
++            {
++                #[cfg(all(target_os = "android", target_arch = "aarch64"))]
++                let already = imported_dmabuf;
++                #[cfg(not(all(target_os = "android", target_arch = "aarch64")))]
++                let already: Option<std::os::fd::OwnedFd> = None;
++                if let Some(fd) = already {
++                    allocation.dmabuf = Some(Arc::new(fd));
++                } else {
++                    match core
++                        .exports
++                        .handle(allocation.memory, crate::ExportHandle::DmaBuf)
++                    {
++                        Ok(fd) => allocation.dmabuf = Some(Arc::new(fd)),
++                        Err(error) => {
++                            free_allocation(core, allocation);
++                            return Err(error);
++                        }
+                     }
+                 }
+             }
+@@ -6330,12 +6437,27 @@ fn free_idle(core: &Core, allocation: Allocation, cause: Cause) {
+ fn free_allocation(core: &Core, allocation: Allocation) {
+     let in_flight = core.pool.in_flight();
+     (core.spans).freed(allocation.buffer, in_flight, allocation.wait.place());
++    // Take the OH_NativeBuffer mapping out of MAPPED and unmap it BEFORE vkFreeMemory: the
++    // VkDeviceMemory handle goes back to the driver there and another thread can be handed the
++    // same handle and register a new mapping for it. Unregistering after the free would then
++    // delete that new entry. The OH_NativeBuffer itself stays referenced across vkFreeMemory,
++    // which releases the Vulkan import's own reference, and is unreferenced after it.
++    #[cfg(target_env = "ohos")]
++    if let Some((h, mapped)) = allocation.ohos_nb {
++        if mapped {
++            ohos_nb::unmap_nb(h as *mut ohos_nb::OH_NativeBuffer, allocation.memory);
++        }
++    }
+     // SAFETY: no GPU work uses the buffer or the memory: a command buffer or upload that uses a
+     // block holds it until it retires.
+     unsafe {
+         core.device.destroy_buffer(allocation.buffer, None);
+         free(&core.device, allocation.memory);
+     }
++    #[cfg(target_env = "ohos")]
++    if let Some((h, _)) = allocation.ohos_nb {
++        ohos_nb::unreference_nb(h as *mut ohos_nb::OH_NativeBuffer);
++    }
+     core.counters.fall(Gauge::Blocks);
+     (core.counters).fall_by(allocation.store.class().allocation_gauge(), allocation.len);
+     if allocation.spilled {
+@@ -6775,6 +6897,8 @@ mod dmabuf_fit_tests {
+                 mapping: None,
+                 #[cfg(unix)]
+                 dmabuf: None,
++                #[cfg(target_env = "ohos")]
++                ohos_nb: None,
+                 device_local: true,
+                 memory_type: 0,
+                 exported_dmabuf: false,
+@@ -6848,3 +6972,537 @@ mod dmabuf_fit_tests {
+         assert!(!dma_heap_memory_type_compatible(32, u32::MAX, u32::MAX));
+     }
+ }
++
++
++#[cfg(target_env = "ohos")]
++#[allow(non_snake_case, non_camel_case_types, dead_code)]
++pub(crate) mod ohos_nb {
++    use std::ffi::c_void;
++    use ash::vk;
++
++    #[repr(C)]
++    pub struct OH_NativeBuffer {
++        _private: [u8; 0],
++    }
++
++    #[repr(C)]
++    #[derive(Copy, Clone)]
++    pub struct OH_NativeBuffer_Config {
++        pub width: i32,
++        pub height: i32,
++        pub format: i32,
++        pub usage: i32,
++        pub stride: i32,
++    }
++
++    #[repr(C)]
++    #[derive(Copy, Clone)]
++    pub struct VkNativeBufferPropertiesOHOS {
++        pub sType: i32,
++        pub pNext: *mut c_void,
++        pub allocationSize: u64,
++        pub memoryTypeBits: u32,
++    }
++
++    #[repr(C)]
++    #[derive(Copy, Clone)]
++    pub struct VkImportNativeBufferInfoOHOS {
++        pub sType: i32,
++        pub pNext: *const c_void,
++        pub buffer: *mut OH_NativeBuffer,
++    }
++
++    pub const VK_STRUCTURE_TYPE_NATIVE_BUFFER_PROPERTIES_OHOS: i32 = 1000452001;
++    pub const VK_STRUCTURE_TYPE_IMPORT_NATIVE_BUFFER_INFO_OHOS: i32 = 1000452003;
++    pub const VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS: u32 = 0x0000_8000;
++
++    // CPU_READ | CPU_WRITE | MEM_DMA | MEM_MMZ_CACHE | HW_RENDER | HW_TEXTURE | CPU_READ_OFTEN
++    pub const FAST_SHARED_USAGE: i32 = (1 << 0) | (1 << 1) | (1 << 3) | (1 << 5) | (1 << 8) | (1 << 9) | (1 << 16);
++    pub const NATIVEBUFFER_PIXEL_FMT_RGBA_8888: i32 = 12;
++
++    type PfnGetProps = unsafe extern "C" fn(
++        device: vk::Device,
++        buffer: *const OH_NativeBuffer,
++        pProperties: *mut VkNativeBufferPropertiesOHOS,
++    ) -> vk::Result;
++
++    #[link(name = "native_buffer")]
++    unsafe extern "C" {
++        pub fn OH_NativeBuffer_Alloc(config: *const OH_NativeBuffer_Config) -> *mut OH_NativeBuffer;
++        pub fn OH_NativeBuffer_Unreference(buffer: *mut OH_NativeBuffer) -> i32;
++        pub fn OH_NativeBuffer_Map(buffer: *mut OH_NativeBuffer, virAddr: *mut *mut c_void) -> i32;
++        pub fn OH_NativeBuffer_Unmap(buffer: *mut OH_NativeBuffer) -> i32;
++    }
++
++    #[repr(C)]
++    pub struct OHNativeWindowBuffer {
++        _private: [u8; 0],
++    }
++
++    #[repr(C)]
++    pub struct BufferHandle {
++        pub fd: i32,
++        pub width: i32,
++        pub stride: i32,
++        pub height: i32,
++        pub size: i32,
++        pub format: i32,
++        pub usage: u64,
++        pub virAddr: *mut c_void,
++    }
++
++    #[link(name = "native_window")]
++    unsafe extern "C" {
++        pub fn OH_NativeWindow_CreateNativeWindowBufferFromNativeBuffer(nb: *mut OH_NativeBuffer) -> *mut OHNativeWindowBuffer;
++        pub fn OH_NativeWindow_DestroyNativeWindowBuffer(nwb: *mut OHNativeWindowBuffer);
++        pub fn OH_NativeWindow_GetBufferHandleFromNative(nwb: *mut OHNativeWindowBuffer) -> *mut BufferHandle;
++    }
++
++    pub fn extract_dmabuf_fd(nb: *mut OH_NativeBuffer) -> Option<std::os::fd::OwnedFd> {
++        use std::os::fd::FromRawFd;
++        let nwb = unsafe { OH_NativeWindow_CreateNativeWindowBufferFromNativeBuffer(nb) };
++        if nwb.is_null() {
++            return None;
++        }
++        let bh = unsafe { OH_NativeWindow_GetBufferHandleFromNative(nwb) };
++        let dup_fd = if !bh.is_null() && unsafe { (*bh).fd } >= 0 {
++            unsafe { libc::fcntl((*bh).fd, libc::F_DUPFD_CLOEXEC, 0) }
++        } else {
++            -1
++        };
++        unsafe { OH_NativeWindow_DestroyNativeWindowBuffer(nwb) };
++        if dup_fd >= 0 {
++            Some(unsafe { std::os::fd::OwnedFd::from_raw_fd(dup_fd) })
++        } else {
++            None
++        }
++    }
++
++    /// Runs a GPU write (`vkCmdFillBuffer`) into the buffer bound to the shared-pool memory, waits
++    /// for it with a fence, invalidates the CPU cache for the native-buffer mapping and reads the
++    /// written word back through the `mmap` of the dma-buf fd and through the OH_NativeBuffer
++    /// mapping. Proves the full CPU -> GPU -> CPU round trip on the pool's memory.
++    #[allow(clippy::too_many_arguments)]
++    fn gpu_fill_check(
++        device: &ash::Device,
++        queue: vk::Queue,
++        queue_family: u32,
++        buffer: vk::Buffer,
++        mem: vk::DeviceMemory,
++        len: u64,
++        vptr: *mut u8,
++        alias: *mut c_void,
++    ) -> bool {
++        const WORD: u32 = 0x1234_5678;
++        let pool_info = vk::CommandPoolCreateInfo::default()
++            .flags(vk::CommandPoolCreateFlags::TRANSIENT)
++            .queue_family_index(queue_family);
++        let Ok(pool) = (unsafe { device.create_command_pool(&pool_info, None) }) else {
++            eprintln!("m2v-ohos-nb-pool-probe: gpu check create_command_pool=FAILED");
++            return false;
++        };
++        let result: Result<(), vk::Result> = (|| {
++            let alloc_info = vk::CommandBufferAllocateInfo::default()
++                .command_pool(pool)
++                .level(vk::CommandBufferLevel::PRIMARY)
++                .command_buffer_count(1);
++            let command = unsafe { device.allocate_command_buffers(&alloc_info) }?[0];
++            let begin = vk::CommandBufferBeginInfo::default()
++                .flags(vk::CommandBufferUsageFlags::ONE_TIME_SUBMIT);
++            unsafe { device.begin_command_buffer(command, &begin) }?;
++            unsafe { device.cmd_fill_buffer(command, buffer, 0, len, WORD) };
++            unsafe { device.end_command_buffer(command) }?;
++            let fence = unsafe { device.create_fence(&vk::FenceCreateInfo::default(), None) }?;
++            let submit =
++                vk::SubmitInfo::default().command_buffers(std::slice::from_ref(&command));
++            let done = unsafe { device.queue_submit(queue, std::slice::from_ref(&submit), fence) }
++                .and_then(|()| unsafe {
++                    device.wait_for_fences(std::slice::from_ref(&fence), true, u64::MAX)
++                });
++            unsafe { device.destroy_fence(fence, None) };
++            done
++        })();
++        if let Err(result) = result {
++            // Never leave a queued fill using the memory this probe is about to free.
++            unsafe { let _ = device.queue_wait_idle(queue); }
++            unsafe { device.destroy_command_pool(pool, None) };
++            eprintln!("m2v-ohos-nb-pool-probe: gpu fill FAILED result={result:?}");
++            return false;
++        }
++        unsafe { device.destroy_command_pool(pool, None) };
++        // The device wrote the pages: drop any CPU cache line that still holds the old contents.
++        cache_clean_invalidate_range(mem, 0, len);
++        use std::sync::atomic::{AtomicU32, Ordering};
++        let through_alias =
++            unsafe { AtomicU32::from_ptr(alias.cast::<u32>()).load(Ordering::SeqCst) };
++        let through_nb = unsafe { AtomicU32::from_ptr(vptr.cast::<u32>()).load(Ordering::SeqCst) };
++        let ok = through_alias == WORD && through_nb == WORD;
++        eprintln!(
++            "m2v-ohos-nb-pool-probe: gpu fill word={WORD:#x} via_mmap={through_alias:#x} via_nb={through_nb:#x} ok={ok}"
++        );
++        ok
++    }
++
++    /// Probes whether a linear `VkImage` can bind directly to an OH_NativeBuffer-imported
++    /// `VkDeviceMemory` (testing both a plain `VkImage` without `VkExternalMemoryImageCreateInfo`
++    /// and one with `VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS`).
++    /// Returns `true` when plain linear image aliasing succeeded and is not disabled via
++    /// `M2V_OHOS_NO_NB_IMAGE_ALIAS`.
++    fn probe_linear_image_alias(
++        device: &ash::Device,
++        mem: vk::DeviceMemory,
++        mt: u32,
++        len: u64,
++    ) -> bool {
++        let try_bind = |external: bool| -> bool {
++            let mut ext_info = vk::ExternalMemoryImageCreateInfo::default().handle_types(
++                vk::ExternalMemoryHandleTypeFlags::from_raw(
++                    VK_EXTERNAL_MEMORY_HANDLE_TYPE_OH_NATIVE_BUFFER_BIT_OHOS,
++                ),
++            );
++            let mut info = vk::ImageCreateInfo::default()
++                .image_type(vk::ImageType::TYPE_2D)
++                .format(vk::Format::R8G8B8A8_UNORM)
++                .extent(vk::Extent3D {
++                    width: 64,
++                    height: 64,
++                    depth: 1,
++                })
++                .mip_levels(1)
++                .array_layers(1)
++                .samples(vk::SampleCountFlags::TYPE_1)
++                .tiling(vk::ImageTiling::LINEAR)
++                .usage(
++                    vk::ImageUsageFlags::SAMPLED
++                        | vk::ImageUsageFlags::TRANSFER_SRC
++                        | vk::ImageUsageFlags::TRANSFER_DST,
++                )
++                .sharing_mode(vk::SharingMode::EXCLUSIVE)
++                .initial_layout(vk::ImageLayout::PREINITIALIZED);
++            if external {
++                info = info.push_next(&mut ext_info);
++            }
++            let Ok(image) = (unsafe { device.create_image(&info, None) }) else {
++                return false;
++            };
++            let req = unsafe { device.get_image_memory_requirements(image) };
++            let ok = mt < 32
++                && (req.memory_type_bits & (1u32 << mt)) != 0
++                && req.size <= len
++                && unsafe { device.bind_image_memory(image, mem, 0) }.is_ok();
++            unsafe { device.destroy_image(image, None) };
++            ok
++        };
++        let plain_ok = try_bind(false);
++        let ext_ok = try_bind(true);
++        let enabled = plain_ok;
++        eprintln!(
++            "m2v-ohos-nb-image-alias-probe: plain_ok={plain_ok} ext_ok={ext_ok} enabled={enabled}"
++        );
++        enabled
++    }
++
++    pub fn probe_shared_pool(
++        device: &ash::Device,
++        queue: vk::Queue,
++        queue_family: u32,
++        preferred: u32,
++    ) -> Option<(u32, bool)> {
++        use std::os::fd::AsRawFd;
++        const PROBE_LEN: u64 = 64 << 10;
++        let buf_info = vk::BufferCreateInfo::default()
++            .size(PROBE_LEN)
++            .usage(crate::floor::BUFFER_USAGE)
++            .sharing_mode(vk::SharingMode::EXCLUSIVE);
++        let Ok(buffer) = (unsafe { device.create_buffer(&buf_info, None) }) else {
++            eprintln!("m2v-ohos-nb-pool-probe: create_buffer failed");
++            return None;
++        };
++        let req = unsafe { device.get_buffer_memory_requirements(buffer) };
++        let Some((nb, mem, mt)) = try_alloc_len(device, req.memory_type_bits, req.size.max(PROBE_LEN), Some(preferred)) else {
++            eprintln!("m2v-ohos-nb-pool-probe: try_alloc_len failed bits={:#x}", req.memory_type_bits);
++            unsafe { device.destroy_buffer(buffer, None) };
++            return None;
++        };
++        let mut ok = false;
++        let mut mapped_ok = false;
++        let mut plain_image_alias = false;
++        if unsafe { device.bind_buffer_memory(buffer, mem, 0) }.is_ok() {
++            if let Some(vptr) = map_nb(nb, mem, PROBE_LEN as usize) {
++                mapped_ok = true;
++                if let Some(fd) = extract_dmabuf_fd(nb) {
++                    let mapped = unsafe {
++                        libc::mmap(
++                            std::ptr::null_mut(),
++                            PROBE_LEN as usize,
++                            libc::PROT_READ | libc::PROT_WRITE,
++                            libc::MAP_SHARED,
++                            fd.as_raw_fd(),
++                            0,
++                        )
++                    };
++                    if mapped != libc::MAP_FAILED {
++                        use std::sync::atomic::{AtomicU32, Ordering};
++                        unsafe {
++                            let vp = AtomicU32::from_ptr(vptr.cast::<u32>());
++                            let mp = AtomicU32::from_ptr(mapped.cast::<u32>());
++                            vp.store(0x5a5a_a5a5, Ordering::SeqCst);
++                            cache_clean_range(mem, 0, 64);
++                            let saw1 = mp.load(Ordering::SeqCst);
++                            mp.store(0xa5a5_5a5a, Ordering::SeqCst);
++                            cache_clean_invalidate_range(mem, 0, 64);
++                            let saw2 = vp.load(Ordering::SeqCst);
++                            ok = saw1 == 0x5a5a_a5a5 && saw2 == 0xa5a5_5a5a;
++                            eprintln!(
++                                "m2v-ohos-nb-pool-probe: mt={mt} fd={} mmap=ok saw1={saw1:#x} saw2={saw2:#x} ok={ok}",
++                                fd.as_raw_fd()
++                            );
++                        }
++                        if ok {
++                            ok = gpu_fill_check(
++                                device,
++                                queue,
++                                queue_family,
++                                buffer,
++                                mem,
++                                PROBE_LEN,
++                                vptr,
++                                mapped,
++                            );
++                        } else {
++                            eprintln!("m2v-ohos-nb-pool-probe: gpu fill skipped: CPU alias check failed");
++                        }
++                        unsafe { libc::munmap(mapped, PROBE_LEN as usize); }
++                    } else {
++                        eprintln!(
++                            "m2v-ohos-nb-pool-probe: mt={mt} fd={} mmap=FAILED err={}",
++                            fd.as_raw_fd(),
++                            std::io::Error::last_os_error()
++                        );
++                    }
++                } else {
++                    eprintln!("m2v-ohos-nb-pool-probe: mt={mt} extract_dmabuf_fd=FAILED");
++                }
++            } else {
++                eprintln!("m2v-ohos-nb-pool-probe: mt={mt} map_nb=FAILED");
++            }
++        } else {
++            eprintln!("m2v-ohos-nb-pool-probe: mt={mt} bind_buffer_memory=FAILED");
++        }
++        if ok {
++            plain_image_alias = probe_linear_image_alias(device, mem, mt, PROBE_LEN);
++        }
++        if mapped_ok {
++            unmap_nb(nb, mem);
++        }
++        unsafe {
++            device.destroy_buffer(buffer, None);
++            device.free_memory(mem, None);
++        }
++        unreference_nb(nb);
++        eprintln!("m2v-ohos-nb-pool-probe: result mt={mt} ok={ok}");
++        ok.then_some((mt, plain_image_alias))
++    }
++
++    #[link(name = "vulkan")]
++    unsafe extern "C" {
++        fn vkGetDeviceProcAddr(device: vk::Device, pName: *const std::ffi::c_char) -> vk::PFN_vkVoidFunction;
++    }
++
++    pub fn try_alloc_len(
++        device: &ash::Device,
++        buffer_bits: u32,
++        len: u64,
++        preferred: Option<u32>,
++    ) -> Option<(*mut OH_NativeBuffer, vk::DeviceMemory, u32)> {
++        if std::env::var_os("M2V_NO_OHOS_NB").is_some() {
++            return None;
++        }
++        static GET_PROPS: std::sync::OnceLock<Option<PfnGetProps>> = std::sync::OnceLock::new();
++        let get_props = (*GET_PROPS.get_or_init(|| {
++            let p = unsafe { vkGetDeviceProcAddr(device.handle(), c"vkGetNativeBufferPropertiesOHOS".as_ptr()) };
++            p.map(|f| unsafe { std::mem::transmute::<_, PfnGetProps>(f) })
++        }))?;
++        let rows = ((len + 16383) / 16384).max(1);
++        if rows > i32::MAX as u64 { return None; }
++        let cfg = OH_NativeBuffer_Config {
++            width: 4096,
++            height: rows as i32,
++            format: NATIVEBUFFER_PIXEL_FMT_RGBA_8888,
++            usage: FAST_SHARED_USAGE,
++            stride: 0,
++        };
++        let nb = unsafe { OH_NativeBuffer_Alloc(&cfg) };
++        if nb.is_null() {
++            return None;
++        }
++        let mut props = VkNativeBufferPropertiesOHOS {
++            sType: VK_STRUCTURE_TYPE_NATIVE_BUFFER_PROPERTIES_OHOS,
++            pNext: std::ptr::null_mut(),
++            allocationSize: 0,
++            memoryTypeBits: 0,
++        };
++        let prc = unsafe { get_props(device.handle(), nb, &mut props) };
++        let usable = props.memoryTypeBits & buffer_bits;
++        if prc != vk::Result::SUCCESS || props.allocationSize < len || usable == 0 {
++            unsafe { OH_NativeBuffer_Unreference(nb) };
++            return None;
++        }
++        // The pool's memory type must be the one the device chose as `MemoryClass::Shared`
++        // (`Core::memory_types.shared`): the coherence bookkeeping and every other Shared
++        // allocation assume it. Prefer that type explicitly where the native buffer allows it;
++        // fall back to the first allowed type and say so loudly when it differs.
++        let lowest = usable.trailing_zeros();
++        let mt = match preferred {
++            Some(p) if p < 32 && usable & (1u32 << p) != 0 => p,
++            _ => lowest,
++        };
++        if let Some(p) = preferred {
++            if mt != p {
++                eprintln!(
++                    "m2v-ohos-nb: memory type {mt} (lowest usable) differs from shared type {p}; usable={usable:#x}"
++                );
++            }
++        }
++        let mut imp = VkImportNativeBufferInfoOHOS {
++            sType: VK_STRUCTURE_TYPE_IMPORT_NATIVE_BUFFER_INFO_OHOS,
++            pNext: std::ptr::null(),
++            buffer: nb,
++        };
++        // The buffer bound to this memory has `BUFFER_USAGE` (device address) and the normal
++        // allocation path always chains `VkMemoryAllocateFlagsInfo { DEVICE_ADDRESS }`
++        // (`payload_flags`). The import must carry the same flag
++        // (`VUID-vkBindBufferMemory-bufferDeviceAddress-03339`) even though it is not a dma-buf or
++        // host-pointer import.
++        let mut allocate_flags = vk::MemoryAllocateFlagsInfo::default()
++            .flags(vk::MemoryAllocateFlags::DEVICE_ADDRESS);
++        imp.pNext =
++            (&mut allocate_flags as *mut vk::MemoryAllocateFlagsInfo) as *const std::ffi::c_void;
++        let mut alloc_info = vk::MemoryAllocateInfo::default()
++            .allocation_size(props.allocationSize)
++            .memory_type_index(mt);
++        alloc_info.p_next = (&mut imp as *mut VkImportNativeBufferInfoOHOS).cast();
++        let Ok(mem) = (unsafe { device.allocate_memory(&alloc_info, None) }) else {
++            unsafe { OH_NativeBuffer_Unreference(nb) };
++            return None;
++        };
++        static LOG_N: std::sync::atomic::AtomicU32 = std::sync::atomic::AtomicU32::new(0);
++        let n = LOG_N.fetch_add(1, std::sync::atomic::Ordering::Relaxed) + 1;
++        if n <= 4 {
++            eprintln!("m2v-ohos-nb: alloc16m #{n} ok mt={mt} sz={}MiB bits={:#x}", props.allocationSize >> 20, props.memoryTypeBits);
++        }
++        Some((nb, mem, mt))
++    }
++
++    use std::sync::Mutex;
++    use ash::vk::Handle;
++
++    static MAPPED: Mutex<Vec<(u64, usize, usize)>> = Mutex::new(Vec::new());
++
++    fn register_mapped(mem: vk::DeviceMemory, ptr: *mut u8, len: usize) {
++        if let Ok(mut g) = MAPPED.lock() {
++            g.push((mem.as_raw(), ptr as usize, len));
++        }
++    }
++
++    fn unregister_mapped(mem: vk::DeviceMemory) {
++        if let Ok(mut g) = MAPPED.lock() {
++            g.retain(|e| e.0 != mem.as_raw());
++        }
++    }
++
++    #[inline]
++    fn lookup_mapped(mem: vk::DeviceMemory) -> Option<(usize, usize)> {
++        let g = MAPPED.lock().ok()?;
++        let key = mem.as_raw();
++        for &(k, base, len) in g.iter() {
++            if k == key {
++                return Some((base, len));
++            }
++        }
++        None
++    }
++
++    /// Whether `mem` is an OH_NativeBuffer import mapped with `OH_NativeBuffer_Map` (and never
++    /// `vkMapMemory`). `vkFlushMappedMemoryRanges` / `vkInvalidateMappedMemoryRanges` require
++    /// memory that is currently host mapped (`VUID-VkMappedMemoryRange-memory-00684`), so these
++    /// ranges must use the OH_NativeBuffer cache operations instead.
++    #[inline]
++    pub(crate) fn is_native_buffer(mem: vk::DeviceMemory) -> bool {
++        lookup_mapped(mem).is_some()
++    }
++
++    #[inline]
++    fn dcache_line_size() -> usize {
++        static LINE: std::sync::OnceLock<usize> = std::sync::OnceLock::new();
++        *LINE.get_or_init(|| {
++            let ctr: u64;
++            unsafe {
++                std::arch::asm!("mrs {}, ctr_el0", out(reg) ctr, options(nomem, nostack, preserves_flags));
++            }
++            let dmin = (ctr >> 16) & 0xf;
++            (4usize << dmin).max(16)
++        })
++    }
++
++    pub(crate) fn cache_clean_range(mem: vk::DeviceMemory, start: u64, end: u64) {
++        let Some((base, len)) = lookup_mapped(mem) else { return; };
++        let s = (start as usize).min(len);
++        let e = (end as usize).min(len);
++        if s >= e { return; }
++        let line = dcache_line_size();
++        let mut addr = (base + s) & !(line - 1);
++        let stop = base + e;
++        unsafe {
++            while addr < stop {
++                std::arch::asm!("dc cvac, {}", in(reg) addr, options(nostack, preserves_flags));
++                addr += line;
++            }
++            std::arch::asm!("dsb sy", options(nostack, preserves_flags));
++        }
++    }
++
++    pub(crate) fn cache_clean_invalidate_range(mem: vk::DeviceMemory, start: u64, end: u64) {
++        let Some((base, len)) = lookup_mapped(mem) else { return; };
++        let s = (start as usize).min(len);
++        let e = (end as usize).min(len);
++        if s >= e { return; }
++        let line = dcache_line_size();
++        let mut addr = (base + s) & !(line - 1);
++        let stop = base + e;
++        unsafe {
++            while addr < stop {
++                std::arch::asm!("dc civac, {}", in(reg) addr, options(nostack, preserves_flags));
++                addr += line;
++            }
++            std::arch::asm!("dsb sy", options(nostack, preserves_flags));
++        }
++    }
++
++    pub fn map_nb(nb: *mut OH_NativeBuffer, mem: vk::DeviceMemory, len: usize) -> Option<*mut u8> {
++        let mut ptr: *mut c_void = std::ptr::null_mut();
++        let rc = unsafe { OH_NativeBuffer_Map(nb, &mut ptr) };
++        if rc == 0 && !ptr.is_null() {
++            let p = ptr.cast::<u8>();
++            register_mapped(mem, p, len);
++            Some(p)
++        } else {
++            None
++        }
++    }
++
++    /// Takes a native-buffer mapping out of the `MAPPED` registry and unmaps it. Must run before
++    /// the VkDeviceMemory is freed (the handle can then be handed to another allocation).
++    pub fn unmap_nb(nb: *mut OH_NativeBuffer, mem: vk::DeviceMemory) {
++        unregister_mapped(mem);
++        unsafe { let _ = OH_NativeBuffer_Unmap(nb); }
++    }
++
++    /// Releases the caller's reference to the native buffer. Runs after `vkFreeMemory`, which
++    /// releases the reference Vulkan acquired for the import.
++    pub fn unreference_nb(nb: *mut OH_NativeBuffer) {
++        unsafe {
++            let _ = OH_NativeBuffer_Unreference(nb);
++        }
++    }
++}
+diff --git a/crates/metal2vulkan-runtime/src/own.rs b/crates/metal2vulkan-runtime/src/own.rs
+index 3a755ac..66d0262 100644
+--- a/crates/metal2vulkan-runtime/src/own.rs
++++ b/crates/metal2vulkan-runtime/src/own.rs
+@@ -286,17 +286,6 @@ pub(crate) unsafe fn shader_module(
+     })?;
+     #[cfg(target_env = "ohos")]
+     let words = legal.as_ref();
+-    // HONGGUO-PORT: this vendor's shader compiler (bisheng) dies on very large modules; refuse
+-    // them here, before the driver is handed one, so the process stays up. (The guest's largest
+-    // real module is 195_588 words and the compiler does take it.)
+-    #[cfg(target_env = "ohos")]
+-    if words.len() > 300_000 {
+-        eprintln!(
+-            "metal2vulkan: refused a module of {} words: too large for this driver's compiler",
+-            words.len()
+-        );
+-        return Err(vk::Result::ERROR_FEATURE_NOT_PRESENT);
+-    }
+     let info = vk::ShaderModuleCreateInfo::default().code(words);
+     // SAFETY: as required by this function. An unhandled wide operation is an error above.
+     match crate::driver_guard::guarded(|| unsafe { core.device.create_shader_module(&info, None) }) {
+diff --git a/crates/metal2vulkan-runtime/src/pipeline.rs b/crates/metal2vulkan-runtime/src/pipeline.rs
+index 80fadd7..3bdb040 100644
+--- a/crates/metal2vulkan-runtime/src/pipeline.rs
++++ b/crates/metal2vulkan-runtime/src/pipeline.rs
+@@ -2099,6 +2099,58 @@ pub(crate) fn kept_addresses(
+     answer.map_or(u32::MAX, |kept| *asked.get_or_init(|| kept))
+ }
+
++// Keep only exact driver faults on this device. A shader length or cache hash
++// alone can also name a working variant. No lock spans the guarded FFI call.
++// `layout` is always one of `Core::kernel_layout`'s, and `ComputeFaults` is a
++// field of the same `Core`: a layout is destroyed only in `Core::drop`, where
++// `forget_layout` drops its entries before the `VkPipelineLayout` goes back to
++// the driver, so a reused handle cannot hit a stale fault.
++#[cfg(target_env = "ohos")]
++#[derive(Clone, Copy, PartialEq, Eq)]
++struct ComputeState {
++    entry: &'static CStr,
++    layout: vk::PipelineLayout,
++    subgroup: Option<u32>,
++    flags: u32,
++}
++
++#[cfg(target_env = "ohos")]
++#[derive(Default)]
++pub(crate) struct ComputeFaults {
++    entries: std::sync::Mutex<std::collections::VecDeque<(ComputeState, Box<[u32]>)>>,
++}
++
++#[cfg(target_env = "ohos")]
++impl ComputeFaults {
++    fn contains(&self, state: ComputeState, words: &[u32]) -> bool {
++        let entries = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++        entries.iter().any(|(s, w)| *s == state && w.as_ref() == words)
++    }
++
++    fn record(&self, state: ComputeState, words: &[u32]) {
++        // At most 1 MiB of shader data per device.
++        if words.len() > 16384 {
++            return;
++        }
++        let mut entries = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++        if entries.iter().any(|(s, w)| *s == state && w.as_ref() == words) {
++            return;
++        }
++        if entries.len() == 16 {
++            entries.pop_front();
++        }
++        entries.push_back((state, words.into()));
++    }
++
++    /// Drops every fault recorded with `layout`; call it before destroying a
++    /// layout, so a handle the driver later reuses for another layout cannot
++    /// hit an entry of the old one.
++    pub(crate) fn forget_layout(&self, layout: vk::PipelineLayout) {
++        let mut entries = self.entries.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++        entries.retain(|(s, _)| s.layout != layout);
++    }
++}
++
+ /// What a `vkCreateComputePipelines` or `vkCreateGraphicsPipelines` call of one pipeline
+ /// answers: its pipeline, or with the error what the call left.
+ pub(crate) type Created = Result<Vec<vk::Pipeline>, (Vec<vk::Pipeline>, vk::Result)>;
+@@ -4064,6 +4116,17 @@ impl Kernel {
+         let (ids, data) = self.specialization(variant, twin);
+         let stage = self.create(&ids, &data);
+         let words = stage.specialize(self.code.words())?;
++        #[cfg(target_env = "ohos")]
++        let word_count = words.len();
++        #[cfg(target_env = "ohos")]
++        let in_driver = std::sync::atomic::AtomicBool::new(false);
++        #[cfg(target_env = "ohos")]
++        let state = ComputeState {
++            entry: self.entry,
++            layout: core.kernel_layout(Size::of(self.interface.views.len()), self.interface.planes),
++            subgroup: self.interface.required_subgroup_size,
++            flags: self.interface.stage_flags.as_raw(),
++        };
+         // The translator pins a size only for a stage the device lists in
+         // `requiredSubgroupSizeStages`, and the encoder dispatches such a kernel only in whole
+         // subgroups of it, so its full-subgroups flag holds.
+@@ -4100,11 +4163,35 @@ impl Kernel {
+                 }
+                 // SAFETY: the module, the layout and the cache are the device's; the robustness is
+                 // the `pipelineRobustness` feature's, which device creation enabled where the
+-                // profile binds a kernel's buffers.
+-                unsafe { create_compute(core, cache, info, feedback) }
++                // profile binds a kernel's buffers; the feedback is Vulkan 1.3's.
++                // HONGGUO-PORT: the outer `guarded` in `created_through_cache` already guards this
++                // call (and holds the serializing mutex); guarding again would deadlock.
++                #[cfg(target_env = "ohos")]
++                let trace = std::env::var_os("HONGUO_COMPUTE_TRACE").is_some();
++                #[cfg(target_env = "ohos")]
++                if trace {
++                    eprintln!("ohos-compute begin words={word_count} flags={:#x}", flags.as_raw());
++                }
++                #[cfg(target_env = "ohos")]
++                in_driver.store(true, std::sync::atomic::Ordering::Relaxed);
++                let result = unsafe { create_compute(core, cache, info, feedback) };
++                #[cfg(target_env = "ohos")]
++                in_driver.store(false, std::sync::atomic::Ordering::Relaxed);
++                #[cfg(target_env = "ohos")]
++                if trace {
++                    eprintln!("ohos-compute end ok={}", result.is_ok());
++                }
++                result
+             };
+         match &self.code {
+             Code::Module(_) => {
++                #[cfg(target_env = "ohos")]
++                if core.compute_faults.contains(state, &words) {
++                    if std::env::var_os("HONGUO_COMPUTE_TRACE").is_some() {
++                        eprintln!("ohos-compute repeat-fault words={word_count} key={:?}", self.key(&words));
++                    }
++                    return Err(Error::Vulkan { call: "vkCreateComputePipelines", result: vk::Result::ERROR_UNKNOWN });
++                }
+                 // SAFETY: the words are the translator's SPIR-V with its specialization constants
+                 // fixed, for the features device creation enabled.
+                 let module = unsafe { crate::own::shader_module(core, &words) }
+@@ -4114,6 +4201,31 @@ impl Kernel {
+                 let made = made_through_cache(core, &self.origin, key, call, |cache, feedback| {
+                     create(module, cache, vk::PipelineCreateFlags::empty(), feedback)
+                 });
++                // Last-resort safety net on OHOS: if the default optimized compile triggered
++                // the outer driver guard (in_driver stayed true across siglongjmp), retry once
++                // with DISABLE_OPTIMIZATION before recording the module in `compute_faults`.
++                #[cfg(target_env = "ohos")]
++                let made = if made.is_err() && in_driver.load(std::sync::atomic::Ordering::Relaxed) {
++                    eprintln!(
++                        "ohos-compute driver-fault words={word_count} key={key:?}; retrying with DISABLE_OPTIMIZATION"
++                    );
++                    in_driver.store(false, std::sync::atomic::Ordering::Relaxed);
++                    let retry = made_through_cache(core, &self.origin, key, call, |cache, feedback| {
++                        create(
++                            module,
++                            cache,
++                            vk::PipelineCreateFlags::DISABLE_OPTIMIZATION,
++                            feedback,
++                        )
++                    });
++                    if retry.is_err() && in_driver.load(std::sync::atomic::Ordering::Relaxed) {
++                        core.compute_faults.record(state, &words);
++                        eprintln!("ohos-compute driver-fault-final words={word_count} key={key:?}");
++                    }
++                    retry
++                } else {
++                    made
++                };
+                 // SAFETY: the module is the device's, and the create that used it has returned; a
+                 // module may be destroyed while pipelines made of it are in use.
+                 unsafe { core.device.destroy_shader_module(module, None) };
+diff --git a/crates/metal2vulkan-runtime/src/render.rs b/crates/metal2vulkan-runtime/src/render.rs
+index 14fdd1d..85c376c 100644
+--- a/crates/metal2vulkan-runtime/src/render.rs
++++ b/crates/metal2vulkan-runtime/src/render.rs
+@@ -5286,14 +5286,37 @@ impl RenderCompiled {
+             .as_ref()
+             .map(|lock| lock.lock().unwrap_or_else(std::sync::PoisonError::into_inner));
+         let made = if subset.is_empty() {
+-            made_through_cache(core, &self.origin, key, CREATE, |cache, feedback| {
++            #[cfg(target_env = "ohos")]
++            let in_driver = std::sync::atomic::AtomicBool::new(false);
++            let made = made_through_cache(core, &self.origin, key, CREATE, |cache, feedback| {
+                 let info = info.push_next(feedback);
+                 // SAFETY: the modules, the layout and the cache are the device's; each module
+                 // holds its constants fixed; the formats are the attachments' the translator maps
+                 // for the device, for the features device creation enabled; the feedback is
+                 // Vulkan 1.3's.
+-                unsafe { core.device.create_graphics_pipelines(cache, &[info], None) }
+-            })
++                if std::env::var_os("M2V_DEBUG_PIPELINES").is_some() { eprintln!("honguo-debug: vkCreateGraphicsPipelines (whole) key={:?}", key); }
++                #[cfg(target_env = "ohos")]
++                in_driver.store(true, std::sync::atomic::Ordering::Relaxed);
++                let result = unsafe { core.device.create_graphics_pipelines(cache, &[info], None) };
++                #[cfg(target_env = "ohos")]
++                in_driver.store(false, std::sync::atomic::Ordering::Relaxed);
++                result
++            });
++            #[cfg(target_env = "ohos")]
++            let made = if made.is_err() && in_driver.load(std::sync::atomic::Ordering::Relaxed) {
++                eprintln!(
++                    "ohos-graphics driver-fault key={key:?}; retrying with DISABLE_OPTIMIZATION"
++                );
++                in_driver.store(false, std::sync::atomic::Ordering::Relaxed);
++                let info = info.flags(info.flags | vk::PipelineCreateFlags::DISABLE_OPTIMIZATION);
++                made_through_cache(core, &self.origin, key, CREATE, |cache, feedback| {
++                    let info = info.push_next(feedback);
++                    unsafe { core.device.create_graphics_pipelines(cache, &[info], None) }
++                })
++            } else {
++                made
++            };
++            made
+         } else {
+             let mut library = vk::GraphicsPipelineLibraryCreateInfoEXT::default().flags(subset);
+             let info = (info.flags(vk::PipelineCreateFlags::LIBRARY_KHR)).push_next(&mut library);
+diff --git a/crates/metal2vulkan-runtime/src/texture.rs b/crates/metal2vulkan-runtime/src/texture.rs
+index 7a689aa..9d93eb1 100644
+--- a/crates/metal2vulkan-runtime/src/texture.rs
++++ b/crates/metal2vulkan-runtime/src/texture.rs
+@@ -5703,8 +5703,11 @@ impl Ground {
+         let kind = match own {
+             Some(own) => own_laid(core, own),
+             // A Shared pool allocation exported as a DMA_BUF cannot bind a non-external image
+-            // directly (VUID-vkBindImageMemory-memory-02728); use the separate-image copy path.
+-            None if memory.is_exported_dmabuf() => Err(OverCause::Dedicated),
++            // directly (VUID-vkBindImageMemory-memory-02728); use the separate-image copy path,
++            // unless the OHOS OH_NativeBuffer startup probe verified plain linear image aliasing.
++            None if memory.is_exported_dmabuf() && !core.exports.ohos_nb_plain_image_alias() => {
++                Err(OverCause::Dedicated)
++            }
+             None => Ok(Laid::Own),
+         };
+         let range = memory.range(at);

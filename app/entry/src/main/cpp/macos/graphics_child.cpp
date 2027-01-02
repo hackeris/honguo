@@ -15,6 +15,8 @@
 #ifdef HONGUO_VGPU
 #include <atomic>
 #include <cstdlib>
+#include <native_buffer/buffer_common.h>
+#include <native_window/external_window.h>
 #include <reims_vgpu.h>
 #include <string>
 #include <sys/stat.h>
@@ -23,7 +25,9 @@
 #include <hilog/log.h>
 #include "debug_trace.h"
 #endif
-int honguo_gpu_run(const char *path, void (*ready)(), int owner);
+int honguo_gpu_run(const char *path, void (*ready)(), int owner, void (*presenting)(bool),
+    uint16_t width, uint16_t height);
+extern "C" void honguo_set_window(void *, uint32_t, uint32_t);
 #endif
 
 int honguo_graphics_probe(honguo::Report &report);
@@ -37,6 +41,14 @@ honguo::Report report;
 #ifdef HONGUO_VGPU
 std::atomic<bool> running{false};
 bool probe = false;
+
+void presenting(bool direct)
+{
+    honguo::Report event{honguo::Stage::Running};
+    event.pid = getpid();
+    snprintf(event.phase, sizeof event.phase, "%s", direct ? "gpu-frame" : "gpu-fallback");
+    (void)send(control, &event, sizeof event, MSG_DONTWAIT | MSG_NOSIGNAL);
+}
 
 void ready()
 {
@@ -80,6 +92,14 @@ int runHost(const honguo::GraphicsRequest &request)
         setenv("XDG_CACHE_HOME", (home + "/.cache").c_str(), 1) ||
         setenv("TMPDIR", (home + "/tmp").c_str(), 1)) return errno;
 #ifdef HONGUO_TEST_ROOT
+    struct stat marker{};
+    if (stat((dir + "/gpu_copy_only").c_str(), &marker) == 0 && S_ISREG(marker.st_mode)) {
+        if (FILE *selection = fopen((dir + "/gpu_copy_only").c_str(), "r")) {
+            const bool copyOnly = fgetc(selection) != '0';
+            fclose(selection);
+            if (copyOnly && setenv("M2V_NO_OHOS_NB", "1", 1)) return errno;
+        }
+    }
     // The runtime samples these allocations already. Capture live and idle bytes in the debug log.
     (void)setenv("REIMS_VGPU_LOG", "info,reims_vgpu::rt_gauges=debug", 0);
     int fds[2];
@@ -105,7 +125,8 @@ int runHost(const honguo::GraphicsRequest &request)
     std::thread(watchOwner).detach();
     const auto path = probe ? home + "/probe.sock" : dir + "/macos/gpu.sock";
     snprintf(report.phase, sizeof report.phase, "gpu-start");
-    return honguo_gpu_run(path.c_str(), ready, control) ? ENODEV : EPIPE;
+    return honguo_gpu_run(path.c_str(), ready, control, presenting,
+        request.directWidth, request.directHeight) ? ENODEV : EPIPE;
 }
 #endif
 
@@ -113,6 +134,30 @@ int connectControl(uint32_t code, const OHIPCParcel *request, OHIPCParcel *, voi
 {
     if (OH_IPCSkeleton_GetCallingUid() != getuid()) return 1909001;
     std::lock_guard lock(guard);
+#ifdef HONGUO_VGPU
+    if (code == honguo::kGraphicsDetachWindow) {
+        honguo_set_window(nullptr, 0, 0);
+        return 0;
+    }
+    if (code == honguo::kGraphicsAttachWindow) {
+        uint32_t width = 0, height = 0;
+        if (OH_IPCParcel_ReadUint32(request, &width) || OH_IPCParcel_ReadUint32(request, &height) ||
+            !width || !height || width > 4096 || height > 4096) return 1909003;
+        OHNativeWindow *window = nullptr;
+        if (OH_NativeWindow_ReadFromParcel(const_cast<OHIPCParcel *>(request), &window) || !window) return 1909003;
+        if (OH_NativeWindow_NativeWindowHandleOpt(window, SET_BUFFER_GEOMETRY, int(width), int(height)) ||
+            OH_NativeWindow_NativeWindowHandleOpt(window, SET_TRANSFORM, NATIVEBUFFER_ROTATE_NONE)) {
+            OH_NativeWindow_DestroyNativeWindow(window);
+            return 1909003;
+        }
+#ifdef HONGUO_TEST_ROOT
+        OH_LOG_Print(LOG_APP, LOG_INFO, 0, "HonguoGraphics",
+            "graphics window attached %{public}ux%{public}u", width, height);
+#endif
+        honguo_set_window(window, width, height);
+        return 0;
+    }
+#endif
     int fd = -1;
     if (code != 1 || control != -1 || OH_IPCParcel_ReadFileDescriptor(request, &fd) || fd < 0) return 1909002;
     control = fd;

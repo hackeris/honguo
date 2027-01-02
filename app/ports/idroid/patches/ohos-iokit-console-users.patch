@@ -1,0 +1,163 @@
+diff --git a/kernel/iokit.cpp b/kernel/iokit.cpp
+index 229ca15..6d4491c 100644
+--- a/kernel/iokit.cpp
++++ b/kernel/iokit.cpp
+@@ -2216,6 +2216,73 @@ std::string volume_label(const Node& n) {
+   return user_label();
+ }
+
++bool parse_matching(const std::string& s, Value* m, bool surface);
++
++struct ConsoleUsersState {
++  shm::Lock lock;
++  std::atomic<uint32_t> generation{0};
++  uint32_t len = 0;
++  char data[16384];
++};
++ConsoleUsersState* g_console_users = nullptr;
++
++struct ConsoleUsersClient {
++  uint64_t notifier;
++  uint32_t generation;
++  uint64_t refs[8];
++};
++std::mutex g_console_users_clients_lock;
++std::vector<ConsoleUsersClient> g_console_users_clients;
++bool g_console_users_watching = false;
++
++void* console_users_watch_main(void* arg) {
++  uint32_t seen = static_cast<uint32_t>(reinterpret_cast<uintptr_t>(arg));
++  while (true) {
++    shm::wait(&g_console_users->generation, seen, -1);
++    std::lock_guard<std::mutex> hold(g_console_users_clients_lock);
++    const uint32_t now = g_console_users->generation.load(std::memory_order_acquire);
++    if (now == seen) continue;
++    seen = now;
++    std::erase_if(g_console_users_clients, [&](ConsoleUsersClient& c) {
++      if (c.generation == now) return false;
++      c.generation = now;
++      struct __attribute__((packed)) {
++        uint32_t content_size, notification_type;
++        uint64_t refs[8];
++        uint32_t message;
++        uint64_t argument;
++      } body{};
++      body.content_size = sizeof body.message + sizeof body.argument;
++      body.notification_type = 160;
++      memcpy(body.refs, c.refs, sizeof body.refs);
++      body.message = 0xe0000110;  // kIOMessageServicePropertyChange
++      return !ipc::io_interest_notify(c.notifier, 53, &body, sizeof body);
++    });
++  }
++}
++
++uint64_t add_console_users_interest(uint32_t port, const uint64_t refs[8], uint64_t service_node) {
++  if (!g_console_users) return 0;
++  std::lock_guard<std::mutex> hold(g_console_users_clients_lock);
++  ConsoleUsersClient c{};
++  c.generation = g_console_users->generation.load(std::memory_order_acquire);
++  c.notifier = ipc::io_interest_create(port, service_node);
++  if (!c.notifier) return 0;
++  if (!g_console_users_watching) {
++    pthread_t thread;
++    void* baseline = reinterpret_cast<void*>(static_cast<uintptr_t>(c.generation));
++    if (create_host_thread(&thread, nullptr, console_users_watch_main, baseline) != 0) {
++      ipc::io_interest_cancel(c.notifier);
++      return 0;
++    }
++    pthread_detach(thread);
++    g_console_users_watching = true;
++  }
++  memcpy(c.refs, refs, sizeof c.refs);
++  g_console_users_clients.push_back(c);
++  return c.notifier;
++}
++
+ const Value& node_properties(int node, Value& snapshot, const uint32_t* generation = nullptr,
+                              bool sample_gpu = true) {
+   const Value& props = g_nodes[node].props;
+@@ -2351,6 +2418,30 @@ const Value& node_properties(int node, Value& snapshot, const uint32_t* generati
+       }
+     }
+   }
++  if (g_nodes[node].cls == "IOResources") {
++    snapshot = props;
++    Value cu;
++    cu.t = Value::kArray;
++    if (g_console_users) {
++      std::string raw;
++      {
++        shm::Hold hold(g_console_users->lock);
++        if (g_console_users->len > 0 && g_console_users->len <= sizeof(g_console_users->data)) {
++          raw.assign(g_console_users->data, g_console_users->len);
++        }
++      }
++      if (!raw.empty()) {
++        Value parsed;
++        if (parse_matching(raw, &parsed, true)) {
++          if (const Value* found = parsed.get("IOConsoleUsers"); found && found->t == Value::kArray) {
++            cu = *found;
++          }
++        }
++      }
++    }
++    set_prop(snapshot, "IOConsoleUsers", std::move(cu));
++    return snapshot;
++  }
+   if (node != g_battery && !g_nodes[node].hotplug()) return props;
+   snapshot = props;
+   if (node == g_battery) {
+@@ -5140,6 +5231,20 @@ void service_properties(int node, uint32_t generation, const Request& rq) {
+   Value v;
+   if (!trap::copy_in(raw.data(), addr, size) || !parse_matching(raw, &v, true))
+     return;
++  if (g_nodes[node].cls == "IOResources") {
++    if (const Value* cu = v.get("IOConsoleUsers"); cu && cu->t == Value::kArray && g_console_users) {
++      if (size <= sizeof(g_console_users->data)) {
++        {
++          shm::Hold hold(g_console_users->lock);
++          memcpy(g_console_users->data, raw.data(), size);
++          g_console_users->len = size;
++          g_console_users->generation.fetch_add(1, std::memory_order_release);
++        }
++        shm::futex_wake_all(&g_console_users->generation);
++      }
++    }
++    return;
++  }
+   if (conforms(g_nodes[node], "IOHIDSystem")) {
+     (void)apply_hid_params(v);
+     return;
+@@ -6938,6 +7043,16 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
+         out.ports.push_back(0);
+         return true;
+       }
++      if (node >= 0 && g_nodes[node].cls == "IOResources" && type == "IOGeneralInterest") {
++        uint64_t notifier = add_console_users_interest(rq.ports[0], refs, rq.kobj_data);
++        if (!notifier) {
++          out.ret = kIOReturnBadArgument;
++          return true;
++        }
++        out.ports.push_back(0);
++        out.reply_notifier = notifier;
++        return true;
++      }
+       if (node >= 0 && node == g_battery && type == "IOGeneralInterest") {
+         battery::Report rep{};
+         int64_t fc = 0;
+@@ -7345,6 +7460,7 @@ bool serve(Kobj kind, const Request& rq, ReplySpec& out) {
+       if (rq.id == 2828 || rq.id == 2821) {
+         const int n = rq.id == 2828 ? node : conn ? conn->node : -1;
+         if (n >= 0 && (g_nodes[n].cls == "AppleARMBacklight" ||
++                       g_nodes[n].cls == "IOResources" ||
+                        conforms(g_nodes[n], "IOHIDEventService") ||
+                        conforms(g_nodes[n], "IOHIDSystem"))) {
+           uint32_t generation = rq.id == 2828 ? rq.kobj_data >> 32 : conn->generation;
+@@ -8835,6 +8951,7 @@ void set_serial(const char* serial) {
+
+ void init() {
+   g_acm = shm::make<AcmState>();
++  g_console_users = shm::make<ConsoleUsersState>();
+   g_latest_motion = shm::make<LatestMotion>();
+   g_latest_compass_motion = shm::make<LatestCompassMotion>();
+   // On visionOS backboardd serves input while wakeboardd swaps the display.

@@ -1,18 +1,28 @@
 diff --git a/crates/metal2vulkan-runtime/src/memory.rs b/crates/metal2vulkan-runtime/src/memory.rs
-index 710d0799018d9336eb1b3f25189403ca7cfa77cf..f6f02a9ca91e417cae656cb9fae99c83f9ab44c1 100644
+index 710d079..c199c98 100644
 --- a/crates/metal2vulkan-runtime/src/memory.rs
 +++ b/crates/metal2vulkan-runtime/src/memory.rs
-@@ -150,6 +150,14 @@ impl PoolSizing {
+@@ -50,7 +50,13 @@ pub(crate) const ALLOCATION_LEN: u64 = 16 << 20;
+ /// (~12 MiB), or an overscanned 3x blur target (~36.5 MiB) plus an HDR target, pack cleanly
+ /// inside pre-allocated pool units instead of triggering synchronous `vkAllocateMemory` calls on
+ /// foreground threads.
+-pub(crate) const PRIVATE_ALLOCATION_LEN: u64 = 64 << 20;
++// The OHOS desktop shares a unified heap with all guest tasks. Suballocate
++// in smaller units there. Oversize requests still allocate their full length.
++pub(crate) const PRIVATE_ALLOCATION_LEN: u64 = if cfg!(target_env = "ohos") {
++    16 << 20
++} else {
++    64 << 20
++};
+
+ /// Number of wholly free `MemoryClass::Private` unit allocations kept warm ahead of need while
+ /// `Private` holds at least one live block, absorbing multi-surface 3x HDR bursts without stalling
+@@ -150,6 +156,9 @@ impl PoolSizing {
      /// Pool sizing for the running host: adapts to physical RAM on Android and keeps the flagship
      /// defaults elsewhere.
      pub(crate) fn for_current_host() -> Self {
 +        if cfg!(target_env = "ohos") {
-+            // The graphics worker shares the Pad's memory with macOS. Preserve
-+            // 16 MiB units, with the upstream compact reserve and reclaim policy.
-+            return Self {
-+                private_unit_len: ALLOCATION_LEN,
-+                ..Self::low_ram()
-+            };
++            return Self::low_ram();
 +        }
          Self::for_host_ram(android_host_ram_bytes())
      }

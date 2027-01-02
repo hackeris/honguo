@@ -1,0 +1,26 @@
+diff --git a/crates/metal2vulkan-runtime/src/blit/samples.rs b/crates/metal2vulkan-runtime/src/blit/samples.rs
+index 9a5c109..11fb740 100644
+--- a/crates/metal2vulkan-runtime/src/blit/samples.rs
++++ b/crates/metal2vulkan-runtime/src/blit/samples.rs
+@@ -674,7 +674,7 @@ impl BlitCommandEncoder {
+                 };
+                 let faces = vk::StencilFaceFlags::FRONT_AND_BACK;
+                 building.rendering();
+-                let record = || {
++                let mut record = || {
+                     // SAFETY: as below; the pipeline is the device's own draw, made for the view's
+                     // format and samples and the one attachment the rendering sets.
+                     unsafe {
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index 31338da..88cb241 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -2724,7 +2724,7 @@ pub(crate) unsafe fn record_ycbcr_rendering(
+     // static.
+     let (bind, first) = building.bind_graphics(core, pipeline, (false, false));
+     building.dynamic().line_width = None;
+-    let record = || {
++    let mut record = || {
+         // SAFETY: the caller's contract; the pipeline is of the device's layout (set 2's where it
+         // reads set 2, which agrees with it up to set 1), its viewport and scissor dynamic.
+         unsafe {

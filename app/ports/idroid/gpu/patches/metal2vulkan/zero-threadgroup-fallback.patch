@@ -1,0 +1,33 @@
+diff --git a/crates/metal2vulkan/src/lower/access/local.rs b/crates/metal2vulkan/src/lower/access/local.rs
+index b21dd43..c2020b5 100644
+--- a/crates/metal2vulkan/src/lower/access/local.rs
++++ b/crates/metal2vulkan/src/lower/access/local.rs
+@@ -802,20 +802,22 @@ fn count_and_init(
+     Ok((count, init))
+ }
+
+-/// Record that the function's threadgroup memory, a `Workgroup` variable, starts at zero, by a null
+-/// initializer or, a kernel's, by its threads' writes ([`emit_entry`]):
+-/// `Unsupported{ZeroedThreadgroupMemory}` on a profile without
+-/// `shaderZeroInitializeWorkgroupMemory`, which Vulkan requires of any initializer there.
++/// Record that the function's threadgroup memory, a `Workgroup` variable, starts at zero: a
++/// kernel's by its threads' writes ([`emit_entry`]), which needs no feature, and any other
++/// function's by a null initializer, which needs `shaderZeroInitializeWorkgroupMemory`, which
++/// Vulkan requires of any initializer there. A function whose threads cannot zero it (an object,
++/// mesh or tile function) is `Unsupported{ZeroedThreadgroupMemory}` on a profile without the
++/// feature.
+ fn zero_threadgroup(cx: &mut SelectCx<'_>) -> Result<(), Error> {
+     let feature = VkFeature::ShaderZeroInitializeWorkgroupMemory;
+-    if !cx.profile.fields().enabled.features.contains(&feature) {
++    let by_threads = cx.stage == Stage::Kernel && !super::tile::is_tile(cx);
++    if !by_threads && !cx.profile.fields().enabled.features.contains(&feature) {
+         return Err(Unsupported::needs(
+             Feature::ZeroedThreadgroupMemory,
+             Capability::Feature(feature),
+         )
+         .into());
+     }
+-    let by_threads = cx.stage == Stage::Kernel && !super::tile::is_tile(cx);
+     let local = &mut cx.families.access.local;
+     (local.zeroed, local.zeroed_by_threads) = (true, by_threads);
+     Ok(())

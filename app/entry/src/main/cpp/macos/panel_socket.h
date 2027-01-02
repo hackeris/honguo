@@ -72,7 +72,9 @@ inline int connectPanel(const std::string &path)
     const int fd = connectLocal(path);
     if (fd < 0) return fd;
     const Packet cursor{tag("IDCU"), 1, kRows, 0, 0};
-    if (send(fd, cursor.data(), sizeof cursor, MSG_NOSIGNAL) == sizeof cursor) return fd;
+    const Packet fallbackOnly{tag("IDNP"), 1, 0, 0, 0};
+    if (send(fd, fallbackOnly.data(), sizeof fallbackOnly, MSG_NOSIGNAL) == sizeof fallbackOnly &&
+        send(fd, cursor.data(), sizeof cursor, MSG_NOSIGNAL) == sizeof cursor) return fd;
     close(fd);
     return -EPIPE;
 }

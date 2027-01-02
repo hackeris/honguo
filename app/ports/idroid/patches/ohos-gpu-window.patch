@@ -1,0 +1,70 @@
+diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
+index eb27e53..ed08ae4 100644
+--- a/gpu/host/gpu-host.cpp
++++ b/gpu/host/gpu-host.cpp
+@@ -473,7 +473,7 @@ class Host {
+
+ #ifdef __OHOS__
+   void set_panel_visible(bool visible) {
+-    // The visible Pad uses the panel link instead of a GPU-owned window.
++    if (display_out_) display_out_->visible(visible);
+     panel_gate_.set_state(visible ? DisplayGate::State::kFallback : DisplayGate::State::kHidden);
+ #ifdef HONGUO_TEST_ROOT
+     say("panel visibility: %s", visible ? "visible" : "hidden");
+@@ -481,7 +481,8 @@ class Host {
+   }
+ #endif
+
+-  bool start(DisplayOut* display, uint64_t surface_ram_bytes, [[maybe_unused]] bool reader_only) {
++  bool start(DisplayOut* display, uint64_t surface_ram_bytes, [[maybe_unused]] bool reader_only,
++             [[maybe_unused]] uint16_t width = 0, [[maybe_unused]] uint16_t height = 0) {
+     display_out_ = display;
+     if (display_out_) {
+       display_out_->set_release_callback(
+@@ -537,7 +538,15 @@ class Host {
+       config.pool_physical_address = std::max(kPoolPhysBaseMin, after_ram);
+       config.pool_physical_length = kPoolPhysLen;
+     }
+-#ifndef __OHOS__
++#ifdef __OHOS__
++    RvgWindowConfig window = {};
++    window.struct_size = sizeof window;
++    if (display) {
++      window.mode_width = width;
++      window.mode_height = height;
++      config.window = &window;
++    }
++#else
+     // The display's window, the image reader's: the library draws what is presented into it.
+     RvgWindowConfig window = {};
+     window.struct_size = sizeof window;
+@@ -5079,6 +5088,9 @@ class Host {
+       bool still_hidden = false;
+       if (!display_out_->wait_until_showing(hidden_wait, &still_hidden)) {
+         if (still_hidden) *copied = gpulink::kPresentHidden;
++#ifdef __OHOS__
++        display_out_->hide();
++#endif
+         return kIOReturnUnsupported;
+       }
+       // Do not charge hidden-display pacing to the frame hint's swap-to-picture duration.
+@@ -5994,7 +6006,8 @@ class Host {
+ #ifdef __OHOS__
+ // The IPC native child only uses the system Vulkan loader. Its owner
+ // provides a private socket and controls the service lifetime by fd.
+-int honguo_gpu_run(const char* path, void (*ready)(), int owner) {
++int honguo_gpu_run(const char* path, void (*ready)(), int owner,
++                   void (*presenting)(bool), uint16_t width, uint16_t height) {
+   constexpr uint64_t surface_ram_mib = 1024;
+   g_frame_hint = false;
+ #else
+@@ -6249,7 +6262,8 @@ int main(int argc, char** argv) {
+   }
+ #ifdef __OHOS__
+   static Host host;
+-  if (!host.start(nullptr, surface_ram_mib << 20, false)) return 1;
++  static DisplayOut display(presenting);
++  if (!host.start(width && height ? &display : nullptr, surface_ram_mib << 20, false, width, height)) return 1;
+   ready();
+ #else
+   // SIGUSR1 (the rings) and SIGUSR2 (the threads) are taken by one thread that waits for them

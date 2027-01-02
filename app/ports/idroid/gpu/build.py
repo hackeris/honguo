@@ -95,7 +95,7 @@ def build(stage, native, key):
     subprocess.run(["cargo", "+stable", "rustc", "--locked", "--manifest-path",
                     stage / "reims-vgpu/Cargo.toml", "--release", "--target", TARGET,
                     "-p", "reims-vgpu-c", "--lib", "--crate-type", "cdylib", "--no-default-features",
-                    "--", "-C", f"link-arg=-Wl,-soname,{LIB}"], cwd=HERE, env=env, check=True)
+                    "--", "-C", f"link-arg=-Wl,-soname,{LIB}", "-C", "link-arg=-lnative_buffer", "-C", "link-arg=-lnative_window"], cwd=HERE, env=env, check=True)
     src = STORE / "target" / TARGET / "release/libreims_vgpu_c.so"
     with tempfile.TemporaryDirectory(dir=STORE, prefix="publish-") as temp:
         tmp = Path(temp) / LIB

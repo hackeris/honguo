@@ -1,0 +1,48 @@
+diff --git a/crates/metal2vulkan-runtime/src/driver_guard.rs b/crates/metal2vulkan-runtime/src/driver_guard.rs
+index 36080ca..ba7d88b 100644
+--- a/crates/metal2vulkan-runtime/src/driver_guard.rs
++++ b/crates/metal2vulkan-runtime/src/driver_guard.rs
+@@ -141,7 +141,10 @@ mod imp {
+         // The driver's shader compiler is not safe to enter from two threads at once on this
+         // vendor's Mali driver: one create at a time, the others wait.
+         static ONE: std::sync::Mutex<()> = std::sync::Mutex::new(());
++        let lock_start = std::time::Instant::now();
+         let _one = ONE.lock().unwrap_or_else(std::sync::PoisonError::into_inner);
++        let wait_ns = lock_start.elapsed().as_nanos() as u64;
++        let call_start = std::time::Instant::now();
+         install();
+         // SAFETY: no precondition.
+         let tid = unsafe { libc::gettid() };
+@@ -165,6 +168,11 @@ mod imp {
+                 }
+             })
+         };
++        let driver_ns = call_start.elapsed().as_nanos() as u64;
++        if driver_ns >= 50_000_000 || wait_ns >= 50_000_000 {
++            eprintln!("m2v-slow-guard: wait_ms={:.1} driver_ms={:.1} tid={tid}",
++                wait_ns as f64 / 1e6, driver_ns as f64 / 1e6);
++        }
+         let signal = slot.signal.swap(0, Ordering::AcqRel);
+         slot.tid.store(0, Ordering::Release);
+         match (whole, answer) {
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index aeb1cb4..ed7065e 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -2611,7 +2611,15 @@ pub(crate) unsafe fn memory_types(
+     let usable = unsafe { buffer_requirements(device, maintenance4) }
+         .unwrap_or_default()
+         .memory_type_bits;
+-    choose(&capabilities.memory, usable).map_err(|missing| BelowFloor { missing })
++    let types = choose(&capabilities.memory, usable).map_err(|missing| BelowFloor { missing })?;
++    let flag = |idx: u32| capabilities.memory.memory_types_as_slice()[idx as usize].property_flags.as_raw();
++    eprintln!(
++        "m2v-memory-types: private={} ({:#x}) shared={} ({:#x}) ring={} ({:#x})",
++        types.private, flag(types.private),
++        types.shared, flag(types.shared),
++        types.ring, flag(types.ring),
++    );
++    Ok(types)
+ }
+
+ /// What Vulkan asks of the memory of a buffer of [`BUFFER_USAGE`] on `device`, its memory types and

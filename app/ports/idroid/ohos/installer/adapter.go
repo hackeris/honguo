@@ -354,7 +354,17 @@ func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C
 		return C.int(syscall.EINVAL)
 	}
 	if err := withServiceProfile(lean == 1, func() error {
-		return prepareMac(image, dir, control, uint32(width), uint32(height), uint32(ppi))
+		refresh := func() error {
+			if err := prepareMac(image, dir, control, uint32(width), uint32(height), uint32(ppi)); err != nil {
+				return err
+			}
+			syncCryptexSafariAgents(filepath.Join(dir, "macos", "root"), lean == 1)
+			return nil
+		}
+		if lean == 0 {
+			return withAppsBrowser(dir, refresh)
+		}
+		return refresh()
 	}); err != nil {
 		if diagnostic != nil && capacity > 0 {
 			target := unsafe.Slice((*byte)(unsafe.Pointer(diagnostic)), int(capacity))

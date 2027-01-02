@@ -39,6 +39,43 @@ uint64_t lastSample = 0;
 std::string aquaPath;
 UnicodeSource inputSource;
 
+std::atomic<bool> cursorOverlay{false};
+std::mutex cursorMutex;
+struct CursorSnapshot {
+    bool visible = false;
+    int x = 0, y = 0;
+    uint32_t w = 0, h = 0, pw = 0, ph = 0;
+    uint64_t imageRev = 0, posRev = 0;
+    uint32_t imgW = 0, imgH = 0;
+    std::vector<uint8_t> pixels;
+};
+CursorSnapshot cursorState;
+
+void publishCursor(const Decoder &decoder, uint64_t &seenImg, uint64_t &seenPos)
+{
+    const uint64_t imgRev = decoder.cursorImageRevision();
+    const uint64_t posRev = decoder.cursorPosRevision();
+    if (imgRev == seenImg && posRev == seenPos) return;
+    std::lock_guard lock(cursorMutex);
+    cursorState.visible = decoder.cursorVisible();
+    cursorState.x = decoder.cursorX();
+    cursorState.y = decoder.cursorY();
+    cursorState.w = decoder.cursorW();
+    cursorState.h = decoder.cursorH();
+    cursorState.pw = decoder.cursorPanelW();
+    cursorState.ph = decoder.cursorPanelH();
+    cursorState.posRev = posRev;
+    if (imgRev != seenImg) {
+        const auto &bmp = decoder.cursorBitmap();
+        cursorState.imgW = bmp.width;
+        cursorState.imgH = bmp.height;
+        cursorState.pixels = bmp.pixels;
+        cursorState.imageRev = imgRev;
+        seenImg = imgRev;
+    }
+    seenPos = posRev;
+}
+
 struct Worker {
     // Owned for the entire thread lifetime. Guard allocation, destruction
     // and notifications from the surface callback with channel.
@@ -101,6 +138,11 @@ void receive(int fd, const PanelWake &wake)
     Decoder decoder;
     Window window;
     unsigned seen = 0;
+    uint64_t seenCursorImg = 0, seenCursorPos = 0;
+    {
+        std::lock_guard lock(cursorMutex);
+        cursorState = {};
+    }
 #ifdef HONGUO_TEST_ROOT
     uint32_t checked = 0;
     FrameTiming timing;
@@ -143,6 +185,7 @@ void receive(int fd, const PanelWake &wake)
         const auto frames = decoder.frames;
 #endif
         const int rc = readPanel(fd, decoder);
+        if (!rc && cursorOverlay.load()) publishCursor(decoder, seenCursorImg, seenCursorPos);
 #ifdef HONGUO_TEST_ROOT
         timing.received(before, decoder.frames - frames);
 #endif
@@ -233,7 +276,7 @@ void stop()
     worker.wake.reset();
 }
 
-void status(napi_env env, napi_value target)
+void status(napi_env env, napi_value target, uint32_t initialWidth, uint32_t initialHeight)
 {
     std::lock_guard guard(channel);
     napi_value connected, frames, varied;
@@ -243,8 +286,8 @@ void status(napi_env env, napi_value target)
     napi_set_named_property(env, target, "connected", connected);
     napi_set_named_property(env, target, "frames", frames);
     const auto dimensions = panelSize.load();
-    napi_set_named_property(env, target, "panelWidth", result(env, dimensions >> 16));
-    napi_set_named_property(env, target, "panelHeight", result(env, dimensions & 65535));
+    napi_set_named_property(env, target, "panelWidth", result(env, dimensions ? dimensions >> 16 : initialWidth));
+    napi_set_named_property(env, target, "panelHeight", result(env, dimensions ? dimensions & 65535 : initialHeight));
     napi_set_named_property(env, target, "panelConnection", result(env, static_cast<int32_t>(connection)));
     napi_set_named_property(env, target, "firstVariedFrame", varied);
     napi_set_named_property(env, target, "displayError", result(env, lastError.load()));
@@ -267,7 +310,7 @@ void foreground(bool shown)
     if (worker.wake) worker.wake->notify();
 }
 
-napi_value surface(napi_env env, napi_callback_info info)
+std::optional<SurfaceUpdate> readSurface(napi_env env, napi_callback_info info)
 {
     napi_value values[2];
     size_t count = 2, length;
@@ -276,10 +319,18 @@ napi_value surface(napi_env env, napi_callback_info info)
     if (napi_get_cb_info(env, info, &count, values, nullptr, nullptr) != napi_ok || count != 2 ||
         napi_get_value_string_utf8(env, values[0], text, sizeof text, &length) != napi_ok ||
         !length || length >= sizeof text - 1 ||
-        napi_get_value_bool(env, values[1], &attached) != napi_ok) return result(env, -EINVAL);
+        napi_get_value_bool(env, values[1], &attached) != napi_ok) return {};
     uint64_t id = 0;
     const auto parsed = std::from_chars(text, text + length, id);
-    if (parsed.ec != std::errc{} || parsed.ptr != text + length || !id) return result(env, -EINVAL);
+    if (parsed.ec != std::errc{} || parsed.ptr != text + length || !id) return {};
+    return SurfaceUpdate{id, attached};
+}
+
+napi_value surface(napi_env env, napi_callback_info info)
+{
+    const auto update = readSurface(env, info);
+    if (!update) return result(env, -EINVAL);
+    auto [id, attached] = *update;
     if (attached) surfaceId.store(id);
     else if (!surfaceId.compare_exchange_strong(id, 0)) return result(env, 0);
     worker.sound.surface(attached);
@@ -445,6 +496,53 @@ napi_value unicodeState(napi_env env, napi_callback_info info)
     if (socketFd < 0 || expected != connection) return result(env, 0);
     if (close) inputSource.reset();
     return result(env, inputSource.active() ? 1 : 0);
+}
+
+void setCursorOverlay(bool enable)
+{
+    cursorOverlay.store(enable);
+}
+
+napi_value cursor(napi_env env, napi_callback_info info)
+{
+    napi_value arg;
+    size_t count = 1;
+    int64_t lastImg = 0;
+    if (napi_get_cb_info(env, info, &count, &arg, nullptr, nullptr) == napi_ok && count >= 1) {
+        napi_get_value_int64(env, arg, &lastImg);
+    }
+    napi_value out;
+    if (napi_create_object(env, &out) != napi_ok) return nullptr;
+    std::lock_guard lock(cursorMutex);
+    const bool direct = cursorOverlay.load() && visible.load();
+    napi_value bDirect, bVis, nImgRev, nPosRev;
+    napi_get_boolean(env, direct, &bDirect);
+    napi_get_boolean(env, cursorState.visible, &bVis);
+    napi_create_int64(env, static_cast<int64_t>(cursorState.imageRev), &nImgRev);
+    napi_create_int64(env, static_cast<int64_t>(cursorState.posRev), &nPosRev);
+    napi_set_named_property(env, out, "direct", bDirect);
+    napi_set_named_property(env, out, "visible", bVis);
+    napi_set_named_property(env, out, "x", result(env, cursorState.x));
+    napi_set_named_property(env, out, "y", result(env, cursorState.y));
+    napi_set_named_property(env, out, "w", result(env, static_cast<int>(cursorState.w)));
+    napi_set_named_property(env, out, "h", result(env, static_cast<int>(cursorState.h)));
+    napi_set_named_property(env, out, "pw", result(env, static_cast<int>(cursorState.pw)));
+    napi_set_named_property(env, out, "ph", result(env, static_cast<int>(cursorState.ph)));
+    napi_set_named_property(env, out, "imageRev", nImgRev);
+    napi_set_named_property(env, out, "posRev", nPosRev);
+    napi_set_named_property(env, out, "imgW", result(env, static_cast<int>(cursorState.imgW)));
+    napi_set_named_property(env, out, "imgH", result(env, static_cast<int>(cursorState.imgH)));
+    if (direct && cursorState.imageRev != 0 &&
+        static_cast<int64_t>(cursorState.imageRev) != lastImg &&
+        !cursorState.pixels.empty()) {
+        void *buf = nullptr;
+        napi_value ab = nullptr;
+        if (napi_create_arraybuffer(env, cursorState.pixels.size(), &buf, &ab) == napi_ok && buf) {
+            memcpy(buf, cursorState.pixels.data(), cursorState.pixels.size());
+            napi_set_named_property(env, out, "pixels", ab);
+        }
+    }
+    return out;
 }
 
 } // namespace honguo::panel

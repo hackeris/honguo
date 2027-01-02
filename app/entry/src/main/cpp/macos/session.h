@@ -29,7 +29,11 @@ inline bool isSessionMode(Mode mode)
 #endif
     return isGuestMode(mode);
 }
-int startGraphics(int fd); // takes ownership
+int startGraphics(int fd, uint16_t directWidth, uint16_t directHeight); // takes ownership
+void stopGraphicsWindow();
+void setGraphicsWindow(uint64_t id);
+inline constexpr uint32_t kGraphicsAttachWindow = 2;
+inline constexpr uint32_t kGraphicsDetachWindow = 3;
 enum class Stage : int32_t { Preparing, Running, Stopping, Exited, Failed };
 
 struct Request {
@@ -46,6 +50,8 @@ struct Request {
 struct GraphicsRequest {
     Mode mode;
     char dir[512];
+    uint16_t directWidth = 0;
+    uint16_t directHeight = 0;
 };
 
 struct Report {

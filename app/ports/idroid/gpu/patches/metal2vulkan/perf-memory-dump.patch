@@ -1,0 +1,26 @@
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index ed7065e..badae87 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -2613,11 +2613,20 @@ pub(crate) unsafe fn memory_types(
+         .memory_type_bits;
+     let types = choose(&capabilities.memory, usable).map_err(|missing| BelowFloor { missing })?;
+     let flag = |idx: u32| capabilities.memory.memory_types_as_slice()[idx as usize].property_flags.as_raw();
++    let all_types: Vec<String> = capabilities.memory.memory_types_as_slice().iter().enumerate()
++        .map(|(i, t)| format!("{i}:flags={:#x}/heap={}", t.property_flags.as_raw(), t.heap_index))
++        .collect();
++    let all_heaps: Vec<String> = capabilities.memory.memory_heaps_as_slice().iter().enumerate()
++        .map(|(i, h)| format!("{i}:{}MiB/flags={:#x}", h.size >> 20, h.flags.as_raw()))
++        .collect();
+     eprintln!(
+-        "m2v-memory-types: private={} ({:#x}) shared={} ({:#x}) ring={} ({:#x})",
++        "m2v-memory-types: private={} ({:#x}) shared={} ({:#x}) ring={} ({:#x}) usable={:#x} types=[{}] heaps=[{}]",
+         types.private, flag(types.private),
+         types.shared, flag(types.shared),
+         types.ring, flag(types.ring),
++        usable,
++        all_types.join(", "),
++        all_heaps.join(", "),
+     );
+     Ok(types)
+ }

@@ -1,0 +1,158 @@
+diff --git a/crates/metal2vulkan-runtime/src/blit/samples.rs b/crates/metal2vulkan-runtime/src/blit/samples.rs
+index ceac8fa..9a5c109 100644
+--- a/crates/metal2vulkan-runtime/src/blit/samples.rs
++++ b/crates/metal2vulkan-runtime/src/blit/samples.rs
+@@ -729,11 +729,12 @@ impl BlitCommandEncoder {
+                     }?;
+                     building.keep_render_pass(&held);
+                 } else {
++                    let att = target[0].attachment();
+                     let info = vk::RenderingInfo::default().render_area(area).layer_count(1);
+                     let info = match aspect {
+-                        SampleAspect::Color(_) => info.color_attachments(&target),
+-                        SampleAspect::Stencil => info.stencil_attachment(&target[0]),
+-                        _ => info.depth_attachment(&target[0]),
++                        SampleAspect::Color(_) => info.color_attachments(std::slice::from_ref(&att)),
++                        SampleAspect::Stencil => info.stencil_attachment(&att),
++                        _ => info.depth_attachment(&att),
+                     };
+                     unsafe {
+                         device.cmd_begin_rendering(command, &info);
+diff --git a/crates/metal2vulkan-runtime/src/own.rs b/crates/metal2vulkan-runtime/src/own.rs
+index e412550..8336496 100644
+--- a/crates/metal2vulkan-runtime/src/own.rs
++++ b/crates/metal2vulkan-runtime/src/own.rs
+@@ -13,6 +13,7 @@
+ //! through a set 1 of its own that holds that image alone ([`Reads`]).
+
+ use crate::cache::Key;
++use std::sync::Arc;
+ use crate::counters::{FirstUse, Gauge, OWN};
+ use crate::device::{lock, Core};
+ use crate::error::Error;
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index e8fe222..31338da 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -2697,10 +2697,6 @@ pub(crate) unsafe fn record_ycbcr_rendering(
+     };
+     // A render pass object where the device renders through them, else a dynamic rendering.
+     let passes = core.use_inputs(1);
+-    let info = vk::RenderingInfo::default()
+-        .render_area(area)
+-        .layer_count(1)
+-        .color_attachments(attachments);
+     building.rendering();
+     let Some((pipeline, block)) = draw else {
+         if passes {
+@@ -2708,6 +2704,12 @@ pub(crate) unsafe fn record_ycbcr_rendering(
+             let held = unsafe { crate::render_pass::shot(core, command, attachments, None, area, 1, || {}) }?;
+             building.keep_render_pass(&held);
+         } else {
++            let rendered: Vec<vk::RenderingAttachmentInfo> =
++                attachments.iter().map(|a| a.attachment()).collect();
++            let info = vk::RenderingInfo::default()
++                .render_area(area)
++                .layer_count(1)
++                .color_attachments(&rendered);
+             // SAFETY: as the caller states. The attachment's load clears it.
+             unsafe {
+                 device.cmd_begin_rendering(command, &info);
+@@ -2754,6 +2756,12 @@ pub(crate) unsafe fn record_ycbcr_rendering(
+         let held = unsafe { crate::render_pass::shot(core, command, attachments, None, area, 1, record) }?;
+         building.keep_render_pass(&held);
+     } else {
++        let rendered: Vec<vk::RenderingAttachmentInfo> =
++            attachments.iter().map(|a| a.attachment()).collect();
++        let info = vk::RenderingInfo::default()
++            .render_area(area)
++            .layer_count(1)
++            .color_attachments(&rendered);
+         // SAFETY: as the caller states.
+         unsafe {
+             device.cmd_begin_rendering(command, &info);
+diff --git a/crates/metal2vulkan-runtime/src/render_pass.rs b/crates/metal2vulkan-runtime/src/render_pass.rs
+index 6c52378..7d58120 100644
+--- a/crates/metal2vulkan-runtime/src/render_pass.rs
++++ b/crates/metal2vulkan-runtime/src/render_pass.rs
+@@ -1411,6 +1411,16 @@ pub(crate) struct Shot<'a> {
+ }
+
+ impl<'a> Shot<'a> {
++    /// The attachment as dynamic rendering's `VkRenderingAttachmentInfo`.
++    pub(crate) fn attachment(&self) -> vk::RenderingAttachmentInfo<'static> {
++        vk::RenderingAttachmentInfo::default()
++            .image_view(self.view)
++            .image_layout(self.layout)
++            .load_op(self.load)
++            .store_op(self.store)
++            .clear_value(self.clear)
++    }
++
+     /// The shot of `attachment`, a texture's attachment, in `layout`.
+     pub(crate) fn of(
+         attachment: &'a Attachment,
+@@ -1497,7 +1507,7 @@ where
+         .map(|a| a.held.map(Arc::downgrade))
+         .collect();
+     let cached = held.as_deref().and_then(|weak| {
+-        let kept = lock(&core.render_passes.kept);
++        let mut kept = lock(&core.render_passes.kept);
+         kept.framebuffers
+             .find(|f| f.fits(&object, reach, layers, weak))
+     });
+diff --git a/crates/metal2vulkan-runtime/src/submit.rs b/crates/metal2vulkan-runtime/src/submit.rs
+index c00dba2..e24ab58 100644
+--- a/crates/metal2vulkan-runtime/src/submit.rs
++++ b/crates/metal2vulkan-runtime/src/submit.rs
+@@ -1753,7 +1753,7 @@ impl Work {
+     }
+
+     /// [`upload`](Self::upload), `record` given the upload itself.
+-    fn record_upload<const N: usize>(
++    pub(crate) fn record_upload<const N: usize>(
+         &self,
+         core: &Core,
+         stage: Option<&Stage>,
+diff --git a/crates/metal2vulkan-runtime/src/texture/contents.rs b/crates/metal2vulkan-runtime/src/texture/contents.rs
+index 4dfa3ef..6a2cd98 100644
+--- a/crates/metal2vulkan-runtime/src/texture/contents.rs
++++ b/crates/metal2vulkan-runtime/src/texture/contents.rs
+@@ -1064,11 +1064,11 @@ impl Texture {
+             record(upload, command)
+         };
+         match samples {
+-            None => (core.work).upload(core, Some(stage), [own, plane], record),
++            None => (core.work).record_upload(core, Some(stage), [own, plane], record),
+             Some(samples) => {
+                 let image = Held::Texture(Arc::clone(&samples.image));
+                 let block = Held::Block(Arc::clone(&samples.block));
+-                (core.work).upload(core, Some(stage), [own, plane, image, block], record)
++                (core.work).record_upload(core, Some(stage), [own, plane, image, block], record)
+             }
+         }
+     }
+@@ -1250,6 +1250,7 @@ impl Texture {
+         // copy of one aspect between two such images moves both.
+         let both = vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL;
+         let packed = held.aspects == both;
++        let mut failure: Option<Error> = None;
+         self.contents_upload(&stage, Some(&samples), |upload, command| {
+             let device = &core.device;
+             let attached = match aspect {
+@@ -1377,11 +1378,12 @@ impl Texture {
+                         }
+                     }
+                 } else {
++                    let att = target[0].attachment();
+                     let info = vk::RenderingInfo::default().render_area(area).layer_count(1);
+                     let info = match aspect {
+-                        SampleAspect::Color(_) => info.color_attachments(&target),
+-                        SampleAspect::Stencil => info.stencil_attachment(&target[0]),
+-                        _ => info.depth_attachment(&target[0]),
++                        SampleAspect::Color(_) => info.color_attachments(std::slice::from_ref(&att)),
++                        SampleAspect::Stencil => info.stencil_attachment(&att),
++                        _ => info.depth_attachment(&att),
+                     };
+                     device.cmd_begin_rendering(command, &info);
+                     record();

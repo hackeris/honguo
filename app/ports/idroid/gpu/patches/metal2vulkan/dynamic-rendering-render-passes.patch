@@ -1,0 +1,1073 @@
+diff --git a/crates/metal2vulkan-runtime/src/blit.rs b/crates/metal2vulkan-runtime/src/blit.rs
+index 1c91625..9df29c3 100644
+--- a/crates/metal2vulkan-runtime/src/blit.rs
++++ b/crates/metal2vulkan-runtime/src/blit.rs
+@@ -2590,7 +2590,7 @@ impl ImageCopy {
+ ///
+ /// Err: [`Error::Vulkan`] where the attachment's view cannot be made.
+ fn attach_copied(
+-    core: &Core,
++    core: &Arc<Core>,
+     building: &mut Building,
+     command: vk::CommandBuffer,
+     texture: &Texture,
+@@ -2610,31 +2610,46 @@ fn attach_copied(
+     if !building.unordered().may_load(image, &range) {
+         building.order(command, &[], Metric::BlitBarriers);
+     }
+-    let attached = vk::RenderingAttachmentInfo::default()
+-        .image_view(attachment.view)
+-        .image_layout(attachment.home)
+-        .load_op(vk::AttachmentLoadOp::LOAD)
+-        .store_op(vk::AttachmentStoreOp::NONE);
+-    let info = vk::RenderingInfo::default()
+-        .render_area(
+-            vk::Extent2D {
+-                width: 1,
+-                height: 1,
+-            }
+-            .into(),
+-        )
+-        .layer_count(1)
+-        .depth_attachment(&attached);
+-    let info = match attachment.aspects.contains(vk::ImageAspectFlags::STENCIL) {
+-        true => info.stencil_attachment(&attached),
+-        false => info,
++    let attached = crate::render_pass::Shot::of(
++        &attachment,
++        attachment.home,
++        vk::AttachmentLoadOp::LOAD,
++        vk::AttachmentStoreOp::NONE,
++        vk::ClearValue::default(),
++    );
++    let area = vk::Rect2D {
++        offset: vk::Offset2D::default(),
++        extent: vk::Extent2D {
++            width: 1,
++            height: 1,
++        },
+     };
+     // SAFETY: the command buffer records outside any rendering and keeps the texture and the view
+     // until it retires; the view is of the image's level and slice, in its home layout, one a
+     // depth and stencil attachment is loaded in, and every earlier write of it is ordered before.
+-    unsafe {
+-        core.device.cmd_begin_rendering(command, &info);
+-        core.device.cmd_end_rendering(command);
++    if core.use_inputs(attachment.samples.as_raw()) {
++        let held = unsafe {
++            crate::render_pass::shot(core, command, &[attached], Some(0), area, 1, || {})
++        }?;
++        building.keep_render_pass(&held);
++    } else {
++        let attached = vk::RenderingAttachmentInfo::default()
++            .image_view(attachment.view)
++            .image_layout(attachment.home)
++            .load_op(vk::AttachmentLoadOp::LOAD)
++            .store_op(vk::AttachmentStoreOp::NONE);
++        let info = vk::RenderingInfo::default()
++            .render_area(area)
++            .layer_count(1)
++            .depth_attachment(&attached);
++        let info = match attachment.aspects.contains(vk::ImageAspectFlags::STENCIL) {
++            true => info.stencil_attachment(&attached),
++            false => info,
++        };
++        unsafe {
++            core.device.cmd_begin_rendering(command, &info);
++            core.device.cmd_end_rendering(command);
++        }
+     }
+     // The copy's own barrier orders the load before its write.
+     match texture.levels_alone() {
+diff --git a/crates/metal2vulkan-runtime/src/blit/levels.rs b/crates/metal2vulkan-runtime/src/blit/levels.rs
+index 38bb162..4edc45d 100644
+--- a/crates/metal2vulkan-runtime/src/blit/levels.rs
++++ b/crates/metal2vulkan-runtime/src/blit/levels.rs
+@@ -164,11 +164,13 @@ impl BlitCommandEncoder {
+         for ((into, slices), level) in levels.into_iter().zip(1..) {
+             for Slice { attachment, block } in slices {
+                 building.hold_attachment_view(&attachment);
+-                let attachments = [vk::RenderingAttachmentInfo::default()
+-                    .image_view(attachment.view)
+-                    .image_layout(target)
+-                    .load_op(vk::AttachmentLoadOp::DONT_CARE)
+-                    .store_op(vk::AttachmentStoreOp::STORE)];
++                let attachments = [crate::render_pass::Shot::of(
++                    &attachment,
++                    target,
++                    vk::AttachmentLoadOp::DONT_CARE,
++                    vk::AttachmentStoreOp::STORE,
++                    vk::ClearValue::default(),
++                )];
+                 // SAFETY: `command` records outside any rendering; the attachment's level is in
+                 // `target` since the barrier before the chain; the element holds the texture's
+                 // view, whose level above is in `read`, the layout the view is written with: the
+@@ -182,8 +184,8 @@ impl BlitCommandEncoder {
+                         Some((pipeline, block)),
+                         &attachments,
+                         [into[0], into[1]],
+-                    );
+-                }
++                    )
++                }?;
+             }
+             // The level goes where the next one's draws read it, home where that is home.
+             let there = [whole(texture.levels_barrier(
+diff --git a/crates/metal2vulkan-runtime/src/blit/samples.rs b/crates/metal2vulkan-runtime/src/blit/samples.rs
+index 907e25c..ceac8fa 100644
+--- a/crates/metal2vulkan-runtime/src/blit/samples.rs
++++ b/crates/metal2vulkan-runtime/src/blit/samples.rs
+@@ -656,19 +656,13 @@ impl BlitCommandEncoder {
+                     },
+                     extent: vk::Extent2D { width, height },
+                 };
+-                let target = [vk::RenderingAttachmentInfo::default()
+-                    .image_view(attachment.view)
+-                    .image_layout(layout)
+-                    .load_op(vk::AttachmentLoadOp::LOAD)
+-                    .store_op(vk::AttachmentStoreOp::STORE)];
+-                let info = vk::RenderingInfo::default()
+-                    .render_area(area)
+-                    .layer_count(1);
+-                let info = match aspect {
+-                    SampleAspect::Color(_) => info.color_attachments(&target),
+-                    SampleAspect::Stencil => info.stencil_attachment(&target[0]),
+-                    _ => info.depth_attachment(&target[0]),
+-                };
++                let target = [crate::render_pass::Shot::of(
++                    &attachment,
++                    layout,
++                    vk::AttachmentLoadOp::LOAD,
++                    vk::AttachmentStoreOp::STORE,
++                    vk::ClearValue::default(),
++                )];
+                 let [level_width, level_height] = attachment.extent;
+                 let viewport = vk::Viewport {
+                     x: 0.0,
+@@ -680,6 +674,28 @@ impl BlitCommandEncoder {
+                 };
+                 let faces = vk::StencilFaceFlags::FRONT_AND_BACK;
+                 building.rendering();
++                let record = || {
++                    // SAFETY: as below; the pipeline is the device's own draw, made for the view's
++                    // format and samples and the one attachment the rendering sets.
++                    unsafe {
++                        device.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, pipeline);
++                        // A program's later draw binds its own pipeline again.
++                        building.own_graphics_bound(pipeline);
++                        device.cmd_set_viewport(command, 0, &[viewport]);
++                        device.cmd_set_scissor(command, 0, &[area]);
++                        for (&(_, reference, mask), &block) in draws.iter().zip(&blocks) {
++                            if stencil {
++                                device.cmd_set_stencil_reference(command, faces, reference);
++                                device.cmd_set_stencil_write_mask(command, faces, mask);
++                            }
++                            let push = block.to_le_bytes();
++                            if building.push_needed(&push) {
++                                device.cmd_push_constants(command, core.layout, PUSH_STAGES, 0, &push);
++                            }
++                            device.cmd_draw(command, 3, 1, 0, 0);
++                        }
++                    }
++                };
+                 // SAFETY: the command buffer records outside any rendering and keeps the texture,
+                 // its attachment view and the buffer until it retires; the view is of the placed
+                 // level and layer, every aspect, in `layout` between the barriers, and the render
+@@ -694,24 +710,39 @@ impl BlitCommandEncoder {
+                             .memory_barriers(&earlier)
+                             .image_memory_barriers(&away),
+                     );
+-                    device.cmd_begin_rendering(command, &info);
+-                    device.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, pipeline);
+-                    // A program's later draw binds its own pipeline again.
+-                    building.own_graphics_bound(pipeline);
+-                    device.cmd_set_viewport(command, 0, &[viewport]);
+-                    device.cmd_set_scissor(command, 0, &[area]);
+-                    for (&(_, reference, mask), &block) in draws.iter().zip(&blocks) {
+-                        if stencil {
+-                            device.cmd_set_stencil_reference(command, faces, reference);
+-                            device.cmd_set_stencil_write_mask(command, faces, mask);
+-                        }
+-                        let push = block.to_le_bytes();
+-                        if building.push_needed(&push) {
+-                            device.cmd_push_constants(command, core.layout, PUSH_STAGES, 0, &push);
+-                        }
+-                        device.cmd_draw(command, 3, 1, 0, 0);
++                }
++                if core.use_inputs(attachment.samples.as_raw()) {
++                    let depth_stencil = match aspect {
++                        SampleAspect::Color(_) => None,
++                        _ => Some(0),
++                    };
++                    let held = unsafe {
++                        crate::render_pass::shot(
++                            &core,
++                            command,
++                            &target,
++                            depth_stencil,
++                            area,
++                            1,
++                            record,
++                        )
++                    }?;
++                    building.keep_render_pass(&held);
++                } else {
++                    let info = vk::RenderingInfo::default().render_area(area).layer_count(1);
++                    let info = match aspect {
++                        SampleAspect::Color(_) => info.color_attachments(&target),
++                        SampleAspect::Stencil => info.stencil_attachment(&target[0]),
++                        _ => info.depth_attachment(&target[0]),
++                    };
++                    unsafe {
++                        device.cmd_begin_rendering(command, &info);
++                        record();
++                        device.cmd_end_rendering(command);
+                     }
+-                    device.cmd_end_rendering(command);
++                }
++                // SAFETY: as above.
++                unsafe {
+                     device.cmd_pipeline_barrier2(
+                         command,
+                         &vk::DependencyInfo::default()
+diff --git a/crates/metal2vulkan-runtime/src/floor.rs b/crates/metal2vulkan-runtime/src/floor.rs
+index 035a7ad..b1082ad 100644
+--- a/crates/metal2vulkan-runtime/src/floor.rs
++++ b/crates/metal2vulkan-runtime/src/floor.rs
+@@ -1425,8 +1425,16 @@ pub(crate) struct Group(
+     fn(&Queried) -> bool,
+ );
+
++/// Whether the device enables Vulkan 1.3's dynamic rendering. A device without it renders through
++/// render pass objects, and the tile-image reads and the attachment feedback loop, whose fallbacks
++/// are chosen to keep the dynamic rendering's in-place reads, are not enabled.
++fn dynamic_rendering(device: &Queried) -> bool {
++    device.features.vulkan13.dynamic_rendering == vk::TRUE
++}
++
+ fn coherent_tile_reads(device: &Queried) -> bool {
+-    device.offers(TILE_IMAGE_EXTENSIONS, TILE_IMAGE)
++    dynamic_rendering(device)
++        && device.offers(TILE_IMAGE_EXTENSIONS, TILE_IMAGE)
+         && device
+             .tile_image
+             .shader_tile_image_coherent_read_accelerated
+@@ -1438,7 +1446,7 @@ fn coherent_tile_reads(device: &Queried) -> bool {
+
+ /// Every group, in the order device creation enables their extensions.
+ pub(crate) const GROUPS: &[Group] = &[
+-    Group(ATTACHMENT_READ_EXTENSIONS, ATTACHMENT_READS, |_| true),
++    Group(ATTACHMENT_READ_EXTENSIONS, ATTACHMENT_READS, dynamic_rendering),
+     Group(RASTER_ORDER_EXTENSIONS, RASTER_ORDER, |device| {
+         !coherent_tile_reads(device)
+     }),
+@@ -2110,8 +2118,11 @@ impl Capabilities {
+     /// `feedback_loop` as a fallback when a pass's planes exceed `IN_PLACE_COLORS` or cannot take
+     /// input usage. Devices with coherent [`tile_image_color_read`](Self::tile_image_color_read)
+     /// always use dynamic rendering, with or without `feedback_loop`.
++    /// A device without dynamic rendering always renders through render pass objects: its tile
++    /// image reads and its feedback loop are not enabled, so it takes the no-feedback form.
+     pub(crate) fn render_pass_inputs(&self) -> bool {
+-        !self.tile_image_color_read && (!self.feedback_loop || self.raster_order)
++        self.features.vulkan13.dynamic_rendering != vk::TRUE
++            || (!self.tile_image_color_read && (!self.feedback_loop || self.raster_order))
+     }
+ }
+
+diff --git a/crates/metal2vulkan-runtime/src/own.rs b/crates/metal2vulkan-runtime/src/own.rs
+index faae82b..e412550 100644
+--- a/crates/metal2vulkan-runtime/src/own.rs
++++ b/crates/metal2vulkan-runtime/src/own.rs
+@@ -364,7 +364,7 @@ struct DrawStates<'a> {
+ ///
+ /// Err: [`Error::Vulkan`] where a module or the pipeline cannot be made.
+ fn draw_pipeline(
+-    core: &Core,
++    core: &Arc<Core>,
+     words: &OwnDrawModules,
+     states: DrawStates<'_>,
+ ) -> Result<([vk::ShaderModule; 2], vk::Pipeline), Error> {
+@@ -409,6 +409,26 @@ fn draw_pipeline(
+     .concat();
+     let dynamic = vk::PipelineDynamicStateCreateInfo::default().dynamic_states(&dynamic);
+     let mut rendering = states.rendering;
++    // Against the render pass object of the attachments where the device renders through them,
++    // else for dynamic rendering of them: the no inputs form, whose subpass takes no input
++    // attachment, is every one-shot rendering's (`crate::render_pass`).
++    let colors: &[vk::Format] = match rendering.color_attachment_count {
++        0 => &[],
++        // SAFETY: the rendering info names that many formats, alive in the caller's `states`.
++        n => unsafe {
++            std::slice::from_raw_parts(rendering.p_color_attachment_formats, n as usize)
++        },
++    };
++    let form = crate::render_pass::Form {
++        colors: colors.to_vec(),
++        depth: rendering.depth_attachment_format,
++        stencil: rendering.stencil_attachment_format,
++        samples: states.of.1,
++    };
++    let pass = core
++        .use_inputs(states.of.1.as_raw())
++        .then(|| core.render_passes.compat(core, &form, false))
++        .transpose()?;
+     let info = vk::GraphicsPipelineCreateInfo::default()
+         .stages(&stages)
+         .vertex_input_state(&input)
+@@ -419,13 +439,17 @@ fn draw_pipeline(
+         .depth_stencil_state(&states.depth_stencil)
+         .color_blend_state(&blend)
+         .dynamic_state(&dynamic)
+-        .layout(states.layout)
+-        .push_next(&mut rendering);
++        .layout(states.layout);
++    let info = match &pass {
++        Some(pass) => info.render_pass(pass.handle()).subpass(0),
++        None => info.push_next(&mut rendering),
++    };
+     let call = "vkCreateGraphicsPipelines";
+     let (format, samples) = states.of;
+     let key = (Key::of(&words.vertex).with(Key::of(&words.fragment)))
+         .and(format.as_raw() as u64)
+-        .and(u64::from(samples.as_raw()));
++        .and(u64::from(samples.as_raw()))
++        .and(u64::from(pass.is_some()));
+     let pipeline = made_through_cache(core, &OWN, Some(key), call, |cache, feedback| {
+         let info = info.push_next(feedback);
+         // SAFETY: the modules, the layout and the cache are the device's; the rendering's formats
+@@ -493,7 +517,7 @@ impl OwnKernels {
+     ///
+     /// Err: [`Error::Translation`] where the translator makes no module of it for the device's
+     /// profile; [`Error::Vulkan`] where a module or the pipeline cannot be made.
+-    pub(crate) fn draw(&self, core: &Core, key: DrawKey) -> Result<vk::Pipeline, Error> {
++    pub(crate) fn draw(&self, core: &Arc<Core>, key: DrawKey) -> Result<vk::Pipeline, Error> {
+         let mut drawn = lock(&self.drawn);
+         if let Some(&(_, _, pipeline)) = drawn.iter().find(|(held, ..)| *held == key) {
+             return Ok(pipeline);
+@@ -554,7 +578,7 @@ impl OwnKernels {
+
+     /// Fullscreen helper pipeline for [`YCbCrDraw`] (`RGB8_444_2P` and `RGB8_420_2P` render target
+     /// load/store, and the converted formats' loads).
+-    pub(crate) fn ycbcr_draw(&self, core: &Core, draw: YCbCrDraw) -> Result<vk::Pipeline, Error> {
++    pub(crate) fn ycbcr_draw(&self, core: &Arc<Core>, draw: YCbCrDraw) -> Result<vk::Pipeline, Error> {
+         let mut list = lock(&self.ycbcr);
+         if let Some(&(_, _, pipeline)) = list.iter().find(|(held, ..)| *held == draw) {
+             return Ok(pipeline);
+@@ -592,7 +616,7 @@ impl OwnKernels {
+     /// (`metal2vulkan::pipeline::own_level_draw`), made for `key` at its first use.
+     ///
+     /// Err: as [`draw`](Self::draw).
+-    pub(crate) fn level_draw(&self, core: &Core, key: LevelKey) -> Result<vk::Pipeline, Error> {
++    pub(crate) fn level_draw(&self, core: &Arc<Core>, key: LevelKey) -> Result<vk::Pipeline, Error> {
+         let mut list = lock(&self.levels);
+         if let Some(&(_, _, pipeline)) = list.iter().find(|(held, ..)| *held == key) {
+             return Ok(pipeline);
+diff --git a/crates/metal2vulkan-runtime/src/render_encoder.rs b/crates/metal2vulkan-runtime/src/render_encoder.rs
+index 11dee8b..e8fe222 100644
+--- a/crates/metal2vulkan-runtime/src/render_encoder.rs
++++ b/crates/metal2vulkan-runtime/src/render_encoder.rs
+@@ -2528,27 +2528,31 @@ fn begin(
+             let Some(y) = t.ycbcr.as_deref() else {
+                 continue;
+             };
+-            let image = vk::RenderingAttachmentInfo::default()
+-                .image_view(t.attachment.view)
+-                .image_layout(t.layout)
+-                .store_op(vk::AttachmentStoreOp::STORE);
+-            let (draw, image) = if y.load {
++            let (draw, load, clear) = if y.load {
+                 building.count(Metric::YCbCrLoadDraws);
+                 (
+                     Some((y.loaded, y.blocks[0])),
+-                    image.load_op(vk::AttachmentLoadOp::DONT_CARE),
++                    vk::AttachmentLoadOp::DONT_CARE,
++                    vk::ClearValue::default(),
+                 )
+             } else if y.store && t.load == vk::AttachmentLoadOp::CLEAR && y.reach != pass.reach {
+-                (None, image.load_op(t.load).clear_value(t.clear))
++                (None, t.load, t.clear)
+             } else {
+                 continue;
+             };
++            let image = crate::render_pass::Shot::of(
++                &t.attachment,
++                t.layout,
++                load,
++                vk::AttachmentStoreOp::STORE,
++                clear,
++            );
+             // SAFETY: the command buffer records outside any rendering and keeps the texture,
+             // its planes and the image until it retires. The image is in the layout the pass
+             // renders it in, the planes at home, set 2 bound for a load. The reach fits the
+             // image and the barrier orders the writes before the main rendering.
+             unsafe {
+-                record_ycbcr_rendering(core, building, command, draw, &[image], y.reach);
++                record_ycbcr_rendering(core, building, command, draw, &[image], y.reach)?;
+                 device.cmd_pipeline_barrier2(
+                     command,
+                     &vk::DependencyInfo::default().memory_barriers(&written),
+@@ -2671,13 +2675,13 @@ unsafe fn loop_ends(core: &Core, building: &mut Building, command: vk::CommandBu
+ /// elements the block names hold their images in the layouts their views were written with; set
+ /// 2 is bound where `pipeline` reads it.
+ pub(crate) unsafe fn record_ycbcr_rendering(
+-    core: &Core,
++    core: &Arc<Core>,
+     building: &mut Building,
+     command: vk::CommandBuffer,
+     draw: Option<(vk::Pipeline, u64)>,
+-    attachments: &[vk::RenderingAttachmentInfo<'_>],
++    attachments: &[crate::render_pass::Shot<'_>],
+     [width, height]: [u32; 2],
+-) {
++) -> Result<(), Error> {
+     let device = &core.device;
+     let area = vk::Rect2D {
+         offset: vk::Offset2D { x: 0, y: 0 },
+@@ -2691,53 +2695,74 @@ pub(crate) unsafe fn record_ycbcr_rendering(
+         min_depth: 0.0,
+         max_depth: 1.0,
+     };
++    // A render pass object where the device renders through them, else a dynamic rendering.
++    let passes = core.use_inputs(1);
+     let info = vk::RenderingInfo::default()
+         .render_area(area)
+         .layer_count(1)
+         .color_attachments(attachments);
+     building.rendering();
+     let Some((pipeline, block)) = draw else {
+-        // SAFETY: as the caller states. The attachment's load clears it.
+-        unsafe {
+-            device.cmd_begin_rendering(command, &info);
+-            device.cmd_end_rendering(command);
++        if passes {
++            // SAFETY: as the caller states. The attachment's load clears it.
++            let held = unsafe { crate::render_pass::shot(core, command, attachments, None, area, 1, || {}) }?;
++            building.keep_render_pass(&held);
++        } else {
++            // SAFETY: as the caller states. The attachment's load clears it.
++            unsafe {
++                device.cmd_begin_rendering(command, &info);
++                device.cmd_end_rendering(command);
++            }
+         }
+         building.wrote_memory();
+-        return;
++        return Ok(());
+     };
+     let push = block.to_le_bytes();
+     // Its pipeline holds its strides, the attachment feedback loop's enable and the line width
+     // static.
+     let (bind, first) = building.bind_graphics(core, pipeline, (false, false));
+     building.dynamic().line_width = None;
+-    // SAFETY: the caller's contract; the pipeline is of the device's layout (set 2's where it
+-    // reads set 2, which agrees with it up to set 1), its viewport and scissor dynamic.
+-    unsafe {
+-        device.cmd_begin_rendering(command, &info);
+-        // Set 1 at the command buffer's first graphics pipeline, as a draw binds it.
+-        if first {
+-            device.cmd_bind_descriptor_sets(
+-                command,
+-                vk::PipelineBindPoint::GRAPHICS,
+-                core.layout,
+-                1,
+-                &[core.arrays.set()],
+-                &[],
+-            );
+-        }
+-        if bind {
+-            device.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, pipeline);
++    let record = || {
++        // SAFETY: the caller's contract; the pipeline is of the device's layout (set 2's where it
++        // reads set 2, which agrees with it up to set 1), its viewport and scissor dynamic.
++        unsafe {
++            // Set 1 at the command buffer's first graphics pipeline, as a draw binds it.
++            if first {
++                device.cmd_bind_descriptor_sets(
++                    command,
++                    vk::PipelineBindPoint::GRAPHICS,
++                    core.layout,
++                    1,
++                    &[core.arrays.set()],
++                    &[],
++                );
++            }
++            if bind {
++                device.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, pipeline);
++            }
++            building.dynamic().forget();
++            device.cmd_set_viewport(command, 0, &[viewport]);
++            device.cmd_set_scissor(command, 0, &[area]);
++            if building.push_needed(&push) {
++                device.cmd_push_constants(command, core.layout, PUSH_STAGES, 0, &push);
++            }
++            device.cmd_draw(command, 3, 1, 0, 0);
+         }
+-        building.dynamic().forget();
+-        device.cmd_set_viewport(command, 0, &[viewport]);
+-        device.cmd_set_scissor(command, 0, &[area]);
+-        if building.push_needed(&push) {
+-            device.cmd_push_constants(command, core.layout, PUSH_STAGES, 0, &push);
++    };
++    if passes {
++        // SAFETY: as the caller states.
++        let held = unsafe { crate::render_pass::shot(core, command, attachments, None, area, 1, record) }?;
++        building.keep_render_pass(&held);
++    } else {
++        // SAFETY: as the caller states.
++        unsafe {
++            device.cmd_begin_rendering(command, &info);
++            record();
++            device.cmd_end_rendering(command);
+         }
+-        device.cmd_draw(command, 3, 1, 0, 0);
+-        device.cmd_end_rendering(command);
+     }
+     building.wrote_memory();
++    Ok(())
+ }
+
+ impl RenderCommandEncoder {
+@@ -11104,16 +11129,18 @@ impl RenderCommandEncoder {
+                 Behind::Drawn(drawn) => {
+                     for (layer, block) in &drawn.layers {
+                         building.hold_attachment_view(layer);
+-                        let attachments = [vk::RenderingAttachmentInfo::default()
+-                            .image_view(layer.view)
+-                            .image_layout(into)
+-                            .load_op(vk::AttachmentLoadOp::DONT_CARE)
+-                            .store_op(vk::AttachmentStoreOp::STORE)];
++                        let attachments = [crate::render_pass::Shot::of(
++                            layer,
++                            into,
++                            vk::AttachmentLoadOp::DONT_CARE,
++                            vk::AttachmentStoreOp::STORE,
++                            vk::ClearValue::default(),
++                        )];
+                         // SAFETY: the command buffer records outside any rendering and keeps both
+                         // textures until it retires; the barrier above moved the resolve texture
+                         // to the attachment layout and the samples to the one their element
+                         // names; the pass's reach fits both; the pipeline reads no set 2.
+-                        unsafe {
++                        if let Err(error) = unsafe {
+                             record_ycbcr_rendering(
+                                 &self.core,
+                                 building,
+@@ -11121,7 +11148,9 @@ impl RenderCommandEncoder {
+                                 Some((drawn.pipeline, *block)),
+                                 &attachments,
+                                 [width, height],
+-                            );
++                            )
++                        } {
++                            eprintln!("metal2vulkan: resolve draw's render pass not made: {error:?}");
+                         }
+                     }
+                     continue;
+@@ -11442,11 +11471,13 @@ impl RenderCommandEncoder {
+                     .map(|a| layout_barrier(a.image, crate::pass::range(a), attachment, shader))
+                     .collect();
+                 let planes = y.planes.each_ref().map(|a| {
+-                    vk::RenderingAttachmentInfo::default()
+-                        .image_view(a.view)
+-                        .image_layout(crate::pass::rendered_in(a.home))
+-                        .load_op(load)
+-                        .store_op(vk::AttachmentStoreOp::STORE)
++                    crate::render_pass::Shot::of(
++                        a,
++                        crate::pass::rendered_in(a.home),
++                        load,
++                        vk::AttachmentStoreOp::STORE,
++                        vk::ClearValue::default(),
++                    )
+                 });
+                 // SAFETY: the command buffer records outside any rendering and keeps the texture,
+                 // its planes and its image of floats until it retires; the image is at home,
+@@ -11460,23 +11491,27 @@ impl RenderCommandEncoder {
+                         );
+                         building.count(Metric::OtherBarriers);
+                     }
+-                    record_ycbcr_rendering(
++                    if let Err(error) = record_ycbcr_rendering(
+                         core,
+                         &mut building,
+                         self.command,
+                         Some((y.stored, y.blocks[1])),
+                         if y.halved { &planes[..1] } else { &planes },
+                         y.reach,
+-                    );
++                    ) {
++                        eprintln!("metal2vulkan: YCbCr store's render pass not made: {error:?}");
++                    }
+                     if let Some(chroma) = y.chroma_store {
+-                        record_ycbcr_rendering(
++                        if let Err(error) = record_ycbcr_rendering(
+                             core,
+                             &mut building,
+                             self.command,
+                             Some((chroma, y.blocks[1])),
+                             &planes[1..],
+                             y.reach.map(|n| n.div_ceil(2)),
+-                        );
++                        ) {
++                            eprintln!("metal2vulkan: YCbCr chroma store's render pass not made: {error:?}");
++                        }
+                         building.count(Metric::YCbCrStoreDraws);
+                     }
+                     if !back.is_empty() {
+diff --git a/crates/metal2vulkan-runtime/src/render_pass.rs b/crates/metal2vulkan-runtime/src/render_pass.rs
+index cb74b0a..6c52378 100644
+--- a/crates/metal2vulkan-runtime/src/render_pass.rs
++++ b/crates/metal2vulkan-runtime/src/render_pass.rs
+@@ -612,6 +612,22 @@ impl Framed {
+             && self.views.iter().zip(laid).all(|(w, l)| same(w, l))
+     }
+
++    /// Whether the framebuffer is the one a one-shot rendering of `pass` through `views` at
++    /// `reach` and `layers` begins through ([`shot`]). As [`Framed::matches`] for a pass's own.
++    fn fits(
++        &self,
++        pass: &Arc<Object>,
++        reach: [u32; 2],
++        layers: u32,
++        views: &[Weak<AttachmentView>],
++    ) -> bool {
++        Weak::as_ptr(&self.pass) == Arc::as_ptr(pass)
++            && self.reach == reach
++            && self.layers == layers
++            && self.views.len() == views.len()
++            && self.views.iter().zip(views).all(|(a, b)| a.ptr_eq(b))
++    }
++
+     /// Whether its object and each of its views are alive, so a pass may match it.
+     fn lives(&self) -> bool {
+         self.pass.strong_count() > 0 && self.views.iter().all(|v| v.strong_count() > 0)
+@@ -748,7 +764,8 @@ impl RenderPasses {
+         if let Some(framebuffer) = framebuffer {
+             return Ok((object, framebuffer));
+         }
+-        let made = framebuffer_of(core, &object, laid, p)?;
++        let views: Vec<vk::ImageView> = laid.iter().map(|l| l.view.handle()).collect();
++        let made = framebuffer_of(core, &object, &views, p.reach, p.layers)?;
+         let framed = Framed {
+             pass: Arc::downgrade(&object),
+             reach: p.reach,
+@@ -1377,26 +1394,186 @@ pub(crate) fn begun(core: &Arc<Core>, pass: &Pass, defer: bool) -> Result<Begun,
+     })
+ }
+
+-/// A framebuffer of the views of `laid`, made with `pass`, at `p`'s render area and layers. For
+-/// the device tests, the make first runs `Stands::render_pass_makes`.
++/// One attachment of a one-shot rendering ([`shot`]): its view, format and samples, the layout its
++/// image is in from the begin to the end, its load and store operations and its clear value.
++pub(crate) struct Shot<'a> {
++    pub(crate) view: vk::ImageView,
++    pub(crate) format: vk::Format,
++    pub(crate) samples: vk::SampleCountFlags,
++    pub(crate) layout: vk::ImageLayout,
++    pub(crate) load: vk::AttachmentLoadOp,
++    pub(crate) store: vk::AttachmentStoreOp,
++    pub(crate) clear: vk::ClearValue,
++    /// The view's hold where it is an attachment view's: the framebuffer cache keeps it weakly,
++    /// as it does a pass's views. `None` for a view a command buffer keeps otherwise: its
++    /// framebuffer is made for the one rendering and is not kept by the device.
++    pub(crate) held: Option<&'a Arc<AttachmentView>>,
++}
++
++impl<'a> Shot<'a> {
++    /// The shot of `attachment`, a texture's attachment, in `layout`.
++    pub(crate) fn of(
++        attachment: &'a Attachment,
++        layout: vk::ImageLayout,
++        load: vk::AttachmentLoadOp,
++        store: vk::AttachmentStoreOp,
++        clear: vk::ClearValue,
++    ) -> Shot<'a> {
++        Shot {
++            view: attachment.view,
++            format: attachment.format,
++            samples: attachment.samples,
++            layout,
++            load,
++            store,
++            clear,
++            held: attachment.held.as_ref(),
++        }
++    }
++}
++
++/// Records one rendering of `attachments` over `area` and `layers` through a render pass object
++/// with one inline subpass, in place of a dynamic rendering's `vkCmdBeginRendering` and
++/// `vkCmdEndRendering`: these helpers cover the renderings the runtime records beside a `Pass`
++/// (`crate::render_encoder::record_ycbcr_rendering`, the depth copy's empty rendering, the sample
++/// draws and level draws). `depth_stencil` names the one attachment that is the depth and stencil
++/// attachment, by its place in `attachments`; every other is a colour attachment, in order; there
++/// is no input or resolve attachment.
++///
++/// Returns the objects the command buffer keeps until it retires, which the caller holds
++/// ([`Building::keep_render_pass`](crate::command::Building::keep_render_pass) or a held upload
++/// object).
++///
++/// # Safety
++///
++/// `command` records outside any rendering; each attachment is in the layout its [`Shot`] names;
++/// the views are of the formats and samples it names and of the render area's extent and at
++/// least its layers.
++pub(crate) unsafe fn shot<F>(
++    core: &Arc<Core>,
++    command: vk::CommandBuffer,
++    attachments: &[Shot<'_>],
++    depth_stencil: Option<usize>,
++    area: vk::Rect2D,
++    layers: u32,
++    record: F,
++) -> Result<Arc<BegunHeld>, Error>
++where
++    F: FnOnce(),
++{
++    let mut described = Vec::with_capacity(attachments.len());
++    let mut colors = Vec::new();
++    for (i, a) in attachments.iter().enumerate() {
++        let d = match depth_stencil == Some(i) {
++            true => Described {
++                format: a.format,
++                samples: a.samples,
++                load: a.load,
++                store: a.store,
++                stencil_load: a.load,
++                stencil_store: a.store,
++                layout: a.layout,
++            },
++            false => {
++                colors.push(Some(i as u32));
++                Described::color(a.format, a.samples, (a.load, a.store), a.layout)
++            }
++        };
++        described.push(d);
++    }
++    let shape = Shape {
++        attachments: described,
++        colors,
++        inputs: None,
++        resolves: Vec::new(),
++        depth_stencil: depth_stencil.map(|at| at as u32),
++        depth_stencil_resolve: None,
++    };
++    let object = core.render_passes.pass(core, &shape)?;
++    let reach = [area.extent.width, area.extent.height];
++    let views: Vec<vk::ImageView> = attachments.iter().map(|a| a.view).collect();
++    let held: Option<Vec<Weak<AttachmentView>>> = attachments
++        .iter()
++        .map(|a| a.held.map(Arc::downgrade))
++        .collect();
++    let cached = held.as_deref().and_then(|weak| {
++        let kept = lock(&core.render_passes.kept);
++        kept.framebuffers
++            .find(|f| f.fits(&object, reach, layers, weak))
++    });
++    let framebuffer = match cached {
++        Some(framebuffer) => framebuffer,
++        None => {
++            let made = framebuffer_of(core, &object, &views, reach, layers)?;
++            match held {
++                Some(weak) => {
++                    let framed = Framed {
++                        pass: Arc::downgrade(&object),
++                        reach,
++                        layers,
++                        views: weak,
++                    };
++                    let mut kept = lock(&core.render_passes.kept);
++                    let dead = kept.framebuffers.retain(Framed::lives);
++                    let (framebuffer, gone) = kept.framebuffers.keep(framed, made);
++                    drop(kept);
++                    drop((dead, gone));
++                    framebuffer
++                }
++                None => made,
++            }
++        }
++    };
++    let held = Arc::new(BegunHeld {
++        begin: Arc::clone(&object),
++        shape,
++        twin: OnceLock::new(),
++        framebuffer: Arc::clone(&framebuffer),
++        open: Mutex::new(None),
++    });
++    let clears: Vec<vk::ClearValue> = attachments.iter().map(|a| a.clear).collect();
++    let info = vk::RenderPassBeginInfo::default()
++        .render_pass(object.pass)
++        .framebuffer(framebuffer.framebuffer)
++        .render_area(area)
++        .clear_values(&clears);
++    let contents = vk::SubpassBeginInfo::default().contents(vk::SubpassContents::INLINE);
++    // SAFETY: as the caller states; the framebuffer was made with the object, of the views the
++    // shots name, at the area's extent and the layers.
++    unsafe {
++        {
++            let _recording = lock(&object.recording);
++            core.device.cmd_begin_render_pass2(command, &info, &contents);
++        }
++        record();
++        {
++            let _recording = lock(&object.recording);
++            core.device
++                .cmd_end_render_pass2(command, &vk::SubpassEndInfo::default());
++        }
++    }
++    Ok(held)
++}
++
++/// A framebuffer of `views`, made with `pass`, at `reach` and `layers`. For the device tests, the
++/// make first runs `Stands::render_pass_makes`.
+ ///
+ /// Err: [`Error::Vulkan`] where it cannot be made.
+ fn framebuffer_of(
+     core: &Arc<Core>,
+     pass: &Object,
+-    laid: &[Laid],
+-    p: &Pass,
++    views: &[vk::ImageView],
++    [width, height]: [u32; 2],
++    layers: u32,
+ ) -> Result<Arc<Framebuffer>, Error> {
+     #[cfg(all(test, any(m2v_gpu, m2v_cpu_icd)))]
+     crate::encoded::at(&core.stands.render_pass_makes);
+-    let [width, height] = p.reach;
+-    let views: Vec<vk::ImageView> = laid.iter().map(|l| l.view.handle()).collect();
+     let info = vk::FramebufferCreateInfo::default()
+         .render_pass(pass.pass)
+-        .attachments(&views)
++        .attachments(views)
+         .width(width)
+         .height(height)
+-        .layers(p.layers);
++        .layers(layers);
+     // SAFETY: the info is valid: each view is of one level with the identity swizzle, of its
+     // attachment's format and samples and of the usage its references need, its level at least
+     // the render area, which lies inside the smallest attachment's level, and its layers at least
+diff --git a/crates/metal2vulkan-runtime/src/submit.rs b/crates/metal2vulkan-runtime/src/submit.rs
+index d23ed17..c00dba2 100644
+--- a/crates/metal2vulkan-runtime/src/submit.rs
++++ b/crates/metal2vulkan-runtime/src/submit.rs
+@@ -584,6 +584,9 @@ pub(crate) enum Held {
+     Texture(Arc<Image>),
+     /// A Managed buffer's device copy the upload copies into.
+     Copy(Arc<DeviceCopy>),
++    /// The render pass and framebuffer of a one-shot rendering the upload records through
++    /// (`crate::render_pass::shot`), which its command buffer keeps until it retires.
++    Objects(Arc<crate::render_pass::BegunHeld>),
+ }
+
+ impl Held {
+@@ -593,6 +596,7 @@ impl Held {
+             Held::Block(block) => (0, Arc::as_ptr(block) as usize),
+             Held::Texture(image) => (1, Arc::as_ptr(image) as usize),
+             Held::Copy(copy) => (2, Arc::as_ptr(copy) as usize),
++            Held::Objects(objects) => (3, Arc::as_ptr(objects) as usize),
+         }
+     }
+ }
+@@ -624,7 +628,7 @@ impl HeldList {
+         let copies = self.copies.get(&(Arc::as_ptr(block) as usize))?;
+         let alone = (copies.iter()).all(|&at| match &self.list[at] {
+             Held::Copy(copy) => Arc::strong_count(copy) == 1,
+-            Held::Block(_) | Held::Texture(_) => false,
++            Held::Block(_) | Held::Texture(_) | Held::Objects(_) => false,
+         });
+         Some((*copies.first()?, alone))
+     }
+@@ -659,6 +663,11 @@ impl Extend<Held> for HeldList {
+ pub(crate) static HELD_LOOKS: AtomicU64 = AtomicU64::new(0);
+
+ impl Upload {
++    /// Keeps a one-shot rendering's objects until the upload's command buffer retires.
++    pub(crate) fn hold_objects(&mut self, held: Arc<crate::render_pass::BegunHeld>) {
++        self.held.push(Held::Objects(held));
++    }
++
+     /// A new upload for the calls before the commit numbered `number`, its command buffer
+     /// recording.
+     ///
+@@ -701,7 +710,7 @@ impl Upload {
+
+     /// Its command buffer, for a caller that records into it or is about to end it: the copies it
+     /// kept ([`replace`](Self::replace)) are recorded first.
+-    fn command(&mut self, core: &Core) -> vk::CommandBuffer {
++    pub(crate) fn command(&mut self, core: &Core) -> vk::CommandBuffer {
+         // SAFETY: the upload's command buffer is recording, outside any rendering, and only this
+         // thread records into it (a call under the work lock, or the submit thread once it took
+         // the upload), which holds each image and stage a call's copy names until it retires
+diff --git a/crates/metal2vulkan-runtime/src/texture/contents.rs b/crates/metal2vulkan-runtime/src/texture/contents.rs
+index 974d9be..4dfa3ef 100644
+--- a/crates/metal2vulkan-runtime/src/texture/contents.rs
++++ b/crates/metal2vulkan-runtime/src/texture/contents.rs
+@@ -880,7 +880,7 @@ impl Texture {
+         let stage = match taken.parts[0].samples {
+             None => {
+                 let stage = core.work.stage(core, taken.staged, true)?;
+-                self.contents_upload(&stage, None, |command| {
++                self.contents_upload(&stage, None, |_, command| {
+                     // SAFETY: recording under the work lock, the upload holding the images and
+                     // the span.
+                     unsafe {
+@@ -975,7 +975,7 @@ impl Texture {
+             None => {
+                 let stage = core.work.stage(core, given.staged, false)?;
+                 fill(&stage);
+-                self.contents_upload(&stage, None, |command| {
++                self.contents_upload(&stage, None, |_, command| {
+                     // SAFETY: recording under the work lock, the upload holding the images and
+                     // the span.
+                     unsafe {
+@@ -1054,12 +1054,15 @@ impl Texture {
+         &self,
+         stage: &staging::Stage,
+         samples: Option<&Samples<'_>>,
+-        record: impl FnOnce(vk::CommandBuffer),
++        record: impl FnOnce(&mut crate::submit::Upload, vk::CommandBuffer),
+     ) -> Result<(), Error> {
+         let core = &self.inner.core;
+         let own = Held::Texture(Arc::clone(self.inner.imaged()));
+         let plane = Held::Texture(Arc::clone(self.inner.contents_image(true)));
+-        let record = |_: &ash::Device, command| record(command);
++        let record = |_: &ash::Device, upload: &mut crate::submit::Upload| {
++            let command = upload.command(core);
++            record(upload, command)
++        };
+         match samples {
+             None => (core.work).upload(core, Some(stage), [own, plane], record),
+             Some(samples) => {
+@@ -1129,7 +1132,8 @@ impl Texture {
+         let [away, back] = inner.contents_moves(piece, false);
+         let units = samples.run.size[0] * samples.run.samples;
+         let aspects = piece.parts[0].copy.unit.aspect;
+-        self.contents_upload(&stage, Some(&samples), |command| {
++        let mut failure: Option<Error> = None;
++        self.contents_upload(&stage, Some(&samples), |upload, command| {
+             let device = &core.device;
+             let copied = (Stage::COPY, Access::TRANSFER_WRITE);
+             let read = [
+@@ -1246,7 +1250,7 @@ impl Texture {
+         // copy of one aspect between two such images moves both.
+         let both = vk::ImageAspectFlags::DEPTH | vk::ImageAspectFlags::STENCIL;
+         let packed = held.aspects == both;
+-        self.contents_upload(&stage, Some(&samples), |command| {
++        self.contents_upload(&stage, Some(&samples), |upload, command| {
+             let device = &core.device;
+             let attached = match aspect {
+                 SampleAspect::Color(_) => (
+@@ -1286,20 +1290,38 @@ impl Texture {
+                 max_depth: 1.0,
+             };
+             // The draws write every sample of the one aspect copied on; nothing else is kept.
+-            let target = [vk::RenderingAttachmentInfo::default()
+-                .image_view(samples.view)
+-                .image_layout(vk::ImageLayout::GENERAL)
+-                .load_op(vk::AttachmentLoadOp::DONT_CARE)
+-                .store_op(vk::AttachmentStoreOp::STORE)];
+-            let info = vk::RenderingInfo::default()
+-                .render_area(area)
+-                .layer_count(1);
+-            let info = match aspect {
+-                SampleAspect::Color(_) => info.color_attachments(&target),
+-                SampleAspect::Stencil => info.stencil_attachment(&target[0]),
+-                _ => info.depth_attachment(&target[0]),
+-            };
++            let target = [crate::render_pass::Shot {
++                view: samples.view,
++                format: passing_view(held.format, aspect),
++                samples: vk::SampleCountFlags::from_raw(inner.descriptor.sample_count),
++                layout: vk::ImageLayout::GENERAL,
++                load: vk::AttachmentLoadOp::DONT_CARE,
++                store: vk::AttachmentStoreOp::STORE,
++                clear: vk::ClearValue::default(),
++                held: None,
++            }];
+             let faces = vk::StencilFaceFlags::FRONT_AND_BACK;
++            let record = || {
++                // SAFETY: as in `export_samples`; the pipeline is the device's own draw, made for the
++                // attachment's format and samples, of the device's layout, whose push range holds the
++                // one address; the render area is the image's.
++                unsafe {
++                    device.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, pipeline);
++                    device.cmd_set_viewport(command, 0, &[viewport]);
++                    device.cmd_set_scissor(command, 0, &[area]);
++                    for (index, &(_, reference, mask)) in draws.iter().enumerate() {
++                        if aspect == SampleAspect::Stencil {
++                            device.cmd_set_stencil_reference(command, faces, reference);
++                            device.cmd_set_stencil_write_mask(command, faces, mask);
++                        }
++                        let run = runs_at + index as u64 * u64::from(SampleBytes::BYTES);
++                        let push = (samples.run.address + run).to_le_bytes();
++                        let stages = crate::pipeline::PUSH_STAGES;
++                        device.cmd_push_constants(command, core.layout, stages, 0, &push);
++                        device.cmd_draw(command, 3, 1, 0, 0);
++                    }
++                }
++            };
+             // SAFETY: as in `export_samples`; the pipeline is the device's own draw, made for the
+             // attachment's format and samples, of the device's layout, whose push range holds the
+             // one address; the render area is the image's.
+@@ -1334,22 +1356,37 @@ impl Texture {
+                             .image_memory_barriers(back),
+                     );
+                 }
+-                device.cmd_begin_rendering(command, &info);
+-                device.cmd_bind_pipeline(command, vk::PipelineBindPoint::GRAPHICS, pipeline);
+-                device.cmd_set_viewport(command, 0, &[viewport]);
+-                device.cmd_set_scissor(command, 0, &[area]);
+-                for (index, &(_, reference, mask)) in draws.iter().enumerate() {
+-                    if aspect == SampleAspect::Stencil {
+-                        device.cmd_set_stencil_reference(command, faces, reference);
+-                        device.cmd_set_stencil_write_mask(command, faces, mask);
++                if core.use_inputs(samples.run.samples) {
++                    let depth_stencil = match aspect {
++                        SampleAspect::Color(_) => None,
++                        _ => Some(0),
++                    };
++                    match crate::render_pass::shot(
++                        core,
++                        command,
++                        &target,
++                        depth_stencil,
++                        area,
++                        1,
++                        record,
++                    ) {
++                        Ok(held) => upload.hold_objects(held),
++                        Err(error) => {
++                            failure = Some(error);
++                            return;
++                        }
+                     }
+-                    let run = runs_at + index as u64 * u64::from(SampleBytes::BYTES);
+-                    let push = (samples.run.address + run).to_le_bytes();
+-                    let stages = crate::pipeline::PUSH_STAGES;
+-                    device.cmd_push_constants(command, core.layout, stages, 0, &push);
+-                    device.cmd_draw(command, 3, 1, 0, 0);
++                } else {
++                    let info = vk::RenderingInfo::default().render_area(area).layer_count(1);
++                    let info = match aspect {
++                        SampleAspect::Color(_) => info.color_attachments(&target),
++                        SampleAspect::Stencil => info.stencil_attachment(&target[0]),
++                        _ => info.depth_attachment(&target[0]),
++                    };
++                    device.cmd_begin_rendering(command, &info);
++                    record();
++                    device.cmd_end_rendering(command);
+                 }
+-                device.cmd_end_rendering(command);
+                 device.cmd_pipeline_barrier2(
+                     command,
+                     &vk::DependencyInfo::default()
+@@ -1370,6 +1407,9 @@ impl Texture {
+                 );
+             }
+         })?;
++        if let Some(error) = failure {
++            return Err(error);
++        }
+         inner.count_moves(&away, &back);
+         if let Some([away, back]) = &sourced {
+             inner.count_moves(away, back);

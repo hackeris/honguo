@@ -1,0 +1,13 @@
+diff --git a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
+index dc9d627..5e36da6 100644
+--- a/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
++++ b/crates/reims-vgpu/src/graphics/decode/surface_cache.rs
+@@ -2431,7 +2431,7 @@ impl<P: Platform> Drop for Turn<P> {
+
+ /// The minimum surface bytes for [`CopiedPages::copy`] to split across the copy pool's worker
+ /// threads ([`CopyPool`]).
+-const PARALLEL_COPY_BYTES: u64 = 512 << 10;
++const PARALLEL_COPY_BYTES: u64 = if cfg!(target_env = "ohos") { 4 << 20 } else { 512 << 10 };
+
+ /// The minimum bytes assigned to each worker chunk when [`CopiedPages::copy`] runs in parallel.
+ const PARALLEL_COPY_MIN_CHUNK: u64 = 256 << 10;

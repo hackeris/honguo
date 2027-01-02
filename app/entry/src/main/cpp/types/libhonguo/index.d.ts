@@ -12,6 +12,8 @@ export interface DesktopOptions extends MemoryLimits {
 }
 
 export interface SessionReport extends MemoryLimits {
+  directCandidate: boolean;
+  directPresenting: boolean;
   limitRevision?: number;
   available: boolean;
   connected: boolean;
@@ -44,6 +46,7 @@ export const installed: (filesDir: string) => boolean;
 export const stop: () => number;
 export const foreground: (shown: boolean) => number;
 export const surface: (id: string, attached: boolean) => number;
+export const gpuSurface: (id: string, attached: boolean) => number;
 export const input: (kind: number, a: number, b: number, x: number, y: number,
   monotonicNs?: number, connection?: number) => number;
 export const menuHeight: (connection: number) => Promise<number>;
@@ -51,6 +54,23 @@ export const menuHeight: (connection: number) => Promise<number>;
 export const clipboard: (connection: number, text?: string) => Promise<number | string>;
 export const beginUnicode: (connection: number) => Promise<number>;
 export const unicodeState: (connection: number, close: boolean) => number;
+export interface CursorState {
+  direct: boolean;
+  visible: boolean;
+  x: number;
+  y: number;
+  w: number;
+  h: number;
+  pw: number;
+  ph: number;
+  imageRev: number;
+  posRev: number;
+  imgW: number;
+  imgH: number;
+  pixels?: ArrayBuffer;
+}
+export const cursor: (lastImageRev: number) => CursorState;
+
 export const status: () => SessionReport;
 
 export interface DownloadEntry {

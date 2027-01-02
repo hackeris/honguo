@@ -1,0 +1,22 @@
+diff --git a/crates/metal2vulkan-runtime/src/own.rs b/crates/metal2vulkan-runtime/src/own.rs
+index 66d0262..3a755ac 100644
+--- a/crates/metal2vulkan-runtime/src/own.rs
++++ b/crates/metal2vulkan-runtime/src/own.rs
+@@ -286,6 +286,17 @@ pub(crate) unsafe fn shader_module(
+     })?;
+     #[cfg(target_env = "ohos")]
+     let words = legal.as_ref();
++    // HONGGUO-PORT: this vendor's shader compiler (bisheng) dies on very large modules; refuse
++    // them here, before the driver is handed one, so the process stays up. (The guest's largest
++    // real module is 195_588 words and the compiler does take it.)
++    #[cfg(target_env = "ohos")]
++    if words.len() > 300_000 {
++        eprintln!(
++            "metal2vulkan: refused a module of {} words: too large for this driver's compiler",
++            words.len()
++        );
++        return Err(vk::Result::ERROR_FEATURE_NOT_PRESENT);
++    }
+     let info = vk::ShaderModuleCreateInfo::default().code(words);
+     // SAFETY: as required by this function. An unhandled wide operation is an error above.
+     match crate::driver_guard::guarded(|| unsafe { core.device.create_shader_module(&info, None) }) {

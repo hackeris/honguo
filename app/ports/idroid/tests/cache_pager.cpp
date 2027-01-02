@@ -97,12 +97,33 @@ int main()
     assert(mmap(nullptr, page, rw, MAP_SHARED, backing, base) == MAP_FAILED);
     restore();
     assert(!producer.queue->published && !producer.queue->failed);
+    // Clean read-only region can be collapsed back to PROT_NONE and re-faulted
+    // from the already-published Ready memfd block without re-publishing.
+    assert(data::fault(SEGV_ACCERR, 1, base, readFault));
+    assert(value(base) == base + 1);
+    assert(producer.queue->published == 1);
+    assert(data::refreshReadOnly(backing) == 1);
+    assert(data::refreshReadOnly(backing) == 0);
+    assert(data::fault(SEGV_ACCERR, 1, base, readFault));
+    assert(value(base) == base + 1);
+    assert(producer.queue->published == 1);
+    // Toggling RW without writing keeps pages clean so refreshReadOnly still collapses.
     assert(data::protect(base, maps[0].size, rw));
     assert(data::fault(SEGV_ACCERR, 1, base + chunk, readFault));
     assert(value(base + chunk) == base + 5);
     assert(data::protect(base, maps[0].size, PROT_READ));
+    assert(data::refreshReadOnly(backing) == 1);
+    assert(data::fault(SEGV_ACCERR, 1, base + chunk, readFault));
+    assert(value(base + chunk) == base + 5);
+    // An actual write fault marks that page Dirty so refreshReadOnly preserves it.
+    assert(data::protect(base, maps[0].size, rw));
+    assert(data::fault(SEGV_ACCERR, 1, base + chunk, readFault | 64));
+    value(base + chunk) = 777;
+    assert(data::protect(base, maps[0].size, PROT_READ));
+    assert(data::refreshReadOnly(backing) == 0);
+    assert(value(base + chunk) == 777);
     assert(!data::fault(SEGV_ACCERR, 1, base + chunk, readFault | 64));
-    assert(producer.queue->published == 1);
+    assert(producer.queue->published == 2);
     pid_t children[4]{};
     int gate[2];
     assert(!pipe(gate));
@@ -131,14 +152,14 @@ int main()
         int status;
         assert(waitpid(child, &status, 0) == child && WIFEXITED(status) && WEXITSTATUS(status) == 0);
     }
-    assert(producer.queue->published == 2);
+    assert(producer.queue->published == 3);
     assert(data::fault(SEGV_ACCERR, 1, second, readFault));
     assert(value(second) == base + 101);
     data::forget(second + chunk, page);
     assert(!data::fault(SEGV_ACCERR, 1, second + chunk, readFault));
     assert(value(second + chunk) == base + 105);
     assert(!data::fault(SEGV_ACCERR, 1, second + chunk * 2, readFault));
-    assert(producer.queue->failed == 1 && producer.queue->published == 3);
+    assert(producer.queue->failed == 1 && producer.queue->published == 4);
     assert(!pager::request(pager::slots));
     assert(!pager::request(99));
     assert(!pager::request(99));

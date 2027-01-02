@@ -51,7 +51,6 @@ inline int refreshCold(const char *path, dev_t device, ino_t inode, uint64_t off
         if (bytes < minimum) continue;
         if (fd < 0) {
             if (pinned >= 0) {
-                if (!sameSource(pinned, device, inode, offset, length)) return 0;
                 fd = pinned;
             } else {
                 fd = openSource(path, device, inode, offset, length);
