@@ -1,6 +1,6 @@
 import { common } from '@kit.AbilityKit';
 import { preferences } from '@kit.ArkData';
-import { PANEL_MODES } from '../host/DesktopGeometry';
+import { DEFAULT_PANEL_MODE, PANEL_MODES } from '../host/DesktopGeometry';
 import { fileIo, picker } from '@kit.CoreFileKit';
 import { request } from '@kit.BasicServicesKit';
 import mac, { DesktopOptions, SessionReport } from 'libhonguo.so';
@@ -18,6 +18,7 @@ const PINE: string = '#105D50';
 const PAPER: string = '#F3F6F4';
 const IMAGE_GIB: string = (MACOS_IMAGE_BYTES / 1073741824).toFixed(2);
 const PANEL_NAMES: string[] = ['自动', '原生', '1920', '1600', '1440', '1280'];
+const DEFAULT_RESOLUTION_INDEX: number = PANEL_MODES.indexOf(DEFAULT_PANEL_MODE);
 
 @Entry
 @Component
@@ -34,7 +35,7 @@ struct Index {
   @State private downloads: boolean = false;
   @State private backAction: number = 0;
   @State private leanServices: boolean = DEBUG_CONTROL_ENABLED;
-  @State private resolution: number = 0;
+  @State private resolution: number = DEFAULT_RESOLUTION_INDEX;
   private settings?: preferences.Preferences;
   private timer: number = -1;
   private filesDir: string = '';
@@ -44,8 +45,9 @@ struct Index {
     this.filesDir = context.filesDir;
     try {
       this.settings = preferences.getPreferencesSync(context, { name: 'desktop' });
-      const saved = this.settings.getSync('resolution', 'auto');
-      if (typeof saved === 'string') this.resolution = Math.max(0, PANEL_MODES.indexOf(saved));
+      const saved = this.settings.getSync('resolution', DEFAULT_PANEL_MODE);
+      const index = typeof saved === 'string' ? PANEL_MODES.indexOf(saved) : -1;
+      this.resolution = index >= 0 ? index : DEFAULT_RESOLUTION_INDEX;
     } catch {
       this.settings = undefined;
     }

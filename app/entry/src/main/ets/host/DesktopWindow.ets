@@ -60,7 +60,7 @@ export class DesktopWindow {
     DesktopWindow.active = undefined;
   }
 
-  static size(mode: string = 'auto'): GuestPanel {
+  static size(mode?: string): GuestPanel {
     try {
       const main = DesktopWindow.main;
       const screen = main ? display.getDisplayByIdSync(main.getWindowProperties().displayId) :

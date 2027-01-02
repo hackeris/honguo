@@ -48,7 +48,7 @@ const geometry = load('DesktopGeometry.ts');
 const { fitPanel, guestSize, movedCenter, dockOffset } = geometry;
 for (const [w, h] of [[2800, 1840], [1840, 2800], [1920, 1080], [320, 240], [1024, 1024], [1920, 1200]]) {
   const size = guestSize(w, h);
-  assert(size.width >= 800 && size.height >= 600 && Math.max(size.width, size.height) <= 2560);
+  assert(size.width >= 800 && size.height >= 600 && Math.max(size.width, size.height) <= 4096);
   assert(!(size.width % 2) && !(size.height % 2));
   const ratio = size.width / size.height;
   const fit = fitPanel(w, h, ratio);
@@ -71,6 +71,7 @@ function panel(w, h, dpi, mode) {
   return [result.width, result.height, result.ppi];
 }
 assert.deepEqual(panel(2800, 1840, 262, 'auto'), [2560, 1682, 262]);
+assert.deepEqual(panel(2800, 1840, 262), [2800, 1840, 262]);
 assert.deepEqual(panel(2800, 1840, 262, 'native'), [2800, 1840, 262]);
 assert.deepEqual(panel(1840, 2800, 262, 'native'), [1840, 2800, 262]);
 assert.deepEqual(panel(2800, 1840, 262, '1920'), [1920, 1262, 160]);
@@ -126,7 +127,8 @@ async function checkWindow() {
   const available = () => storage.get('mac-fullscreen-available');
   const fullscreen = () => storage.get('mac-fullscreen');
   const main = attach(status.FULL_SCREEN);
-  assert.equal(DesktopWindow.size().height, 1682);
+  assert.equal(DesktopWindow.size().height, 1840);
+  assert.equal(DesktopWindow.size('auto').height, 1682);
   assert.equal(DesktopWindow.size('native').ppi, 262);
   assert.equal(DesktopWindow.size('1280').height, 840);
   await Promise.all([show(true), show(true), show(false), show(false)]);

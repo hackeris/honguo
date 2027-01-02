@@ -9,6 +9,7 @@ export interface GuestPanel extends PanelSize {
 }
 
 export const PANEL_MODES: string[] = ['auto', 'native', '1920', '1600', '1440', '1280'];
+export const DEFAULT_PANEL_MODE: string = 'native';
 
 export function physicalDpi(x: number, y: number, density: number): number {
   if (x >= 120 && x <= 1000 && y >= 120 && y <= 1000) return Math.round((x + y) / 2);
@@ -20,7 +21,7 @@ export function physicalDpi(x: number, y: number, density: number): number {
 // high-density panel to CoreDisplay. A manual cap selects a 1x desktop.
 // Keep HarmonyOS's current display orientation. "native" removes the 2560
 // cap if the frame fits both ikernel and the panel transport.
-export function guestSize(width: number, height: number, dpi: number = 416, mode: string = 'auto'): GuestPanel {
+export function guestSize(width: number, height: number, dpi: number = 416, mode: string = DEFAULT_PANEL_MODE): GuestPanel {
   if (!Number.isFinite(width) || !Number.isFinite(height) || width <= 0 || height <= 0) {
     // An unavailable display should still permit a low-cost boot.
     return { width: 1280, height: 800, ppi: 120 };
