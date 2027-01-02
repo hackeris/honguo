@@ -250,22 +250,21 @@ void status(napi_env env, napi_value target)
     napi_set_named_property(env, target, "displayError", result(env, lastError.load()));
 }
 
-napi_value foreground(napi_env env, napi_callback_info info)
+bool isVisible()
 {
-    napi_value value;
-    size_t count = 1;
-    bool shown = false;
-    if (napi_get_cb_info(env, info, &count, &value, nullptr, nullptr) != napi_ok || count != 1 ||
-        napi_get_value_bool(env, value, &shown) != napi_ok) return result(env, -EINVAL);
+    return visible.load();
+}
+
+void foreground(bool shown)
+{
     worker.sound.foreground(shown);
     std::lock_guard guard(channel);
-    if (visible.exchange(shown) == shown) return result(env, 0);
+    if (visible.exchange(shown) == shown) return;
     // iDroid retires its panel link on backgrounding. Closing our link
     // releases held input, signals guest panel visibility, and makes
     // the next connection deliver a complete picture on return.
     if (!shown && socketFd >= 0) shutdown(socketFd, SHUT_RDWR);
     if (worker.wake) worker.wake->notify();
-    return result(env, 0);
 }
 
 napi_value surface(napi_env env, napi_callback_info info)

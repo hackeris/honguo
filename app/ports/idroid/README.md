@@ -52,6 +52,10 @@ node app/ports/idroid/tests/check-desktop.cjs
 `Picture` 像素格式、`IDFB` 头和行距，分别运行 `panel.cpp` 和 `panel_scan.cpp`。
 Ability 进入后台或窗口隐藏时，接收端按 iDroid 的 `MainActivity.onStop` 语义关闭面板连接，
 并在接收线程清理 NativeWindow 缓存。回到前台时重新连接，接收整帧并更新输入连接代数。
+同一可见性通知通过图形子进程的控制连接到达 `ohos-panel-pacing.patch` 中的
+`DisplayGate`。隐藏时，普通屏幕交换沿用上游的 100 ms 初始等待和 500 ms 稳态等待。
+恢复可见时立即唤醒等待中的交换，画面继续经软件面板传送。离屏 Metal 队列和完成信号按原路径处理。
+合并时核对上游 `DisplayGate`、`kPresentHidden` 以及 `SwapEnd` 降频和恢复的条件。
 
 macOS 27.2.1 的 Finder 已会合并 `/Applications` 与 `/System/Applications`。在 Pad
 的截图中，同名系统应用和带箭头的兼容链接同时出现。鸿蒙在读取 BSD 标志时用

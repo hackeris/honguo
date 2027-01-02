@@ -10,8 +10,13 @@
 namespace honguo::gpu {
 
 // A private SOCK_SEQPACKET opened for this session only. The first packet
-// starts the driver. Once ready, only a request for queue counters is valid.
-inline constexpr uint32_t kCounters = 0x51475048;
+// starts the driver. The remaining packets report visibility or ask for counters.
+enum class Control : uint32_t {
+    None = 0,
+    Counters = 0x51475048,
+    PanelVisible = 0x56504748,
+    PanelHidden = 0x48504748,
+};
 
 enum class Completion { Pending, Reported, Closed, Invalid };
 
@@ -44,27 +49,30 @@ inline Completion readCompletion(int fd, Report &report)
     return n == sizeof report ? Completion::Reported : Completion::Invalid;
 }
 
-inline bool requestCounters(int fd)
+inline bool request(int fd, Control command)
 {
     ssize_t n;
-    do n = send(fd, &kCounters, sizeof kCounters, MSG_DONTWAIT | MSG_NOSIGNAL);
+    do n = send(fd, &command, sizeof command, MSG_DONTWAIT | MSG_NOSIGNAL);
     while (n < 0 && errno == EINTR);
-    return n == sizeof kCounters;
+    return n == sizeof command;
 }
 
-inline bool takeRequest(pollfd &owner)
+inline Control takeRequest(pollfd &owner)
 {
     if (owner.revents & (POLLHUP | POLLERR | POLLNVAL)) {
         // The independent owner monitor is responsible for quiescing the GPU.
         owner.fd = -1;
-        return false;
+        return Control::None;
     }
-    if (!(owner.revents & POLLIN)) return false;
-    uint32_t command = 0;
+    if (!(owner.revents & POLLIN)) return Control::None;
+    Control command = Control::None;
     ssize_t n;
     do n = recv(owner.fd, &command, sizeof command, MSG_TRUNC | MSG_DONTWAIT);
     while (n < 0 && errno == EINTR);
-    return n == sizeof command && command == kCounters;
+    if (n == sizeof command &&
+        (command == Control::Counters || command == Control::PanelVisible || command == Control::PanelHidden))
+        return command;
+    return Control::None;
 }
 
 } // namespace honguo::gpu

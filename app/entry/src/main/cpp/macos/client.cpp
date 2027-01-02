@@ -37,6 +37,7 @@ Request pendingDesktop{};
 bool pendingGpu = false;
 int graphics = -1;
 int32_t graphicsPid = -1;
+gpu::Control panelStateSent = gpu::Control::None;
 std::string desktopDir;
 gpu::DisplayRecovery graphicsRecovery;
 struct GraphicsLoss {
@@ -70,6 +71,7 @@ void disconnect(int error)
     if (graphics >= 0) close(graphics);
     graphics = -1;
     graphicsPid = -1;
+    panelStateSent = gpu::Control::None;
     control = -1;
     child = -1;
     if (error) {
@@ -86,8 +88,17 @@ bool requestStop()
     return true;
 }
 
+void syncGraphicsVisibility()
+{
+    if (graphics < 0 || activeMode != Mode::Desktop) return;
+    const auto state = panel::isVisible() ? gpu::Control::PanelVisible : gpu::Control::PanelHidden;
+    // Retry on the next status update if the socket was backlogged.
+    if (state != panelStateSent && gpu::request(graphics, state)) panelStateSent = state;
+}
+
 void update(bool checkGraphics = true)
 {
+    syncGraphicsVisibility();
     while (control >= 0) {
         Report next;
         ssize_t size = recv(control, &next, sizeof next, MSG_TRUNC | MSG_DONTWAIT);
@@ -156,6 +167,7 @@ void update(bool checkGraphics = true)
             if (pendingGpu) {
                 graphics = control;
                 graphicsPid = next.pid;
+                syncGraphicsVisibility();
                 control = -1;
                 pendingGpu = false;
                 pendingDir.clear();
@@ -338,7 +350,7 @@ napi_value guestStacks(napi_env env, napi_callback_info info)
 #ifdef HONGUO_VGPU
     // The stack request has succeeded. The matching host counters are best
     // effort and must neither block this callback nor change its result.
-    if (graphics >= 0) (void)gpu::requestCounters(graphics);
+    if (graphics >= 0) (void)gpu::request(graphics, gpu::Control::Counters);
 #endif
     return number(env, 0);
 }
@@ -429,6 +441,19 @@ napi_value stop(napi_env env, napi_callback_info)
     return number(env, generation);
 }
 
+napi_value foreground(napi_env env, napi_callback_info info)
+{
+    napi_value value;
+    size_t count = 1;
+    bool shown;
+    if (napi_get_cb_info(env, info, &count, &value, nullptr, nullptr) != napi_ok || count != 1 ||
+        napi_get_value_bool(env, value, &shown) != napi_ok) return number(env, -EINVAL);
+    std::lock_guard guard(lock);
+    panel::foreground(shown);
+    syncGraphicsVisibility();
+    return number(env, 0);
+}
+
 napi_value status(napi_env env, napi_callback_info)
 {
     std::lock_guard guard(lock);
@@ -485,7 +510,7 @@ napi_value init(napi_env env, napi_value exports)
         OH_LOG_Print(LOG_APP, LOG_WARN, 0, "HonguoChild", "exit callback error=%{public}d", int(error));
 #endif
     const napi_property_descriptor props[] = {
-        {"foreground", nullptr, panel::foreground, nullptr, nullptr, nullptr, napi_default, nullptr},
+        {"foreground", nullptr, foreground, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"surface", nullptr, panel::surface, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"input", nullptr, panel::event, nullptr, nullptr, nullptr, napi_default, nullptr},
         {"menuHeight", nullptr, panel::menuHeight, nullptr, nullptr, nullptr, napi_default, nullptr},

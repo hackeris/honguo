@@ -1,0 +1,104 @@
+diff --git a/gpu/host/gpu-host.cpp b/gpu/host/gpu-host.cpp
+index e0d066210e5209d4064f04869db1502a836e42cb..eb27e53c6b6d88e72240529cd6fca97403247f89 100644
+--- a/gpu/host/gpu-host.cpp
++++ b/gpu/host/gpu-host.cpp
+@@ -107,10 +107,9 @@
+ #include "control_wait.hpp"
+ #include "display_events.hpp"
+ #ifdef __OHOS__
+-#include "ohos/panel_output.h"
+-#ifdef HONGUO_TEST_ROOT
++#include "display_gate.hpp"
+ #include "ohos/gpu_control.h"
+-#endif
++#include "ohos/panel_output.h"
+ extern "C" int honguo_graphics_region_fd(const RvgGraphicsDevice* device);
+ #else
+ #include "display_out.hpp"
+@@ -472,6 +471,16 @@ class Host {
+   // Sets how long a present waits for its picture before the frame is left to the caller.
+   void set_present_drawn_ms(int ms) { present_drawn_ms_ = ms; }
+
++#ifdef __OHOS__
++  void set_panel_visible(bool visible) {
++    // The visible Pad uses the panel link instead of a GPU-owned window.
++    panel_gate_.set_state(visible ? DisplayGate::State::kFallback : DisplayGate::State::kHidden);
++#ifdef HONGUO_TEST_ROOT
++    say("panel visibility: %s", visible ? "visible" : "hidden");
++#endif
++  }
++#endif
++
+   bool start(DisplayOut* display, uint64_t surface_ram_bytes, [[maybe_unused]] bool reader_only) {
+     display_out_ = display;
+     if (display_out_) {
+@@ -5041,7 +5050,17 @@ class Host {
+                   int render_ms = 0, const RgfxPresentSurfaceWait* signal = nullptr,
+                   bool pace_hidden = false) {
+     *copied = 0;
+-    if (!display_out_) return kIOReturnUnsupported;
++    const auto hidden_wait = std::chrono::milliseconds(pace_hidden ? kHiddenSteadyWaitMs : kHiddenPresentWaitMs);
++    if (!display_out_) {
++#ifdef __OHOS__
++      if (surface) {
++        bool still_hidden = false;
++        panel_gate_.wait_until_showing(hidden_wait, &still_hidden);
++        if (still_hidden) *copied = gpulink::kPresentHidden;
++      }
++#endif
++      return kIOReturnUnsupported;
++    }
+     if (surface == 0) {
+       // A replacement connection may hide while an older swap waits on its producer.
+       std::lock_guard<std::mutex> hold(present_lock_);
+@@ -5057,9 +5076,8 @@ class Host {
+       // Keep the wait at 100 ms unless the caller opted in via in[5] (proving SwapEnd is paced),
+       // so older kernels with async SwapEnd keep #4899's bounded surface-RAM cadence.
+       present_none("the app shows nothing", 0, frame);
+-      const int wait_ms = pace_hidden ? kHiddenSteadyWaitMs : kHiddenPresentWaitMs;
+       bool still_hidden = false;
+-      if (!display_out_->wait_until_showing(std::chrono::milliseconds(wait_ms), &still_hidden)) {
++      if (!display_out_->wait_until_showing(hidden_wait, &still_hidden)) {
+         if (still_hidden) *copied = gpulink::kPresentHidden;
+         return kIOReturnUnsupported;
+       }
+@@ -5706,6 +5724,9 @@ class Host {
+   uint32_t surfaces_refused_ = 0, surface_downloads_refused_ = 0, surface_waits_out_ = 0;
+
+   DisplayOut* display_out_ = nullptr;  // --display: where presented surfaces go
++#ifdef __OHOS__
++  DisplayGate panel_gate_;
++#endif
+   static constexpr uint32_t kPresentCopied = 0x49444350;  // IDCP, CompleteAnswer::android_copy_notice
+   static constexpr uint64_t kSwapWaitMaxMs = 60000;  // the most of a swap's wait a present adds to it
+   static constexpr int kHiddenPresentWaitMs = 100;  // paces backgrounded-app presents to ~10 Hz while bounding evented iOS surface bursts well below 1024 MiB surface RAM
+@@ -6257,7 +6278,7 @@ int main(int argc, char** argv) {
+   say("listening on %s", path);
+   // A missing eventfd leaves the original startup and QueueCreate scans in place.
+   pollfd wake[] = {{listener, POLLIN, 0}, {host.placement_fd(), POLLIN, 0},
+-#if defined(__OHOS__) && defined(HONGUO_TEST_ROOT)
++#ifdef __OHOS__
+                    {owner, POLLIN, 0},
+ #endif
+   };
+@@ -6267,8 +6288,18 @@ int main(int argc, char** argv) {
+       say("poll: %s", strerror(errno));
+       return 1;
+     }
+-#if defined(__OHOS__) && defined(HONGUO_TEST_ROOT)
+-    if (honguo::gpu::takeRequest(wake[2])) host.sample_queues();
++#ifdef __OHOS__
++    using honguo::gpu::Control;
++    switch (honguo::gpu::takeRequest(wake[2])) {
++      case Control::PanelVisible: host.set_panel_visible(true); break;
++      case Control::PanelHidden: host.set_panel_visible(false); break;
++      case Control::Counters:
++#ifdef HONGUO_TEST_ROOT
++        host.sample_queues();
++#endif
++        break;
++      case Control::None: break;
++    }
+ #endif
+     if (wake[1].revents & POLLIN) host.refresh_placement();
+     if (wake[1].revents & (POLLERR | POLLHUP | POLLNVAL)) wake[1].fd = -1;

@@ -49,7 +49,7 @@ void ready()
 
 void watchOwner()
 {
-    // The host's listener handles debug packets. Hangup is always reported,
+    // The host's listener handles control packets. Hangup is always reported,
     // even if the listener or the driver is busy when the owner goes away.
     pollfd pfd{control, 0, 0};
     int result;
