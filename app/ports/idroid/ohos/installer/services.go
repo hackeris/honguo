@@ -29,6 +29,11 @@ var leanDaemons = []string{
 	"com.apple.suhelperd",
 	"com.apple.mobileassetd",
 	"com.apple.contextstored",
+	// The offline profile leaves App Store downloads, Apple content caching,
+	// and trial asset maintenance to the standard profile.
+	"com.apple.appstored",
+	"com.apple.AssetCache.builtin",
+	"com.apple.triald.system",
 }
 
 var leanAgents = []string{
@@ -45,6 +50,8 @@ var leanAgents = []string{
 	"com.apple.cloudphotod",
 	"com.apple.contactsd",
 	"com.apple.contacts.donation-agent",
+	"com.apple.appstoreagent",
+	"com.apple.triald",
 	// The optional offline profile already omits Notification Center
 	// and WidgetKit. Also omit their notification, Focus, live-activity
 	// and cross-device status agents. Calendar and app predictions are
@@ -77,6 +84,6 @@ func withServiceProfile(lean bool, refresh func() error) error {
 	for _, label := range leanAgents {
 		macDisabledAgents[label] = true
 	}
-	macLaunchdPruneVersion = strings.TrimSuffix(version, "\n") + "+honguo-lean-4\n"
+	macLaunchdPruneVersion = strings.TrimSuffix(version, "\n") + "+honguo-lean-5\n"
 	return refresh()
 }

@@ -63,7 +63,8 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
 3. `gpu-return` 表示图形子进程回报结束，`gpu-exit` 表示控制连接断开。Pad 切后台时，
    调试日志 `panel visibility: hidden` 表示已切到上游的后台换帧节奏。自动分辨率的已登录桌面
    仍可在数秒内触发 OOM，内核记录中的图形进程 `oom_score_adj` 为 280。
-   进程派生期间的内核分配失败可以与数 GiB 的系统 `MemAvailable` 同时发生。
+   `mmu_pt_prepare` 表示失败发生在宿主页表分配，可与数 GiB 的系统 `MemAvailable` 同时出现。
+   对照同一时间段的应用 `VmPTE` 总量和系统 `PageTables`，分别观察登录页和已登录桌面。
    用 `mem_oom`、`onProcessDied` 和 `restarting desktop` 核对同一图形 PID。
    图形进程退出后，鸿果按上游规则重开桌面，会话需要重新登录。
 4. `queue recovery cut=1` 表示切断了归属异常的消息链接。仅校正数量或尾指针时

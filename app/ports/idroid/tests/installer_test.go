@@ -331,13 +331,15 @@ func TestHonguoServiceProfileRoundTrip(t *testing.T) {
 		"com.apple.applespell": true, "com.apple.TextInputSwitcher": true, "com.apple.keyboardservicesd": true,
 		"com.apple.audio.coreaudiod": false, "com.apple.audio.AudioComponentRegistrar": true,
 		"com.apple.audiomxd": false, "com.apple.audio.systemsoundserverd": false,
-		"com.apple.nearbyd": false, "com.apple.triald.system": false, "com.apple.BTServer.cloudpairing": true,
-		"com.apple.milod": true, "com.apple.triald": true, "com.apple.inputanalyticsd": true,
+		"com.apple.nearbyd": false, "com.apple.BTServer.cloudpairing": true,
+		"com.apple.milod": true, "com.apple.inputanalyticsd": true,
 	}
 	omitted := map[string]bool{
 		"com.apple.usbaudiod": false, "com.apple.chronod": true, "com.apple.usernoted": true,
 		"com.apple.usernotificationsd": true, "com.apple.liveactivitiesd": true, "com.apple.calaccessd": true,
 		"com.apple.donotdisturbd": true, "com.apple.replicatord": true, "com.apple.duetexpertd": true,
+		"com.apple.appstored": false, "com.apple.appstoreagent": true, "com.apple.AssetCache.builtin": false,
+		"com.apple.triald.system": false, "com.apple.triald": true,
 	}
 	for label, agent := range omitted {
 		registry[label] = agent
