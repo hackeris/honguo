@@ -92,14 +92,20 @@ int runHost(const honguo::GraphicsRequest &request)
         setenv("XDG_CACHE_HOME", (home + "/.cache").c_str(), 1) ||
         setenv("TMPDIR", (home + "/tmp").c_str(), 1)) return errno;
 #ifdef HONGUO_TEST_ROOT
-    struct stat marker{};
-    if (stat((dir + "/gpu_copy_only").c_str(), &marker) == 0 && S_ISREG(marker.st_mode)) {
-        if (FILE *selection = fopen((dir + "/gpu_copy_only").c_str(), "r")) {
-            const bool copyOnly = fgetc(selection) != '0';
-            fclose(selection);
-            if (copyOnly && setenv("M2V_NO_OHOS_NB", "1", 1)) return errno;
-        }
-    }
+    const auto enabled = [&](const char *name) {
+        const std::string path = dir + "/" + name;
+        struct stat marker{};
+        if (stat(path.c_str(), &marker) || !S_ISREG(marker.st_mode)) return false;
+        FILE *selection = fopen(path.c_str(), "r");
+        if (!selection) return false;
+        const bool on = fgetc(selection) != '0';
+        fclose(selection);
+        return on;
+    };
+    if (enabled("gpu_copy_only") && setenv("M2V_NO_OHOS_NB", "1", 1)) return errno;
+    if (enabled("gpu_frame_trace") && setenv("HONGUO_GPU_FRAME_TRACE", "1", 1)) return errno;
+    if (request.directWidth && enabled("direct_mailbox") && setenv("HONGUO_WSI_MAILBOX", "1", 1))
+        return errno;
     // The runtime samples these allocations already. Capture live and idle bytes in the debug log.
     (void)setenv("REIMS_VGPU_LOG", "info,reims_vgpu::rt_gauges=debug", 0);
     int fds[2];

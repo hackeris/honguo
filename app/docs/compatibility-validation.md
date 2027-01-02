@@ -81,9 +81,31 @@ GPU 统计可能与应用 PSS 重叠。调试版每五秒采样一次 Vulkan 分
    `presentUs` 分别累计读取解码和提交耗时，`maxFrameGapUs` 记录相邻收帧的最长间隔。
    用同样的交互比较采样窗口，静止画面的帧间隔可能自然变长。
    软件面板还会为光标变化重复提交现有画面，比较来宾内容更新时应读取 `decoded`。
-   GPU 直出时，读取 `honguo-gpu.log` 中的 `ohos-present`，并用
-   `hidumper -s RenderService -a 'macos-gpu-displaySurface fps'` 核对合成器的帧时间。
-   在同一分辨率下进行等时长的往返拖窗，同时记录新内容帧数和相邻帧间隔。
+   用下述真机基准同时核对内容更新、合成器帧时间和图形拷贝。
+
+## 桌面帧率对照
+
+从同一个调试 HAP 开始，使用相同的分辨率、服务模式和窗口布局。以
+[`direct_present`](../ports/idroid/gpu/README.md#宿主接口) 选择呈现路径，每次切换后重新启动
+桌面。登录后打开计算器，选取标题栏中能拖动的点及其终点。坐标使用 Pad 当前方向的物理像素。
+窗口稳定后，按实际呈现路径选择 `--mode direct` 或 `--mode panel`，运行等时长的往返拖窗。
+
+```bash
+python3 app/tools/measure_macos_frames.py "$target" .local/direct-trial \
+  --mode direct --from 1550 945 --to 910 945
+```
+
+输出 `report.json` 和原始记录，包含每趟合成器帧率、单秒峰值和相邻帧间隔的 P95。
+`newContent` 只统计落在拖窗区间内的完整采样，`coveredMs` 表示实际覆盖时长。
+软件面板的新内容来自 `decoded`，GPU 直出来自完成拷贝的帧。高刷新率导致合成器历史环形缓冲
+截断时，用更短的 `--duration-ms` 重测。桌面或图形进程在采样中换 PID 时，该次测量无效。
+
+细查卡顿时，在调试包的私有 `files` 目录中将 `gpu_frame_trace` 写为 `1`，重开桌面后给
+脚本加 `--require-trace`。报告分别统计来宾入队间隔、入队到宿主接收的时间，
+以及宿主发出拷贝请求到确认完成的时间。每帧记录会增加日志开销。
+将该文件写为 `0` 并重开桌面，复测该路径的常规吞吐。
+对比 FIFO 和 MAILBOX 时，用同一调试包调整 `direct_mailbox`，并从 `presentMode`
+核对交换链实际采用的模式。
 
 ## iDroid 宿主与自有 Mach-O
 

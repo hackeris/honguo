@@ -1,0 +1,18 @@
+diff --git a/crates/reims-vgpu-vulkan/src/swapchain.rs b/crates/reims-vgpu-vulkan/src/swapchain.rs
+index fbb15af..abf5a0b 100644
+--- a/crates/reims-vgpu-vulkan/src/swapchain.rs
++++ b/crates/reims-vgpu-vulkan/src/swapchain.rs
+@@ -825,6 +825,13 @@ pub(crate) fn present_mode_name(mode: vk::PresentModeKHR) -> &'static str {
+ /// where offered, else FIFO_LATEST_READY where offered on a device that enabled its feature
+ /// (`latest_ready`), else FIFO, which every surface offers.
+ pub(crate) fn present_mode(modes: &[vk::PresentModeKHR], latest_ready: bool) -> vk::PresentModeKHR {
++    // Allow a HarmonyOS debug comparison on surfaces that advertise MAILBOX.
++    #[cfg(target_env = "ohos")]
++    if std::env::var_os("HONGUO_WSI_MAILBOX").is_some()
++        && modes.contains(&vk::PresentModeKHR::MAILBOX)
++    {
++        return vk::PresentModeKHR::MAILBOX;
++    }
+     if !crate::os::WINDOW_TAKES_MAILBOX {
+         // The Android host consumes every frame, including when FIFO_LATEST_READY is offered.
+         vk::PresentModeKHR::FIFO

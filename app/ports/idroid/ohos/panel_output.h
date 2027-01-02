@@ -66,9 +66,11 @@ public:
         const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(now - since_);
         if (elapsed.count() >= 1000) {
             const auto wall = std::chrono::system_clock::now().time_since_epoch();
-            std::fprintf(stderr, "ohos-present ms=%lld frames=%u periodMs=%lld\n",
+            std::fprintf(stderr, "ohos-present ms=%lld frames=%u periodMs=%lld monoNs=%lld\n",
                 static_cast<long long>(std::chrono::duration_cast<std::chrono::milliseconds>(
-                    wall).count()), frames_, static_cast<long long>(elapsed.count()));
+                    wall).count()), frames_, static_cast<long long>(elapsed.count()),
+                static_cast<long long>(std::chrono::duration_cast<std::chrono::nanoseconds>(
+                    now.time_since_epoch()).count()));
             since_ = now;
             frames_ = 0;
         }

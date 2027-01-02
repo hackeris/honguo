@@ -47,6 +47,8 @@ Git 仓库。Cargo 使用上游锁文件，可在依赖齐备后设置 `CARGO_NE
   IPC Parcel 交给 GPU 子进程，渲染线程在替换窗口前释放旧交换链。直接呈现使用
   FIFO，交换链接收 ArkUI 逻辑方向的画面，再由鸿蒙合成窗口。沿用 iDroid 的 GPU
   完成回执来释放源 IOSurface。当前回执未包含实际亮屏时间。
+  调试版可将私有 `files/direct_mailbox` 写为 `1`，在下次启动桌面时请求 MAILBOX。
+  交换链仅在驱动报告支持时采用该模式。`report.json` 中的 `presentMode` 记录实际选择。
   无可用呈现窗口或交换链失败时，画面经原有面板交付，发送端使行差分基线失效。
   面板连接仍承载输入和应用可用状态。窗口重建、前后台恢复和光标须在真机一起检查。
   [实现参考](https://github.com/Miku06/honguo/tree/feat/ohos-gpu-passthrough-opt)
