@@ -166,7 +166,7 @@ func lockInstaller(dir string) (*os.File, error) {
 	return lock, nil
 }
 
-func prepareMac(image *os.File, dir string, fd C.int, width, height, ppi uint32) error {
+func prepareMac(image *os.File, dir string, fd C.int, width, height, ppi uint32, zone string) error {
 	var model macBaseline
 	if err := json.Unmarshal([]byte(honguoBaseline), &model); err != nil || model.Machine != macDevice {
 		return syscall.EINVAL
@@ -178,7 +178,11 @@ func prepareMac(image *os.File, dir string, fd C.int, width, height, ppi uint32)
 	defer lock.Close()
 	dest := filepath.Join(dir, "macos")
 	if image == nil {
-		return refreshDesktop(dest, model, width, height, ppi, fd)
+		if err := refreshDesktop(dest, model, width, height, ppi, fd); err != nil {
+			return err
+		}
+		applyMacTimeZone(dest, zone, fd)
+		return nil
 	}
 	if _, err = os.Lstat(dest); !os.IsNotExist(err) {
 		if err == nil {
@@ -212,10 +216,21 @@ func prepareMac(image *os.File, dir string, fd C.int, width, height, ppi uint32)
 	if err = checkMac(stage, model); err != nil {
 		return err
 	}
+	applyMacTimeZone(stage, zone, fd)
 	if err = os.WriteFile(filepath.Join(stage, "honguo.json"), []byte(honguoBaseline+"\n"), 0600); err != nil {
 		return err
 	}
 	return os.Rename(stage, dest)
+}
+
+func applyMacTimeZone(volume, zone string, fd C.int) {
+	if zone == "" {
+		return
+	}
+	// A guest image may have an older timezone database than the Pad.
+	if err := syncMacTimeZone(filepath.Join(volume, "root"), zone); err != nil {
+		sendProgress(fd, "timezone-unavailable", 0, 0)
+	}
 }
 
 func refreshDesktop(dest string, model macBaseline, width, height, ppi uint32, fd C.int) error {
@@ -336,7 +351,7 @@ func HonguoExtractApps(files, name, identity *C.char) C.int {
 }
 
 //export HonguoInstall
-func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int, width, height, ppi C.uint32_t, lean C.int) C.int {
+func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C.int, width, height, ppi C.uint32_t, lean C.int, timeZone *C.char) C.int {
 	if lean != 0 && (lean != 1 || imageFD >= 0) {
 		return C.int(syscall.EINVAL)
 	}
@@ -355,7 +370,7 @@ func HonguoInstall(imageFD, control C.int, files, diagnostic *C.char, capacity C
 	}
 	if err := withServiceProfile(lean == 1, func() error {
 		refresh := func() error {
-			if err := prepareMac(image, dir, control, uint32(width), uint32(height), uint32(ppi)); err != nil {
+			if err := prepareMac(image, dir, control, uint32(width), uint32(height), uint32(ppi), C.GoString(timeZone)); err != nil {
 				return err
 			}
 			syncCryptexSafariAgents(filepath.Join(dir, "macos", "root"), lean == 1)

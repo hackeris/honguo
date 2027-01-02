@@ -105,7 +105,7 @@ func TestHonguoInstallerPreflight(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer f.Close()
-	if err := prepareMac(f, dir, -1, 0, 0, 0); !errors.Is(err, syscall.EINVAL) {
+	if err := prepareMac(f, dir, -1, 0, 0, 0, ""); !errors.Is(err, syscall.EINVAL) {
 		t.Fatalf("wrong size returned %v", err)
 	}
 	stage := filepath.Join(dir, ".macos-installing")
@@ -128,18 +128,18 @@ func TestHonguoInstallerPreflight(t *testing.T) {
 	if err := os.Mkdir(dest, 0700); err != nil {
 		t.Fatal(err)
 	}
-	if err := prepareMac(f, dir, -1, 0, 0, 0); !errors.Is(err, syscall.EEXIST) {
+	if err := prepareMac(f, dir, -1, 0, 0, 0, ""); !errors.Is(err, syscall.EEXIST) {
 		t.Fatalf("existing system returned %v", err)
 	}
-	if err := prepareMac(nil, dir, -1, 8192, 1, 120); !errors.Is(err, syscall.EINVAL) {
+	if err := prepareMac(nil, dir, -1, 8192, 1, 120, ""); !errors.Is(err, syscall.EINVAL) {
 		t.Fatalf("invalid display returned %v", err)
 	}
 	for _, ppi := range []uint32{0, 119, 1001} {
-		if err := prepareMac(nil, dir, -1, 2560, 1682, ppi); !errors.Is(err, syscall.EINVAL) {
+		if err := prepareMac(nil, dir, -1, 2560, 1682, ppi, ""); !errors.Is(err, syscall.EINVAL) {
 			t.Fatalf("invalid PPI %d returned %v", ppi, err)
 		}
 	}
-	if err := prepareMac(nil, dir, -1, 1280, 800, 120); err == nil {
+	if err := prepareMac(nil, dir, -1, 1280, 800, 120, ""); err == nil {
 		t.Fatal("service refresh accepted an incomplete root")
 	}
 }
@@ -308,6 +308,51 @@ func TestGuestLinks(t *testing.T) {
 	}
 	if err := putLink("a\x00b", p); !errors.Is(err, syscall.EINVAL) {
 		t.Fatal("embedded NUL", err)
+	}
+}
+
+func TestSyncMacTimeZone(t *testing.T) {
+	root := t.TempDir()
+	for _, dir := range []string{"private/etc", "private/var/db/timezone", "usr/share/zoneinfo.default/Asia"} {
+		if err := os.MkdirAll(filepath.Join(root, dir), 0755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	zoneDB := filepath.Join(root, "private/var/db/timezone/zoneinfo")
+	if err := putLink("/usr/share/zoneinfo.default", zoneDB); err != nil {
+		t.Fatal(err)
+	}
+	if err := putLink("private/var", filepath.Join(root, "var")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, "usr/share/zoneinfo.default/Asia/Shanghai"), []byte("zone"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	const target = "/var/db/timezone/zoneinfo/Asia/Shanghai"
+	paths := []string{"private/etc/localtime", "private/var/db/timezone/localtime"}
+	for _, name := range paths {
+		if err := putLink("/usr/share/zoneinfo/UTC", filepath.Join(root, name)); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for attempt := 0; attempt < 2; attempt++ {
+		if err := syncMacTimeZone(root, "Asia/Shanghai"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := syncMacTimeZone(root, "Asia/Absent"); !os.IsNotExist(err) {
+		t.Fatal("missing zone", err)
+	}
+	if err := syncMacTimeZone(root, "../outside"); !errors.Is(err, syscall.EINVAL) {
+		t.Fatal("invalid zone", err)
+	}
+	for _, name := range paths {
+		if link, err := getLink(filepath.Join(root, name)); err != nil || link != target {
+			t.Fatalf("%s = %q (%v), want %s", name, link, err, target)
+		}
+	}
+	if !programExists(root, "/private/etc/localtime") {
+		t.Fatal("configured localtime does not resolve to timezone data")
 	}
 }
 

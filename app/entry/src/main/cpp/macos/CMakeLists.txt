@@ -70,5 +70,5 @@ if(active)
   # fwprep owns Go scheduler threads until this one-shot NCP terminates.
   # Keep their code mapped if the ability framework dlcloses the entry library.
   target_link_options(honguo_installer PRIVATE "-Wl,--exclude-libs,ALL" "-Wl,-z,nodelete")
-  target_link_libraries(honguo_installer PRIVATE "${fwprep}" libz.so)
+  target_link_libraries(honguo_installer PRIVATE "${fwprep}" libz.so libtime_service_ndk.so)
 endif()

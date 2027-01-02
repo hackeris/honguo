@@ -3,6 +3,7 @@ package main
 
 import (
 	"errors"
+	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
@@ -22,6 +23,41 @@ func installLinks() {
 	guestReadlink = getLink
 	guestLinkStat = linkStat
 	macProgramExists = programExists
+}
+
+// Match iDroid's macOS setup. The menu bar and date use /etc/localtime,
+// while macOS also records the selected zone under /var/db/timezone.
+// The installer lock protects preparation and replacement of the guest links.
+func syncMacTimeZone(root, zone string) error {
+	if len(zone) >= 128 || zone == "." || !fs.ValidPath(zone) {
+		return syscall.EINVAL
+	}
+	target := "/var/db/timezone/zoneinfo/" + zone
+	if !programExists(root, "/private"+target) {
+		return fs.ErrNotExist
+	}
+	guest, err := os.OpenRoot(root)
+	if err != nil {
+		return err
+	}
+	defer guest.Close()
+	links := [...]string{"private/var/db/timezone/localtime", "private/etc/localtime"}
+	for _, name := range links {
+		fresh := name + ".honguo-new"
+		if err := guest.Remove(fresh); err != nil && !errors.Is(err, fs.ErrNotExist) {
+			return err
+		}
+		if err := putRootLink(guest, target, fresh); err != nil {
+			return err
+		}
+		defer guest.Remove(fresh)
+	}
+	for _, name := range links {
+		if err := guest.Rename(name+".honguo-new", name); err != nil {
+			return err
+		}
+	}
+	return nil
 }
 
 // The offline launchd pass has to traverse framework directory links too.
